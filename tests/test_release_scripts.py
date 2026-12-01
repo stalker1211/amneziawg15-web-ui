@@ -5,7 +5,11 @@ runs `publish_dockerhub.sh` without `--publish` (a dry run), which prints the ve
 tags without touching Docker. The rules pinned here: every publish updates :latest,
 except a rebuild of an older release (so :latest never goes backwards); an image also
 gets a version tag only when HEAD is exactly on a clean release tag vX.Y[.Z]; and
---publish runs only on master or on a clean release commit.
+--publish runs only on master or on a clean release commit. The --scan-remote tests
+stub grype (and a docker that answers only the registry's index read): the flag scans
+the published :latest, or a tag given to it, on every platform its index lists, on any
+branch, builds nothing, and exits 0 clean, 2 on a fixable finding on any platform,
+1 on a grype error with no finding.
 """
 
 import os
@@ -189,6 +193,162 @@ class PublishRulesTests(unittest.TestCase):
         counter.write_text(f"{time.strftime('%Y%m%d')} 4\n", encoding="utf-8")
         self.assertTrue(self.publish()[1]["Label"].endswith(".5"))
         self.assertEqual(counter.read_text(encoding="utf-8").split()[1], "4")
+
+    def stub_scan_remote(
+        self,
+        grype_exit,
+        flags=(),
+        index: str | None = "linux/amd64 linux/arm64 unknown/unknown",
+        env=None,
+        missing=None,
+        warning="",
+    ):
+        # A stub grype that records each call's arguments and exits with grype_exit
+        # (or, given a dict, that platform's code), plus a docker stub that answers only
+        # `buildx imagetools inspect` with `index` (None: the registry read fails),
+        # after `warning` on its stderr, and reports any other use: --scan-remote must
+        # never build or touch the counter. `missing` leaves one of the two out, on a
+        # bare PATH like cron's.
+        stub = Path(tempfile.mkdtemp(prefix="awg-stub-"))
+        self.addCleanup(shutil.rmtree, stub, ignore_errors=True)
+        codes = grype_exit if isinstance(grype_exit, dict) else {"*": grype_exit}
+        cases = "".join(f'*"{platform}"*) exit {code} ;;\n' for platform, code in codes.items() if platform != "*")
+        (stub / "grype").write_text(
+            f'#!/bin/sh\necho "$@" >> "{stub / "grype.log"}"\ncase "$*" in\n{cases}esac\nexit {codes.get("*", 0)}\n',
+            encoding="utf-8",
+        )
+        inspect = f'echo "{index}"; exit 0' if index is not None else 'echo "ERROR: not found" >&2; exit 1'
+        if warning:
+            inspect = f'echo "{warning}" >&2; {inspect}'
+        (stub / "docker").write_text(
+            f'#!/bin/sh\nif [ "$1 $2 $3" = "buildx imagetools inspect" ]; then {inspect}; fi\n'
+            'echo "stub docker ran" >&2\nexit 99\n',
+            encoding="utf-8",
+        )
+        for name in ("grype", "docker"):
+            (stub / name).chmod(0o755)
+        if missing:
+            (stub / missing).unlink()
+        path = f"{stub}{os.pathsep}" + ("/usr/bin:/bin" if missing else self.env["PATH"])
+        extra = env or {}
+        env = {key: value for key, value in self.env.items() if key != "TAG"}  # the caller's shell may set TAG
+        env.update(PATH=path, **extra)
+        result = subprocess.run(
+            ["bash", "publish_dockerhub.sh", "--scan-remote", *flags],
+            cwd=self.dir, env=env, capture_output=True, text=True, check=False,  # exit code is asserted
+        )  # fmt: skip
+        log = stub / "grype.log"
+        calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return result.returncode, result.stdout + result.stderr, calls
+
+    def test_scan_remote_reads_the_published_latest_on_any_branch(self):
+        self.git("switch", "-q", "-c", "feature")  # no release tag, not master: still scans
+        self.commit("work in progress")
+        code, output, calls = self.stub_scan_remote(0)
+        self.assertEqual(code, 0, output)
+        self.assertIn("Scan clean", output)
+        self.assertNotIn("Version:", output)  # scan-remote does not derive a version
+        self.assertNotIn("stub docker ran", output)  # the registry read needs no daemon
+        self.assertFalse((self.dir / ".cache" / "build_counter").exists())
+        self.assertEqual(len(calls), 2)  # one per platform
+        for call, platform in zip(calls, ("linux/amd64", "linux/arm64")):
+            argv = call.split()
+            self.assertIn("registry:stalker1211/amneziawg15-web-ui:latest", argv)
+            self.assertIn(platform, argv)  # grype selects the platform from the index
+            self.assertIn("--fail-on high", call)  # the gate: these three decide what fails
+            self.assertIn("--ignore-states not-fixed,wont-fix,unknown", call)
+            self.assertIn("--show-suppressed", call)
+        _, _, calls = self.stub_scan_remote(0, env={"IMAGE_REPO": "someone/else"})
+        self.assertIn("registry:someone/else:latest", calls[0].split())
+
+    def test_scan_remote_names_a_missing_tool_and_the_path(self):
+        for tool in ("grype", "docker"):
+            code, output, calls = self.stub_scan_remote(0, missing=tool)
+            self.assertEqual(code, 1, output)
+            self.assertIn(f"{tool}", output)
+            self.assertIn("/usr/bin:/bin", output)  # the PATH it searched
+            self.assertIn("put /opt/homebrew/bin and /usr/local/bin on PATH", output)
+            self.assertEqual(calls, [])
+
+    def test_scan_remote_scans_the_published_platforms_not_platforms(self):
+        _, output, calls = self.stub_scan_remote(0, env={"PLATFORMS": "linux/arm64"})
+        self.assertEqual(len(calls), 2, output)  # a build's PLATFORMS does not halve the watch
+        _, output, calls = self.stub_scan_remote(0, index="linux/amd64 linux/arm64 linux/arm/v7 unknown/unknown")
+        self.assertIn("Published platforms: linux/amd64 linux/arm64 linux/arm/v7", output)
+        self.assertEqual([call.split()[2] for call in calls], ["linux/amd64", "linux/arm64", "linux/arm/v7"])
+
+    def test_scan_remote_reads_no_platform_from_a_docker_warning(self):
+        warning = "WARNING: DOCKER_HOST environment variable overrides the active context."
+        code, output, calls = self.stub_scan_remote(0, warning=warning)
+        self.assertEqual(code, 0, output)
+        self.assertIn("Published platforms: linux/amd64 linux/arm64\n", output)
+        self.assertIn(warning, output)  # still shown, on stderr
+        self.assertEqual([call.split()[2] for call in calls], ["linux/amd64", "linux/arm64"])
+
+    def test_scan_remote_is_inconclusive_without_the_index(self):
+        for index in (None, "unknown/unknown", ""):  # unreadable, or no platform in it
+            code, output, calls = self.stub_scan_remote(0, index=index)
+            self.assertEqual(code, 1, output)
+            self.assertIn("INCONCLUSIVE", output)
+            self.assertEqual(calls, [])  # nothing is scanned, so nothing reads as clean
+
+    def test_scan_remote_exit_codes_are_grypes(self):
+        code, output, calls = self.stub_scan_remote(2)  # a fixable HIGH/CRITICAL sits on :latest
+        self.assertEqual(code, 2, output)
+        self.assertIn("Scan FAILED on linux/amd64 linux/arm64", output)
+        self.assertIn("republish from master", output)
+        self.assertEqual(len(calls), 2)  # both platforms are scanned even when the first fails
+
+        code, output, _ = self.stub_scan_remote(1)  # a grype error is never read as clean
+        self.assertEqual(code, 1, output)
+        self.assertIn("INCONCLUSIVE", output)
+
+        code, output, _ = self.stub_scan_remote(127)  # any other grype failure either
+        self.assertEqual(code, 1, output)
+        self.assertIn("INCONCLUSIVE", output)
+
+    def test_scan_remote_a_finding_outweighs_another_platforms_error(self):
+        code, output, calls = self.stub_scan_remote({"linux/amd64": 2, "linux/arm64": 1})
+        self.assertEqual(code, 2, output)  # the finding is the actionable part
+        self.assertIn("Scan FAILED on linux/amd64", output)
+        self.assertIn("grype errored on linux/arm64", output)  # the error is still said
+        self.assertNotIn("INCONCLUSIVE", output)
+        self.assertEqual(len(calls), 2)
+
+        code, output, _ = self.stub_scan_remote({"linux/amd64": 0, "linux/arm64": 1})
+        self.assertEqual(code, 1, output)  # a clean platform does not make the scan clean
+        self.assertIn("INCONCLUSIVE", output)
+
+    def test_scan_remote_tells_how_to_replace_a_stale_version_tag(self):
+        code, output, _ = self.stub_scan_remote(2, flags=("v2.8.1",))
+        self.assertEqual(code, 2, output)
+        # The tag's own script builds, and up to 2.6 it would put the NAS remote in the
+        # provenance: the hint sets the variable for it.
+        self.assertIn("git checkout v2.8.1 && BUILDX_GIT_INFO=0 ./publish_dockerhub.sh --publish", output)
+        self.assertNotIn("republish from master", output)  # that would only move :latest
+
+    def test_scan_remote_says_when_the_tag_comes_from_the_environment(self):
+        code, output, calls = self.stub_scan_remote(0, env={"TAG": "2.7"})
+        self.assertEqual(code, 0, output)
+        self.assertIn("registry:stalker1211/amneziawg15-web-ui:2.7", calls[0].split())
+        self.assertIn("TAG=2.7 in the environment", output)
+        self.assertNotIn("in the environment", self.stub_scan_remote(0, flags=("2.7",))[1])
+
+    def test_scan_remote_can_pick_a_published_version_tag(self):
+        for asked in ("2.8.2", "v2.8.2"):  # the same forms the version argument takes
+            code, output, calls = self.stub_scan_remote(0, flags=(asked,))
+            self.assertEqual(code, 0, output)
+            self.assertEqual(len(calls), 2)
+            for call in calls:
+                self.assertIn("registry:stalker1211/amneziawg15-web-ui:2.8.2", call.split())
+        self.assertIn(":latest", self.stub_scan_remote(0, flags=())[2][0])  # without one it is latest
+
+    def test_scan_remote_is_not_combined_with_a_build(self):
+        for flag in ("--scan", "--publish"):
+            code, output, calls = self.stub_scan_remote(0, flags=(flag,))
+            self.assertEqual(code, 1, output)
+            self.assertIn("not combined", output)
+            self.assertEqual(calls, [])  # it refuses before scanning anything
 
 
 class ProvenanceTests(unittest.TestCase):

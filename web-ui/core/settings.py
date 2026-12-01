@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 
 from core.helpers import parse_daemon_log_level, to_bool
 from core.logging_setup import get_logger
@@ -75,14 +76,47 @@ def _proxies(raw):
     return ", ".join(networks)
 
 
+def _geoip_provider(raw):
+    """Where GeoIP asks: "" for ipapi.co (also written "ipapi.co"), or the https base URL
+    of a service answering in ipapi.co's shape at <url>/<ip>/json/ (services/netinfo.py
+    falls back to ipapi.co on any failure). Normalized without a trailing slash."""
+    text = str(raw).strip()
+    if text.lower().rstrip("/") in ("", "ipapi.co", "https://ipapi.co"):
+        return ""
+    # Printable ASCII, as http.client sends a request line: it refuses spaces, control
+    # characters and DEL, and cannot encode anything else.
+    if len(text) > 200 or not all("!" <= c <= "~" for c in text):
+        raise ValueError(
+            "GeoIP provider: a URL of at most 200 characters, ASCII without spaces"
+            " (an international name in its xn-- form, the path percent-encoded)"
+        )
+    try:
+        parts = urlsplit(text)
+        hostname, _port = parts.hostname, parts.port
+    except ValueError:
+        raise ValueError(f"GeoIP provider: '{text}' is not a URL") from None
+    if parts.scheme.lower() != "https":
+        raise ValueError("GeoIP provider: the URL must start with https://, so nobody on the path can answer for it")
+    if not hostname or parts.username is not None or parts.password is not None:
+        raise ValueError("GeoIP provider: the URL needs a host name, without a user or password")
+    if parts.query or parts.fragment or text.endswith(("?", "#")):
+        raise ValueError("GeoIP provider: a base URL, without ? or #; the panel adds /<ip>/json/")
+    return text.rstrip("/")
+
+
 # key: (environment variable, parser, built-in default)
 FIELDS = {
     "geoip": ("ENABLE_GEOIP", _flag, True),
+    "geoip_provider": ("GEOIP_PROVIDER", _geoip_provider, ""),
     "awg_log_level": ("AWG_LOG_LEVEL", _daemon_level, "error"),
     "log_level": ("LOG_LEVEL", _panel_level, "INFO"),
     # Docker's default bridge: the panel's behaviour before this was a setting (2.7.2).
     "trusted_proxies": ("TRUSTED_PROXIES", _proxies, "172.17.0.0/16"),
 }
+
+# Never written out by value, in the log or the Activity: the path is where a provider
+# takes a token (a user, password or query is refused). The log names its host.
+NOT_LOGGED = frozenset({"geoip_provider"})
 
 # Variables that no longer do anything. A container that still sets one is told so at
 # boot (app.py) instead of being left to wonder why it has no effect.
@@ -110,6 +144,10 @@ class Settings:
         self.environ = os.environ if environ is None else environ
         self.values = {key: default for key, (_env, _parse, default) in FIELDS.items()}
         self.sources = dict.fromkeys(FIELDS, "default")
+
+    def loggable(self):
+        """The values for a log line: a URL in NOT_LOGGED by its host only."""
+        return {key: (urlsplit(value).hostname if key in NOT_LOGGED and value else value) for key, value in self.values.items()}
 
     def env_value(self, key):
         """The variable's value when it is set and non-empty (empty counts as unset)."""

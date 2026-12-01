@@ -1,5 +1,60 @@
 # CHANGELOG
 
+## Version 2.9.1 (2026-11-22)
+
+### Image
+- **amneziawg-go `v3.1.20261116`** (from `v3.1.20260828`), the daemon in the container.
+  Its fixes harden it against values the panel already refuses (a negative size in
+  `<r>`-type tags, `Jmin > Jmax`) and against changes the panel makes by restarting a
+  server; its header-protection error now names the right field (`S4`, not "S3").
+  Servers behave as before, and no device has to re-import its config.
+- **Go 1.26.11** for the daemon's build (security fixes), with the newest
+  `golang.org/x/crypto`, `x/net` and `x/sys`; Flask's `click` 8.5.1.
+
+### DisableCookies
+- **What it does, and what it costs, measured.** A handshake costs the server two key
+  exchanges, and replaying one captured initiation makes it pay them again. Cookies are
+  WireGuard's defence: under a flood the server answers with a token tied to the
+  sender's address and serves only a device that returns it. That answer gives the
+  server away to a prober; `DisableCookies` keeps it silent instead, without the
+  defence. On a one-CPU server flooded with replays: with cookies (the default) a new
+  device got in after 5.2 s at up to 200k replays/s, and the server answered every
+  replay; with `DisableCookies` it answered none, and new devices waited 0.1–17 s up to
+  100k/s (once not within 45 s), and at 200k/s twice in four tries not within 45 s. The
+  switch stays off by default; the drawer and README now say what it switches off.
+  `tests/cookie_flood.py` repeats the measurement (about 75 s, local Docker only).
+
+## Version 2.9 (2026-11-21)
+
+### Privacy
+- **A GeoIP provider** (⚙ → Privacy, or `GEOIP_PROVIDER`): the country and city of
+  endpoint, public and egress addresses can come from your own service instead of
+  ipapi.co, so the addresses stay on your network. Any `https://` base URL that answers
+  `<url>/<ip>/json/` in ipapi.co's shape (`country_code`, `country_name`, `city`,
+  `region`). When it fails (an error, not JSON, a timeout), ipapi.co answers, and a
+  lookup still waits at most 2 s in all. ipapi.co's answer stands in for 10 minutes,
+  not a day, so your service names the address once it is back. Changing it forgets
+  the cached places. The log and Activity name it by its host only, as a token can
+  sit in its path.
+- **Whether it works, in ⚙:** Test asks the provider, as typed and before saving,
+  where the server's public IP is: once, without the ipapi.co fallback, and says
+  what came back and how fast, or why not. A slow answer is flagged too, as a lookup
+  waits only 1 s for the provider. Saving a new provider runs the test once. A line
+  under the field counts its answers and failures since the panel started or the
+  provider changed, with the latest failure's reason, so a provider that stopped
+  answering no longer hides behind ipapi.co's places.
+
+### Tooling
+- **The page's JavaScript is type-checked:** `run_tests.sh` runs `tsc` (TypeScript
+  7.0.2, pinned) over `static/js` with JSDoc types, no build step; the browser loads
+  the same files. It found a QR code option the library never read.
+- **A dead-code sweep:** the shadowed `/static` route, an unused dialog, and the last
+  `.then()` chains; a client's I1–I5 lines gained the test they lacked.
+- **`publish_dockerhub.sh --scan-remote [X.Y]`** scans the published `:latest` (or a
+  version tag) straight from the registry on every platform, with no build: the weekly
+  watch for CVEs fixed after a release. Its rebuild hint for a version tag sets
+  `BUILDX_GIT_INFO=0`, which tags up to 2.6 do not set themselves.
+
 ## Version 2.8 (2026-10-06)
 
 ### Why a device can't connect (experimental)

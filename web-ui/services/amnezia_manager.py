@@ -354,13 +354,15 @@ class AmneziaManager:
                     self.activity.record("health", event, server=server, detail={"problem": line})
 
     def apply_settings(self):
-        """Take GeoIP and the daemon's log level from the settings, and give nginx its
-        part (the request lines by log_level, the trusted proxies): rewritten and
-        reloaded only when it differs from what start.sh or the last save wrote."""
+        """Take GeoIP (on or off, and its provider) and the daemon's log level from the
+        settings, and give nginx its part (the request lines by log_level, the trusted
+        proxies): rewritten and reloaded only when it differs from what start.sh or the
+        last save wrote."""
         if self.settings is None:
             return
         values = self.settings.values
         self.netinfo.enable_geoip = values["geoip"]
+        self.netinfo.set_geoip_provider(values["geoip_provider"])
         self.awg_log_level = values["awg_log_level"]
         if self.nginx_include_path:
             nginx_conf.write(values, self.nginx_include_path, self.run_command)
@@ -815,7 +817,7 @@ class AmneziaManager:
             result = subprocess.run(args, capture_output=True, text=True, check=True, env=env)
             return result.stdout.strip()
         except (subprocess.CalledProcessError, OSError) as e:
-            logger.error(f"Command failed ({args[0] if args else '?'}): {e}")
+            logger.error("Command failed (%s): %s", args[0] if args else "?", e)
             return None
 
     def generate_wireguard_keys(self):
@@ -1255,7 +1257,7 @@ AllowedIPs = {client["client_ip"]}/32
         """The share of full-size data packets amneziawg-go drops as false handshakes, for
         validated AWG 3.1 params with RandomTrailers on and unequal S1-S4; None otherwise.
 
-        amneziawg-go#186 (open at v3.1.20260828, in the kernel module too): with trailers
+        amneziawg-go#186 (still open at v3.1.20261116, in the kernel module too): with trailers
         on, a data packet is tried as initiation, response and cookie before transport,
         each branch reading 4 bytes at offset S1, S2, S3. Where that S differs from S4 the
         bytes are junk or ciphertext, uniform, so the branch's H range claims width / 2^32
@@ -1557,7 +1559,7 @@ AllowedIPs = {client["client_ip"]}/32
         # hot-reload and leave the new peer absent from the running daemon.
         if self.get_server_status(server_id) == "running":
             self.apply_live_config(server["interface"])
-        logger.info(f"Client {client_config['name']} added")
+        logger.info("Client %s added", client_config["name"])
         self.activity.change("client.add", server=server, client=client_config)
         config_content = self.generate_wireguard_client_config(
             server,
@@ -1677,7 +1679,7 @@ AllowedIPs = {client["client_ip"]}/32
         # Apply live config if server is running
         if self.get_server_status(server_id) == "running":
             self.apply_live_config(server["interface"])
-        logger.info(f"Client {server['name']}:{client['name']} removed")
+        logger.info("Client %s:%s removed", server["name"], client["name"])
         self.activity.change("client.delete", server=server, client=client)
         return True
 
@@ -1862,17 +1864,17 @@ PersistentKeepalive = 25
                 server["status"] = "running"
                 self.save_config()
 
-                logger.info(f"Server {server['name']} started successfully")
+                logger.info("Server %s started successfully", server["name"])
                 self.activity.change("server.start", server=server)
                 if iptables_success:
-                    logger.info(f"iptables rules configured for {server['interface']}")
+                    logger.info("iptables rules configured for %s", server["interface"])
                 else:
-                    logger.error(f"Warning: iptables setup may have failed for {server['interface']}")
+                    logger.error("Warning: iptables setup may have failed for %s", server["interface"])
                 self.emit_status_after_delay(server_id, "running")
                 self.probe_egress_later(server_id)
                 return True
             else:
-                logger.error(f"Failed to start server {server['name']}")
+                logger.error("Failed to start server %s", server["name"])
         except Exception as e:
             logger.error("Failed to start server %s: %s", server_id, e)
         return False
@@ -1898,14 +1900,14 @@ PersistentKeepalive = 25
                 server["status"] = "stopped"
                 self.save_config()
 
-                logger.info(f"Server {server['name']} stopped successfully")
+                logger.info("Server %s stopped successfully", server["name"])
                 self.activity.change("server.stop", server=server)
                 if iptables_cleaned:
-                    logger.info(f"iptables rules cleaned up for {server['interface']}")
+                    logger.info("iptables rules cleaned up for %s", server["interface"])
                 self.emit_status_after_delay(server_id, "stopped")
                 return True
             else:
-                logger.error(f"Failed to stop server {server['name']}")
+                logger.error("Failed to stop server %s", server["name"])
         except Exception as e:
             logger.error("Failed to stop server %s: %s", server_id, e)
         return False
