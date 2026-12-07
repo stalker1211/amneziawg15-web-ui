@@ -21,7 +21,7 @@ const Charts = (() => {
         dKey: 'bg-[#2a78d6] dark:bg-[#3987e5]',
         uKey: 'bg-[#eb6834] dark:bg-[#d95926]',
         online: 'fill-[#22c55e] dark:fill-[#16a34a]',
-        suspended: 'fill-[#fbbf24] dark:fill-[#f59e0b]',
+        suspended: 'fill-[#f59e0b] dark:fill-[#f59e0b]', // the same in both themes, as the dots
         hatch: 'stroke-[#b45309]/50 dark:stroke-[#78350f]/70',
         track: 'fill-gray-200 dark:fill-[#334155]',
         onlineKey: 'bg-[#22c55e] dark:bg-[#16a34a]',

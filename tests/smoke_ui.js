@@ -120,6 +120,38 @@ function check(label, condition, detail) {
     check('modals.js and forms.js loaded and installed', await page.evaluate(() =>
         typeof window.ModalUi === 'function' && typeof window.FormUi === 'function'
         && typeof amneziaApp.openServerSettings === 'function' && typeof amneziaApp.showServerLogs === 'function'));
+    // The page's own tooltip (2.10): the real mouse rests on a titled button and #tip shows
+    // its title, which waits in data-title-text meanwhile (so the browser's own does not
+    // show too); away, the tip goes and the title is back.
+    const tipState = () => page.evaluate(() => {
+        const tip = document.getElementById('tip');
+        const button = document.getElementById('settingsBtn');
+        return { shown: !tip.hidden, text: tip.textContent, title: button.getAttribute('title'), aside: button.dataset.titleText ?? null };
+    });
+    const gear = await (await page.$('#settingsBtn')).boundingBox();
+    await page.mouse.move(gear.x + gear.width / 2 - 2, gear.y + gear.height / 2);
+    await page.mouse.move(gear.x + gear.width / 2, gear.y + gear.height / 2, { steps: 2 });
+    await new Promise((r) => setTimeout(r, 500));
+    const over = await tipState();
+    await page.mouse.move(5, 5); // the page's margin: no title there
+    await new Promise((r) => setTimeout(r, 100));
+    const away = await tipState();
+    check('the tooltip: a rest on a titled button shows its title in #tip, set aside meanwhile; away, gone and put back',
+        over.shown && over.text === 'Panel settings' && !over.title && over.aside === 'Panel settings'
+            && !away.shown && away.title === 'Panel settings' && away.aside === null, { over, away });
+    // An address is coloured by its value: private, CGNAT, loopback and link-local teal
+    // (a port, a prefix, brackets or a v4-mapped v6 aside), anything else violet.
+    const addrTable = {
+        '10.0.0.1': 'lan', '172.16.5.4': 'lan', '172.32.0.1': 'net', '192.168.1.5:51820': 'lan', '100.64.1.1': 'lan',
+        '100.128.0.1': 'net', '127.0.0.1': 'lan', '169.254.1.1': 'lan', '8.8.8.8': 'net', '[fd00::1]:51820': 'lan',
+        'fe80::1': 'lan', '::1': 'lan', '0:0:0:0:0:0:0:1': 'lan', '[::ffff:192.168.1.5]:51820': 'lan', '2001:db8::1': 'net',
+        'example.com': 'net', '10.10.0.0/24': 'lan',
+    };
+    const misread = await page.evaluate((table) => Object.entries(table)
+        .filter(([value, kind]) => window.ServerUi.addrClass(value) !== `addr-${kind}`)
+        .map(([value]) => `${value}: ${window.ServerUi.addrClass(value)}`), addrTable);
+    check('addresses are coloured by their value (ServerUi.addrClass)', misread.length === 0, misread);
+
     const drawerOpen = () => page.evaluate(() => !document.getElementById('drawerRoot').hidden);
     const visible = (id) => page.evaluate((i) => {
         const el = document.getElementById(i);
@@ -284,7 +316,8 @@ function check(label, condition, detail) {
                 if (!button || button.dataset.action !== 'server-settings' || !button.querySelector('svg')) return false;
                 const [r, g, b] = getComputedStyle(button).color.match(/\d+/g).map(Number);
                 const label = `Connection analyzer ${on ? 'on' : 'off'}`;
-                return button.getAttribute('aria-label') === label && button.title === label
+                // The title may wait in data-title-text while the tooltip holds it.
+                return button.getAttribute('aria-label') === label && (button.getAttribute('title') || button.dataset.titleText) === label
                     && (on ? b - g > 60 : Math.max(r, g, b) - Math.min(r, g, b) < 40);
             };
             const out = { icons: amneziaApp.lastServers.every((s) => shows(s, !!s.connection_analyzer)) };

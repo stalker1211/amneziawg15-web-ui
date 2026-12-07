@@ -66,7 +66,7 @@ class FormUi {
         return `
             ${left}<span class="flex-1"></span>
             <button type="button" id="drawerStatus" hidden data-action="show-checks"
-                class="px-1 text-xs font-medium text-red-600 hover:underline dark:text-[#fca5a5]"></button>
+                class="px-1 text-xs font-medium text-red-700 hover:underline dark:text-[#f87171]"></button>
             <button type="button" class="btn btn-secondary" data-close="drawer">Cancel</button>
             <button type="submit" id="drawerPrimary" class="btn btn-primary">${primaryLabel}</button>`;
     }
@@ -90,7 +90,7 @@ class FormUi {
             'Clients copy all of these from the server, so changing them means every client re-imports its config.',
         ].filter(Boolean);
         return `
-            <details class="help text-xs text-gray-800 dark:text-[#d7dee9]">
+            <details class="help text-xs text-gray-900 dark:text-[#e5e7eb]">
                 <summary class="font-medium">What these values do</summary>
                 <div class="mt-2 flex flex-col gap-1 leading-5">${lines.map((l) => `<p>${this.escapeHtml(l)}</p>`).join('')}</div>
             </details>`;
@@ -155,9 +155,9 @@ class FormUi {
         const anySignature = AmneziaApp.I_PARAM_KEYS.some((k) => params[k]);
         return `
             <p class="text-xs text-gray-700 dark:text-[#bac5d4]">From the server, the same for every client:
-                <span class="text-gray-800 dark:text-[#d7dee9]">${safe(protocol)} · ${safe(this.formatTransportParamsSummary(protocol, server.transport_params || {}))}</span></p>
+                <span class="text-gray-900 dark:text-[#e5e7eb]">${safe(protocol)} · ${safe(this.formatTransportParamsSummary(protocol, server.transport_params || {}))}</span></p>
             <div class="flex items-center justify-between gap-3">
-                <p class="text-xs font-medium text-gray-800 dark:text-[#d7dee9]">Junk packets
+                <p class="text-xs font-medium text-gray-900 dark:text-[#e5e7eb]">Junk packets
                     <span class="font-normal text-gray-600 dark:text-[#98a6ba]">random, before every handshake</span></p>
                 ${this.clientGroupButton('junk')}
             </div>
@@ -166,7 +166,7 @@ class FormUi {
                 ${this.formField('c-Jmin', 'Jmin', params.Jmin ?? 8, { type: 'number', mono: true, hint: 'bytes' })}
                 ${this.formField('c-Jmax', 'Jmax', params.Jmax ?? 80, { type: 'number', mono: true, hint: 'bytes' })}
             </div>
-            <details class="help text-sm text-gray-800 dark:text-[#d7dee9]"${anySignature ? ' open' : ''}>
+            <details class="help text-sm text-gray-900 dark:text-[#e5e7eb]"${anySignature ? ' open' : ''}>
                 <summary class="font-medium">Signature packets I1-I5 <span class="font-normal text-gray-600 dark:text-[#98a6ba]">optional</span></summary>
                 <div class="mt-3 flex flex-col gap-3">
                     <p class="text-xs text-gray-700 dark:text-[#bac5d4]">Sent before every handshake. Generate fills them with packets shaped like
@@ -183,7 +183,7 @@ class FormUi {
             ${P.supportsAwg3(protocol) ? `
             <div class="flex flex-col gap-3">
                 <div class="flex items-center justify-between gap-3">
-                    <p class="text-xs font-medium text-gray-800 dark:text-[#d7dee9]">AWG 3.x timing and padding
+                    <p class="text-xs font-medium text-gray-900 dark:text-[#e5e7eb]">AWG 3.x timing and padding
                         <span class="font-normal text-gray-600 dark:text-[#98a6ba]">a number or a range like 22-30; empty keeps the default</span></p>
                     ${this.clientGroupButton('awg3')}
                 </div>
@@ -418,7 +418,7 @@ class FormUi {
                 <strong class="font-semibold">Worth a look</strong> <span class="text-xs">(saving still works)</span>${list(warnings)}</div>`;
         }
         if (!html) {
-            html = `<p class="flex items-center gap-1.5 text-sm text-green-700 dark:text-[#86efac]">${window.Ui.icon('check')}No problems found.</p>`;
+            html = `<p class="flex items-center gap-1.5 text-sm text-green-700 dark:text-[#4ade80]">${window.Ui.icon('check')}No problems found.</p>`;
         }
         return `${html}<p class="text-xs text-gray-600 dark:text-[#98a6ba]">Checked by the server as you type.</p>`;
     }
@@ -700,7 +700,7 @@ class FormUi {
             body: `
                 ${this.formSection('Overview', `
                     <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
-                        ${row('Port', `${safe(info.port)}/udp`)}${row('Subnet', safe(info.subnet))}${row('Server IP', safe(info.server_ip))}
+                        ${row('Port', `${safe(info.port)}/udp`)}${row('Subnet', window.ServerUi.addr(info.subnet, safe), false)}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), false)}
                         ${row('DNS', safe((info.dns || []).join(', ')))}${row('MTU', safe(info.mtu))}
                         ${row('Clients', safe(info.clients_count), false)}
                         <dt class="text-gray-700 dark:text-[#bac5d4]">Public key</dt>
@@ -712,7 +712,7 @@ class FormUi {
                     ${this.formField('s-endpoint_host', 'Endpoint host', info.endpoint_host || '', { mono: true, placeholder: `detected: ${info.public_ip || ''}`,
                         hint: 'What client configs dial: a DNS name (e.g. dynamic DNS) or IPv4; empty uses the detected public IP. Changing it means every client re-imports; with a name, a new public IP needs none.'
                             // With a host set the placeholder is hidden: say what the name should resolve to.
-                            + (info.endpoint_host && info.public_ip ? ` Detected public IP: <span class="font-mono">${safe(info.public_ip)}</span>.` : '') })}`)}
+                            + (info.endpoint_host && info.public_ip ? ` Detected public IP: ${window.ServerUi.addr(info.public_ip, safe)}.` : '') })}`)}
                 ${this.formSection('Networking', `
                     <div class="flex flex-col">
                         ${this.formSwitch('s-nat', 'NAT (masquerade)', 'Clients reach the internet through this host.', info.enable_nat)}
@@ -829,8 +829,8 @@ class FormUi {
             },
         };
         this.openFormDrawer({
-            title: `<span class="text-sky-700 dark:text-[#7dd3fc]">${safe(client.name)}</span>`,
-            sub: `<span class="font-mono">${safe(client.client_ip)}</span> · ${safe(server.name)} · ${seen}`,
+            title: `<span class="text-sky-700 dark:text-[#60a5fa]">${safe(client.name)}</span>`,
+            sub: `${window.ServerUi.addr(client.client_ip, safe)} · ${safe(server.name)} · ${seen}`,
             body: `
                 ${this.formSection('Routing', this.allowedIpsFieldHtml(client.allowed_ips || '0.0.0.0/0'))}
                 ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, params))}
@@ -1037,7 +1037,7 @@ class FormUi {
         if (!box) return;
         const servers = this.lastServers || [];
         if (!servers.length) {
-            box.innerHTML = '<p class="text-gray-800 dark:text-[#d7dee9]">No servers yet.</p>';
+            box.innerHTML = '<p class="text-gray-900 dark:text-[#e5e7eb]">No servers yet.</p>';
             return;
         }
         box.innerHTML = '<p class="text-gray-700 dark:text-[#bac5d4]">Reading the rules…</p>';
@@ -1049,15 +1049,15 @@ class FormUi {
                 // A stopped server has none, by design; a running one should have them all.
                 const ok = data.running ? n === data.expected && !data.errors.length : n === 0;
                 const state = data.running ? `${n} of ${data.expected} rules` : (n ? `stopped, but ${n} rules left` : 'stopped, no rules');
-                const tone = ok ? 'text-green-800 dark:text-[#86efac]' : 'text-red-700 dark:text-[#fca5a5]';
+                const tone = ok ? 'text-green-700 dark:text-[#4ade80]' : 'text-red-700 dark:text-[#f87171]';
                 return `<div class="flex flex-col gap-1">
                     <p><span class="font-medium text-gray-900 dark:text-[#f1f5f9]">${safe(server.name)}</span>
                         <span class="font-mono text-gray-700 dark:text-[#bac5d4]">${safe(data.interface)}</span>
-                        · <span class="${tone}">${safe(state)}</span>${data.errors.length ? ` · <span class="text-red-700 dark:text-[#fca5a5]">${safe(data.errors.join('; '))}</span>` : ''}</p>
+                        · <span class="${tone}">${safe(state)}</span>${data.errors.length ? ` · <span class="text-red-700 dark:text-[#f87171]">${safe(data.errors.join('; '))}</span>` : ''}</p>
                     ${n ? this.codeBoxHtml(data.rules.map((r) => r.replace(/ -m comment --comment "awg:[^"]+"/, '')).join('\n'), `rules-${safe(server.id)}`) : ''}
                 </div>`;
             } catch (error) {
-                return `<p class="text-red-700 dark:text-[#fca5a5]">${safe(server.name)}: ${safe(error.message)}</p>`;
+                return `<p class="text-red-700 dark:text-[#f87171]">${safe(server.name)}: ${safe(error.message)}</p>`;
             }
         }));
         box.innerHTML = blocks.join('');
@@ -1146,9 +1146,9 @@ class FormUi {
     /** @this {AmneziaApp} */
     geoipToneClass(tone) {
         return {
-            good: 'text-green-800 dark:text-[#86efac]',
-            warn: 'text-amber-800 dark:text-[#fcd34d]',
-            bad: 'text-red-700 dark:text-[#fca5a5]',
+            good: 'text-green-700 dark:text-[#4ade80]',
+            warn: 'text-amber-700 dark:text-[#fbbf24]',
+            bad: 'text-red-700 dark:text-[#f87171]',
         }[tone] || 'text-gray-700 dark:text-[#bac5d4]';
     }
 

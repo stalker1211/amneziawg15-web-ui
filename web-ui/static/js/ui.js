@@ -3,8 +3,9 @@
 // page, cannot be styled for dark mode and say "this page says" above the question.
 //
 // Stateless helpers on window.Ui; the page provides the roots they draw into
-// (#toasts, #dialogRoot, #drawerRoot, #menu in index.html). Every value they
+// (#toasts, #dialogRoot, #drawerRoot, #menu, #tip in index.html). Every value they
 // interpolate is escaped here; `body`/`sub` arguments are trusted HTML the caller built.
+// Every `title` shows in the page's own tooltip (#tip) rather than the browser's.
 const Ui = (() => {
     const $ = (sel, root = document) => root.querySelector(sel);
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
@@ -70,6 +71,7 @@ const Ui = (() => {
 
     function openDialog(html, { size = 'max-w-lg', onClose = null } = {}) {
         closeMenu();
+        untitle();
         if (!$('#dialogRoot').hidden) closeDialog();
         const root = $('#dialogRoot');
         const box = $('#dialog');
@@ -92,7 +94,7 @@ const Ui = (() => {
         const onClose = dialogOnClose;
         dialogOnClose = null;
         onClose?.();
-        dialogReturn?.focus?.();
+        returnFocus(dialogReturn);
         if (dialogResolve) {
             const resolve = dialogResolve;
             dialogResolve = null;
@@ -104,7 +106,7 @@ const Ui = (() => {
         <div class="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
             <div class="min-w-0">
                 <h2 id="dialogTitle" class="text-lg font-semibold text-gray-900 dark:text-[#f1f5f9]">${title}</h2>
-                ${sub ? `<p class="text-sm text-gray-700 dark:text-[#bac5d4]">${sub}</p>` : ''}
+                ${sub ? `<p class="mt-0.5 text-[12.5px] text-gray-600 dark:text-[#98a6ba]">${sub}</p>` : ''}
             </div>
             <button type="button" class="icon-btn -mr-2" data-close="dialog" aria-label="Close">${icon('x')}</button>
         </div>`;
@@ -120,7 +122,7 @@ const Ui = (() => {
                 ${badge}
                 <div class="flex flex-col gap-1.5 min-w-0">
                     <h2 id="dialogTitle" class="text-base font-semibold text-gray-900 dark:text-[#f1f5f9]">${title}</h2>
-                    <div class="text-sm text-gray-800 dark:text-[#d7dee9]">${body}</div>
+                    <div class="text-sm text-gray-900 dark:text-[#e5e7eb]">${body}</div>
                 </div>
             </div>
             <div class="px-5 py-3 flex flex-wrap justify-end gap-2 border-t border-gray-300 dark:border-[#334155]">
@@ -138,6 +140,7 @@ const Ui = (() => {
     // `onSubmit` runs for the form's submit (Enter, or the footer's type=submit button).
     function openDrawer({ title, sub = '', body, foot, onSubmit = null, onClose = null }) {
         closeMenu();
+        untitle();
         if (!$('#drawerRoot').hidden) closeDrawer();
         $('#drawerTitle').innerHTML = title;
         $('#drawerSub').innerHTML = sub;
@@ -166,7 +169,7 @@ const Ui = (() => {
         const onClose = drawerOnClose;
         drawerOnClose = null;
         onClose?.();
-        drawerReturn?.focus?.();
+        returnFocus(drawerReturn);
     }
 
     const isDrawerOpen = () => !$('#drawerRoot').hidden;
@@ -178,6 +181,7 @@ const Ui = (() => {
     function openMenu(anchor, items) {
         const reopen = menuAnchor !== anchor;
         closeMenu();
+        untitle();
         if (!reopen) return; // a second click on the same button closes it
         const menu = $('#menu');
         menu.innerHTML = items.map((it, i) => (it === '-'
@@ -250,6 +254,164 @@ const Ui = (() => {
         input.addEventListener('blur', () => finish(true));
     }
 
+    // --- the tooltip: every title in #tip, lan-dash's look -----------------------------
+    // The mouse: after a 350 ms rest on an element with a title (its own or its nearest
+    // ancestor's). Meanwhile its title, and its ancestors', wait in data-title-text, so
+    // the browser's own tooltip does not show too; one the page writes again meanwhile (a
+    // row's dot every tick) is set aside again and the tip follows it. A keyboard focus
+    // shows the focused element's title over it (under it at the top of the window).
+    // Touch: nothing, as before.
+    const TIP_DELAY = 350;
+    /** @type {HTMLElement | null} */
+    let held = null; // the element whose title the tip shows (or is about to)
+    let heldBy = ''; // 'mouse' or 'focus'
+    /** @type {HTMLElement[]} */
+    let aside = []; // its ancestors whose titles wait meanwhile
+    /** @type {HTMLElement | null} */
+    let quiet = null; // pressed with the mouse: no tip for it until the pointer leaves it
+    let returning = false; // focus going back to the control that opened a view
+    let tipTimer = 0;
+    let tipCheck = 0;
+    const tipBox = () => /** @type {HTMLElement} */ ($('#tip'));
+    const menuOpen = () => !$('#menu').hidden;
+    const titleText = (/** @type {HTMLElement} */ el) => (heldBy === 'mouse' ? el.dataset.titleText : el.getAttribute('title')) || '';
+    const setAside = (/** @type {HTMLElement} */ el) => {
+        if (!el.hasAttribute('title')) return;
+        el.dataset.titleText = el.getAttribute('title');
+        el.removeAttribute('title');
+    };
+    const titleWatch = new MutationObserver(() => {
+        if (!held) return;
+        if (heldBy === 'mouse') setAside(held);
+        const text = titleText(held);
+        if (!text) hideTip(); // a title emptied: no empty box
+        else if (!tipBox().hidden) tipBox().textContent = text;
+    });
+
+    // The nearest element with a title, from the one under the pointer (an SVG's
+    // parts included: they have a dataset too).
+    /** @returns {HTMLElement | null} */
+    function titleOf(/** @type {HTMLElement} */ target) {
+        for (let el = target; el && el !== document.body; el = el.parentElement) {
+            if (el.id === 'tip') return null;
+            if (el.getAttribute?.('title') || el.dataset?.titleText) return el;
+        }
+        return null;
+    }
+
+    function hideTip() {
+        clearTimeout(tipTimer);
+        clearInterval(tipCheck);
+        tipTimer = tipCheck = 0;
+        const tip = tipBox();
+        if (tip) tip.hidden = true;
+    }
+
+    // The tip goes and every title set aside comes back.
+    function untitle() {
+        hideTip();
+        titleWatch.disconnect();
+        [...(held ? [held] : []), ...aside].forEach((el) => {
+            if (el.dataset.titleText === undefined) return;
+            if (!el.hasAttribute('title')) el.setAttribute('title', el.dataset.titleText);
+            delete el.dataset.titleText;
+        });
+        held = null;
+        heldBy = '';
+        aside = [];
+    }
+
+    function hold(/** @type {HTMLElement} */ el, by) {
+        untitle();
+        held = el;
+        heldBy = by;
+        if (by === 'mouse') {
+            setAside(el);
+            for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+                if (a.hasAttribute('title')) { setAside(a); aside.push(a); }
+            }
+        }
+        titleWatch.observe(el, { attributes: true, attributeFilter: ['title'] });
+    }
+
+    // Above the point and to its right, 8 px inside the window; at `below` where there is
+    // no room above, and flipped left near the right edge.
+    function showTip(x, y, below = y + 18) {
+        const tip = tipBox();
+        if (!held || !held.isConnected || !tip) { untitle(); return; }
+        const text = titleText(held);
+        if (!text) return;
+        tip.textContent = text;
+        tip.style.left = '0px'; // measured at its full width, wherever it showed last
+        tip.hidden = false;
+        const w = tip.offsetWidth;
+        const h = tip.offsetHeight;
+        const left = x + 14 + w > window.innerWidth - 8 ? x - 14 - w : x + 14;
+        tip.style.left = `${Math.max(8, Math.min(left, window.innerWidth - 8 - w))}px`;
+        tip.style.top = `${y - h - 10 < 8 ? below : y - h - 10}px`;
+        // A render may take the element away: then its tip goes too (syncTip after renders).
+        clearInterval(tipCheck);
+        tipCheck = window.setInterval(syncTip, 1000);
+    }
+
+    // A focus's tip: over the element's start, or under it, never on it.
+    function showFocusTip() {
+        const r = held.getBoundingClientRect();
+        showTip(r.left + Math.min(r.width / 2, 40), r.top, r.bottom + 6);
+    }
+
+    // Gone with its element: removed by a render, or no longer shown.
+    function syncTip() {
+        if (held && (!held.isConnected || !held.getClientRects().length)) untitle();
+    }
+
+    // Focus going back to the control that opened a dialog, drawer or menu: no tip for it.
+    function returnFocus(el) {
+        returning = true;
+        try {
+            el?.focus?.();
+        } finally {
+            returning = false;
+        }
+    }
+
+    document.addEventListener('pointermove', (e) => {
+        if (e.pointerType !== 'mouse') return;
+        const el = titleOf(/** @type {HTMLElement} */ (e.target));
+        if (quiet && el !== quiet) quiet = null; // the pointer left what it pressed
+        if (el !== held || heldBy !== 'mouse') {
+            untitle();
+            if (!el) return;
+            hold(el, 'mouse');
+        }
+        // Not shown yet: the rest starts over where the mouse is now. None over what was
+        // just pressed, nor while the ⋯ menu is open (it would sit beside it).
+        if (tipBox().hidden && el !== quiet && !menuOpen()) {
+            clearTimeout(tipTimer);
+            tipTimer = window.setTimeout(() => showTip(e.clientX, e.clientY), TIP_DELAY);
+        }
+    }, { passive: true });
+    // A press hides it (a click opens something); what was pressed stays quiet until
+    // the pointer leaves it.
+    document.addEventListener('pointerdown', (e) => {
+        hideTip();
+        if (e.pointerType === 'mouse') quiet = titleOf(/** @type {HTMLElement} */ (e.target));
+    }, { passive: true });
+    document.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget) untitle(); });
+    document.addEventListener('focusin', (e) => {
+        const el = /** @type {HTMLElement} */ (e.target);
+        if (returning || !el.matches?.(':focus-visible') || el.matches('input, textarea, select, [contenteditable]')) return;
+        if (!el.getAttribute('title') && !el.dataset.titleText) return;
+        hold(el, 'focus');
+        showFocusTip();
+    });
+    document.addEventListener('focusout', (e) => { if (heldBy === 'focus' && e.target === held) untitle(); });
+    // A focus's tip follows its element (Tab may scroll it into view); a mouse's goes.
+    window.addEventListener('scroll', () => {
+        if (heldBy === 'focus' && !tipBox().hidden) showFocusTip(); else untitle();
+    }, { capture: true, passive: true });
+    window.addEventListener('resize', untitle);
+
     // --- page-wide wiring ------------------------------------------------------------
     document.addEventListener('click', (e) => {
         const target = /** @type {Element} */ (e.target);
@@ -262,7 +424,8 @@ const Ui = (() => {
     });
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
-        if (!$('#menu').hidden) { const anchor = menuAnchor; closeMenu(); anchor?.focus(); return; }
+        untitle(); // and the Escape goes on to close what is open
+        if (!$('#menu').hidden) { const anchor = menuAnchor; closeMenu(); returnFocus(anchor); return; }
         if (!$('#dialogRoot').hidden) { closeDialog(false); return; }
         if (!$('#drawerRoot').hidden) closeDrawer();
     });
@@ -273,7 +436,7 @@ const Ui = (() => {
         esc, icon, toast,
         openDialog, closeDialog, dialogHeader, confirm,
         openDrawer, closeDrawer, isDrawerOpen,
-        openMenu, closeMenu, startRename,
+        openMenu, closeMenu, startRename, syncTip,
     };
 })();
 

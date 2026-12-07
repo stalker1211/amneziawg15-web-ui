@@ -192,7 +192,7 @@ class AmneziaApp {
                 <div class="rounded-lg border px-3 py-2 text-sm callout-red">
                     <div class="font-semibold mb-1">QR code could not be generated</div>
                     <div class="mb-2">Most commonly this happens when the config is too large for a QR code (payload: <span class=\"font-mono\">${bytes}</span> bytes).</div>
-                    <div class="text-xs text-red-600 dark:text-[#fca5a5] font-mono break-all">${safeMsg}</div>
+                    <div class="text-xs text-red-700 dark:text-[#f87171] font-mono break-all">${safeMsg}</div>
                     <div class="mt-2">Use Download .conf instead.</div>
                 </div>
             `;
@@ -294,8 +294,10 @@ class AmneziaApp {
         const btn = this.getElement('themeToggleBtn');
         if (!btn) return;
         btn.innerHTML = window.Ui.icon(isDark ? 'sun' : 'moon');
-        btn.title = isDark ? 'Switch to light theme' : 'Switch to dark theme';
-        btn.setAttribute('aria-label', btn.title);
+        // The label from the string, not read back: the tooltip may hold the title aside.
+        const label = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
     }
 
     // Collapse long help text so dialogs stay short enough to show their fields
@@ -466,10 +468,7 @@ class AmneziaApp {
             frame.title = isConnected ? `${message}; traffic refreshes every 7 s` : message;
         }
         if (label) label.textContent = isConnected ? 'Live' : 'Reconnecting…';
-        if (dot) {
-            dot.classList.remove('bg-gray-400', 'bg-green-500', 'bg-amber-400');
-            dot.classList.add(isConnected ? 'bg-green-500' : 'bg-amber-400');
-        }
+        if (dot) dot.className = `w-2 h-2 rounded-full ${isConnected ? 'bg-green-500 dark:bg-[#16a34a]' : 'bg-amber-500'}`;
     }
 
     updatePublicIp(ip, countryCode = null) {
@@ -491,6 +490,7 @@ class AmneziaApp {
 
         if (publicIpElement) {
             publicIpElement.textContent = nextIp;
+            publicIpElement.className = `whitespace-nowrap ${window.ServerUi.addrClass(nextIp)}`;
         }
     }
 
@@ -577,7 +577,10 @@ class AmneziaApp {
                 this.updatePublicIp(data.public_ip, data.public_ip_geo_country_code);
             } else {
                 const el = this.getElement('publicIp');
-                if (el) el.textContent = 'Not detected';
+                if (el) {
+                    el.textContent = 'Not detected';
+                    el.className = 'whitespace-nowrap text-gray-700 dark:text-[#bac5d4]';
+                }
             }
         } catch (error) {
             console.error('Error loading public IP:', error);
@@ -613,6 +616,7 @@ class AmneziaApp {
                 return this.renderServerClients(serverId, clients, server.traffic || {});
             },
         });
+        window.Ui.syncTip(); // a tip over a button that is gone goes too
         this.drawTraffic();
     }
 
@@ -704,6 +708,7 @@ class AmneziaApp {
             escapeHtml: (v) => this.escapeHtml(v),
             isClientActiveFromTraffic: (t) => this.isClientActiveFromTraffic(t),
         });
+        window.Ui.syncTip();
     }
 
     // --- traffic history: the page's last hour, and the small charts drawn from it ------
@@ -837,7 +842,7 @@ class AmneziaApp {
         const serversList = this.getElement('serversList');
         if (serversList) {
             serversList.innerHTML = `
-                <div class="text-center py-8 text-red-500 dark:text-[#fca5a5]">
+                <div class="text-center py-8 text-red-700 dark:text-[#f87171]">
                     ${message}
                 </div>
             `;
@@ -871,7 +876,7 @@ class AmneziaApp {
         const ok = await window.Ui.confirm({
             title: `Delete ${this.escapeHtml(client?.name || 'this client')}?`,
             body: `Its config stops working on the device right away and `
-                + `<span class="font-mono">${this.escapeHtml(client?.client_ip || '')}</span> becomes free. This cannot be undone.`,
+                + `${window.ServerUi.addr(client?.client_ip || '', (v) => this.escapeHtml(v))} becomes free. This cannot be undone.`,
             confirmLabel: 'Delete client',
         });
         if (!ok) return;

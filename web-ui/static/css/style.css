@@ -14,10 +14,25 @@ body.dark {
 body { color-scheme: light; }
 body.dark { color-scheme: dark; }
 
-/* A visible focus ring for keyboard users on anything without its own. */
+/* A visible focus ring for keyboard users on anything without its own: lan-dash's
+   accent outline (fields keep their own border and ring). */
 input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
-    outline: 2px solid #a855f7;
+    outline: 2px solid #7e22ce;
     outline-offset: 2px;
+}
+/* :where() keeps it as specific as the rule above, so a field's own focus and the
+   menu items' focus:outline-none still win in the dark theme. */
+:where(body.dark) :is(input, button, select, textarea, summary):focus-visible {
+    outline-color: #c084fc;
+}
+
+/* The page's own tooltip (ui.js): where it sits. Its look is the .tip component. */
+#tip {
+    position: fixed;
+    z-index: 70;
+    pointer-events: none;
+    max-width: 340px;
+    white-space: pre-line;
 }
 
 /* The ↓/↑ arrows of a client row flash green when their total changes. */

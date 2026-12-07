@@ -14,16 +14,16 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ cache_bust }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}?v={{ cache_bust }}">
 </head>
-<body class="bg-[#e9ebef] text-gray-900 dark:bg-[#111827] dark:text-[#e5e7eb] antialiased">
+<body class="bg-[#e9ebef] text-[14px] text-gray-900 dark:bg-[#111827] dark:text-[#e5e7eb] antialiased">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-5">
         <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-                <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900 dark:text-[#f1f5f9]">AmneziaWG Web UI</h1>
+                <h1 class="text-[28px] leading-9 font-bold tracking-[-0.02em] text-gray-900 dark:text-[#f1f5f9]">AmneziaWG Web UI</h1>
                 <p class="mt-1 text-xs font-mono text-gray-700 dark:text-[#bac5d4]">{{ build_label }}</p>
             </div>
             <div class="flex items-center gap-2">
                 <span id="statusFrame" data-state="connecting" title="Connecting"
-                      class="inline-flex items-center gap-2 h-9 px-3 rounded-full border border-gray-400 bg-white text-sm text-gray-800 dark:bg-[#1f2937] dark:border-[#334155] dark:text-[#d7dee9]">
+                      class="inline-flex items-center gap-2 h-9 px-3 rounded-full border border-gray-400 bg-white text-[13px] text-gray-700 dark:bg-[#1f2937] dark:border-[#334155] dark:text-[#bac5d4]">
                     <span id="statusDot" class="w-2 h-2 rounded-full bg-gray-400"></span><span id="status">Connecting…</span>
                 </span>
                 <button id="activityBtn" type="button" data-action="open-activity" aria-label="Activity" title="Activity"
@@ -53,27 +53,27 @@
         <section aria-label="Status"
                  class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]">
             <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0">
-                <span class="section-title">Public IP</span>
+                <span class="section-title whitespace-nowrap">Public IP</span>
                 <span class="flex items-center gap-1">
-                    <span id="publicIp" class="font-mono text-sm font-medium text-gray-900 dark:text-[#f1f5f9]">Detecting…</span>
+                    <span id="publicIp" class="whitespace-nowrap text-gray-700 dark:text-[#bac5d4]">Detecting…</span>
                     <button id="refreshIpBtn" type="button" class="icon-btn icon-btn-sm" aria-label="Detect public IP again" title="Detect public IP again">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                     </button>
                 </span>
             </div>
             <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0 border-t sm:border-t-0 sm:border-l border-gray-300 dark:border-[#334155]">
-                <span class="section-title">Servers</span>
-                <span class="text-sm"><strong id="stripServersRunning" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripServersTotal">–</span> running</span>
+                <span class="section-title whitespace-nowrap">Servers</span>
+                <span class="whitespace-nowrap"><strong id="stripServersRunning" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripServersTotal">–</span> running</span>
             </div>
             <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0 border-t lg:border-t-0 lg:border-l border-gray-300 dark:border-[#334155]">
-                <span class="section-title">Clients</span>
-                <span class="text-sm"><strong id="stripClientsOnline" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripClientsTotal">–</span> online</span>
+                <span class="section-title whitespace-nowrap">Clients</span>
+                <span class="whitespace-nowrap"><strong id="stripClientsOnline" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripClientsTotal">–</span> online</span>
             </div>
             <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0 border-t sm:border-l lg:border-t-0 border-gray-300 dark:border-[#334155]">
-                <span class="section-title">Traffic</span>
+                <span class="section-title whitespace-nowrap">Traffic</span>
                 <span class="flex items-center gap-2.5" title="Every running server, the last hour: download above the line, upload below">
                     <span id="stripTrafficChart"></span>
-                    <span class="text-sm"><strong id="stripTrafficNow" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> Mbit/s</span>
+                    <span class="whitespace-nowrap"><strong id="stripTrafficNow" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> Mbit/s</span>
                 </span>
             </div>
         </section>
@@ -92,15 +92,15 @@
     </div>
 
     <!-- Roots for static/js/ui.js: the drawer (forms), centred dialogs (views and
-         questions), the ⋯ menu and toasts. Hidden until used. -->
+         questions), the ⋯ menu, the tooltip and toasts. Hidden until used. -->
     <div id="drawerRoot" hidden>
         <div class="drawer-overlay fixed inset-0 z-40 bg-gray-900/40 dark:bg-black/60" data-close="drawer"></div>
         <aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle"
-               class="drawer-panel fixed inset-y-0 right-0 z-40 w-full sm:w-[34rem] flex flex-col bg-white border-l border-gray-300 shadow-2xl dark:bg-[#1f2937] dark:border-[#334155]">
+               class="drawer-panel fixed inset-y-0 right-0 z-40 w-full sm:w-[34rem] flex flex-col bg-white border-l border-gray-300 shadow-[-12px_0_32px_rgba(15,23,42,.18)] dark:bg-[#1f2937] dark:border-[#334155] dark:shadow-[-12px_0_32px_rgba(0,0,0,.5)]">
             <header class="flex items-start justify-between gap-3 px-5 py-4 border-b border-gray-300 dark:border-[#334155]">
                 <div class="min-w-0">
                     <h2 id="drawerTitle" class="text-lg font-semibold text-gray-900 dark:text-[#f1f5f9]"></h2>
-                    <p id="drawerSub" class="text-sm text-gray-700 dark:text-[#bac5d4]"></p>
+                    <p id="drawerSub" class="mt-0.5 text-[12.5px] text-gray-600 dark:text-[#98a6ba]"></p>
                 </div>
                 <button type="button" class="icon-btn" data-close="drawer" aria-label="Close">
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -114,17 +114,21 @@
     </div>
 
     <div id="dialogRoot" hidden>
-        <div class="dialog-overlay fixed inset-0 z-50 bg-gray-900/50 dark:bg-black/70" data-close="dialog"></div>
+        <div class="dialog-overlay fixed inset-0 z-50 bg-gray-900/40 dark:bg-black/60" data-close="dialog"></div>
         <div class="fixed inset-0 z-50 overflow-y-auto pointer-events-none">
             <div class="min-h-full flex items-center justify-center p-4">
                 <div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle"
-                     class="dialog-panel pointer-events-auto w-full max-w-lg rounded-xl bg-white shadow-2xl border border-gray-400 dark:bg-[#1f2937] dark:border-[#334155]"></div>
+                     class="dialog-panel pointer-events-auto w-full max-w-lg rounded-xl bg-white shadow-[0_16px_40px_rgba(15,23,42,.18)] border border-gray-400 dark:bg-[#1f2937] dark:border-[#334155] dark:shadow-[0_16px_40px_rgba(0,0,0,.5)]"></div>
             </div>
         </div>
     </div>
 
     <div id="menu" role="menu" hidden
-         class="fixed z-[55] min-w-[12rem] py-1 rounded-lg border border-gray-400 bg-white shadow-lg dark:bg-[#1f2937] dark:border-[#334155]"></div>
+         class="fixed z-[55] min-w-[12rem] py-1 rounded-lg border border-gray-400 bg-white shadow-[0_6px_18px_rgba(15,23,42,.18)] dark:bg-[#1f2937] dark:border-[#334155] dark:shadow-[0_6px_18px_rgba(0,0,0,.5)]"></div>
+
+    <!-- The page's own tooltip for every title (ui.js): the mouse after a short rest,
+         or a keyboard focus. -->
+    <div id="tip" class="tip" role="tooltip" hidden></div>
 
     <div id="toasts" aria-live="polite"
          class="toast-root fixed z-[60] right-4 left-4 sm:left-auto flex flex-col items-stretch sm:items-end gap-2 pointer-events-none"></div>

@@ -31,11 +31,16 @@ PALETTE = (
 COLOUR = re.compile(rf"(?P<kind>bg|text|border)-(?:white|black|(?:{PALETTE})-\d{{2,3}})(?:/\d+)?")
 
 # A new colour class must get a dark: partner or be added here on purpose. These look
-# right on both backgrounds: status dots (live, suspended, connecting), the Stopped
-# pill's grey, the traffic arrows' mid-grey, and the QR code's white frame (a QR
-# needs a light quiet zone to scan).
-THEME_NEUTRAL = {"bg-amber-400", "bg-gray-200", "bg-gray-400", "bg-green-500", "bg-white", "text-gray-400"}
+# right on both backgrounds: status dots (suspended and reconnecting are lan-dash's
+# warn-dot in both themes, connecting grey), the traffic arrows' mid-grey, and the QR
+# code's white frame (a QR needs a light quiet zone to scan).
+THEME_NEUTRAL = {"bg-amber-500", "bg-gray-400", "bg-white", "text-gray-400"}
 ALLOWED_UNPAIRED = THEME_NEUTRAL
+
+# The components in tailwind.input.css follow the same rule, per CSS rule: white text
+# on the purple and red buttons reads the same in both themes.
+COMPONENT_CSS = WEB_UI.parent / "tailwind.input.css"
+COMPONENT_UNPAIRED = {"text-white"}
 
 
 def class_units():
@@ -141,6 +146,21 @@ class DarkModeTests(unittest.TestCase):
         # Keeps the lists honest: an entry whose class is gone from the markup goes too.
         used = {t for unit in class_units() for t in unit.split() if COLOUR.fullmatch(t)}
         self.assertEqual(sorted(ALLOWED_UNPAIRED - used), [])
+
+    def test_every_component_colour_has_a_dark_partner(self):
+        css = re.sub(r"/\*.*?\*/", "", COMPONENT_CSS.read_text(encoding="utf-8"), flags=re.DOTALL)
+        unpaired, used = set(), set()
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            tokens = " ".join(re.findall(r"@apply\s+([^;]+);", body)).split()
+            dark_kinds = {t.split(":", 1)[1].split("-", 1)[0] for t in tokens if t.startswith("dark:")}
+            for token in tokens:
+                m = COLOUR.fullmatch(token)
+                if m and m["kind"] not in dark_kinds:
+                    used.add(token)
+                    if token not in COMPONENT_UNPAIRED:
+                        unpaired.add(f"{selector.strip()}: {token}")
+        self.assertEqual(sorted(unpaired), [], "add a dark: partner in the same rule, or list it on purpose above")
+        self.assertEqual(sorted(COMPONENT_UNPAIRED - used), [])
 
     def test_the_old_override_style_is_gone(self):
         css = (WEB_UI / "static" / "css" / "style.css").read_text(encoding="utf-8")

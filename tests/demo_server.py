@@ -510,7 +510,7 @@ def main():
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on; 0.0.0.0 for the LAN (no sign-in!)")
     parser.add_argument("--empty", action="store_true", help="start with no servers")
-    parser.add_argument("--label", default="demo (example data)", help="build label under the heading")
+    parser.add_argument("--label", default="demo · example data", help="build label under the heading")
     parser.add_argument("--day-time", metavar="HH:MM", help="play the invented day as if it were HH:MM now (screenshots)")
     args = parser.parse_args()
     if args.day_time:

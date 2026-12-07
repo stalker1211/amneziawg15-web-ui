@@ -14,6 +14,38 @@ class ServerUi {
             : '';
     }
 
+    // The flag before an address or a place, 4 px from it; nothing without a country.
+    static flagHtml(countryCode) {
+        const flag = ServerUi.flag(countryCode);
+        return flag ? `<span class="mr-1">${flag}</span>` : '';
+    }
+
+    // An address's colour by its value, not by where it shows: `addr-lan` (teal) for a
+    // private, CGNAT, loopback or link-local one, v4 or v6 (a v4-mapped v6 as its v4);
+    // `addr-net` (violet) for any other, a host name included. A port ("[::1]:51820") or
+    // a prefix length ("10.8.0.0/24") stays in the text and out of the decision.
+    static addrClass(value) {
+        let host = String(value ?? '').trim();
+        host = (host.match(/^\[(.+)\](?::\d+)?$/) || host.match(/^([^:]+):\d+$/) || [null, host])[1];
+        host = host.replace(/\/\d+$/, '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+        const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+        if (v4) {
+            const [a, b] = [Number(v4[1]), Number(v4[2])];
+            const lan = a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+                || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254);
+            return lan ? 'addr-lan' : 'addr-net';
+        }
+        // ::1 however its zeros are written; fc00::/7 (ULA) and fe80::/10 (link-local) by
+        // their first group, written in full.
+        const lan6 = /^[0:]+:0*1$/.test(host) || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host);
+        return host.includes(':') && lan6 ? 'addr-lan' : 'addr-net';
+    }
+
+    // An address in its colour; `escapeHtml` is the caller's.
+    static addr(value, escapeHtml) {
+        return `<span class="${ServerUi.addrClass(value)}">${escapeHtml(value ?? '')}</span>`;
+    }
+
     // "5 min ago" style, for the egress check time.
     static ago(epochSeconds) {
         const ts = Number(epochSeconds);
@@ -25,13 +57,14 @@ class ServerUi {
         return `${Math.round(s / 86400)} d ago`;
     }
 
-    // "3 Sep, 21:15" for when a config was handed out.
+    static MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    // "3 Sep 21:15" for when a config was handed out (lan-dash's dates: no comma).
     static stamp(epochSeconds) {
         const ts = Number(epochSeconds);
         if (!Number.isFinite(ts) || ts <= 0) return '';
         const d = new Date(ts * 1000);
-        const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
-        return `${d.getDate()} ${month}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        return `${d.getDate()} ${ServerUi.MONTHS[d.getMonth()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     }
 
     // Byte counts as `awg show` prints them: "0 B", "1.39 MiB".
@@ -78,9 +111,9 @@ class ServerUi {
         const facts = [
             `<span class="font-medium text-gray-900 dark:text-[#e5e7eb]">${safe(server.protocol || window.Protocols.DEFAULT)}</span>`,
             `<span>UDP <span class="font-mono">${safe(server.port)}</span></span>`,
-            `<span class="font-mono">${safe(server.subnet)}</span>`,
+            ServerUi.addr(server.subnet, safe),
             `<span class="font-mono">${safe(server.interface)}</span>`,
-            ...(server.endpoint_host ? [`<span title="Clients dial this host">→ <span class="font-mono">${safe(server.endpoint_host)}</span></span>`] : []),
+            ...(server.endpoint_host ? [`<span title="Clients dial this host">→ ${ServerUi.addr(server.endpoint_host, safe)}</span>`] : []),
             `<span>NAT ${server.enable_nat ? 'on' : 'off'}</span>`,
             `<span>LAN ${server.block_lan_cidrs ? 'blocked' : 'allowed'}</span>`,
         ].join(sep);
@@ -88,54 +121,55 @@ class ServerUi {
         // its switch is (a title shows nothing on a touch screen).
         const analyzer = server.connection_analyzer ? 'on' : 'off';
         const analyzerIcon = `<button type="button" data-action="server-settings" data-server="${id}"
-            class="flex-none -my-1 p-1 rounded-md hover:bg-gray-100 dark:hover:bg-[#273449] focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 dark:focus-visible:ring-[#a855f7] ${
-                server.connection_analyzer ? 'text-purple-700 dark:text-[#c084fc]' : 'text-gray-500 dark:text-[#8391a7]'}"
+            class="flex-none -my-1 p-1 rounded-md hover:bg-gray-100 dark:hover:bg-[#273449] ${
+                server.connection_analyzer ? 'text-purple-700 dark:text-[#c084fc]' : 'text-gray-500 dark:text-[#7b8aa1]'}"
             title="Connection analyzer ${analyzer}" aria-label="Connection analyzer ${analyzer}">${icon('radar', 'w-4 h-4')}</button>`;
 
         const probe = server.egress_probe && typeof server.egress_probe === 'object' ? server.egress_probe : null;
         let egress;
         if (!running) {
-            egress = '<span class="text-gray-700 dark:text-[#bac5d4]">Egress not checked while the server is stopped</span>';
+            egress = '<span>Egress not checked while the server is stopped</span>';
         } else if (probe && probe.external_ip) {
             const cc = String(probe.external_ip_geo_country_code || '').toUpperCase();
             const where = [cc, probe.external_ip_geo].filter(Boolean).join(' / ');
             const checked = ServerUi.ago(probe.checked_at);
             const via = probe.service_name || probe.service;
-            egress = `<span class="text-gray-700 dark:text-[#bac5d4]">Egress</span>
-                <span class="font-mono text-gray-900 dark:text-[#e5e7eb]">${safe(probe.external_ip)}</span>
-                ${where ? `<span>${ServerUi.flag(cc)} ${safe(where)}</span>` : ''}
+            egress = `<span>Egress</span>
+                <span>${ServerUi.flagHtml(cc)}${ServerUi.addr(probe.external_ip, safe)}</span>
+                ${where ? `<span>${safe(where)}</span>` : ''}
                 ${checked || via ? `<span class="text-gray-600 dark:text-[#98a6ba]">${checked ? `checked ${safe(checked)}` : ''}${via ? ` via ${safe(via)}` : ''}</span>` : ''}`;
         } else if (probe) {
-            egress = `<span class="text-red-600 dark:text-[#fca5a5]" title="${safe(probe.error || '')}">No external access</span>`;
+            egress = `<span class="text-red-700 dark:text-[#f87171]" title="${safe(probe.error || '')}">No external access</span>`;
         } else {
-            egress = '<span class="text-gray-700 dark:text-[#bac5d4]">Egress not checked yet</span>';
+            egress = '<span>Egress not checked yet</span>';
         }
 
         // The last hour of a running server; a click opens the Traffic dialog. AmneziaApp
         // draws the chart and the rates into it (drawTraffic): the chart needs its width.
         // Beside it (under it on a phone), what the server carried since it started; a
-        // click there opens the same dialog.
+        // click there opens the same dialog. Both sit in a well, lan-dash's inset ground.
+        const well = 'well text-left transition hover:bg-gray-100 hover:border-gray-400 dark:hover:bg-[#273449] dark:hover:border-[#475569]';
         const band = running ? `
                 <div class="mt-1 flex flex-col sm:flex-row gap-2">
                 <button type="button" data-action="server-traffic" data-server="${id}" aria-label="Traffic of ${safe(server.name)}: open its history"
-                    class="flex-1 min-w-0 flex items-center gap-4 rounded-lg border border-gray-300 px-3 py-2 text-left transition hover:bg-gray-50 hover:border-gray-400 dark:border-[#334155] dark:hover:bg-[#273449] dark:hover:border-[#475569]">
+                    class="flex-1 min-w-0 flex items-center gap-4 px-3 py-2 ${well}">
                     <span class="flex flex-col gap-0.5 flex-none w-[4.5rem]">
                         <span class="section-title">Traffic</span>
                         <span class="text-xs text-gray-600 dark:text-[#98a6ba]">last hour</span>
                     </span>
                     <span data-band-plot="${id}" class="flex-1 min-w-0 h-11"></span>
-                    <span data-band-now="${id}" class="flex flex-col gap-0.5 flex-none text-xs tabular-nums text-right text-gray-800 dark:text-[#d7dee9]">${ServerUi.bandNowHtml(server.traffic || {})}</span>
+                    <span data-band-now="${id}" class="flex flex-col gap-0.5 flex-none text-xs tabular-nums text-right text-gray-700 dark:text-[#bac5d4]">${ServerUi.bandNowHtml(server.traffic || {})}</span>
                 </button>
                 <button type="button" data-action="server-traffic" data-server="${id}" data-total="${id}" aria-label="Totals of ${safe(server.name)}: open its traffic history"
-                    class="flex-none sm:w-60 flex items-center justify-between gap-4 rounded-lg border border-gray-300 px-3 py-2 text-left transition hover:bg-gray-50 hover:border-gray-400 dark:border-[#334155] dark:hover:bg-[#273449] dark:hover:border-[#475569]">${ServerUi.totalHtml(server.totals)}</button>
+                    class="flex-none sm:w-60 flex items-center justify-between gap-4 px-3 py-2 ${well}">${ServerUi.totalHtml(server.totals)}</button>
                 </div>` : '';
 
         const status = running
-            ? '<span class="pill bg-green-100 text-green-800 dark:bg-[#14532d] dark:text-[#86efac]">Running</span>'
-            : '<span class="pill bg-gray-200 text-gray-800 dark:bg-[#334155] dark:text-[#d7dee9]">Stopped</span>';
+            ? '<span class="pill pill-ok">Running</span>'
+            : '<span class="pill pill-dim">Stopped</span>';
 
         return `
-        <article class="server-card rounded-xl border border-gray-400 bg-white shadow-sm dark:bg-[#1f2937] dark:border-[#334155]" aria-label="${safe(server.name)}" data-server-id="${id}">
+        <article class="server-card rounded-xl border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]" aria-label="${safe(server.name)}" data-server-id="${id}">
             <div class="p-4 sm:p-5 flex flex-col gap-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
                     <div class="flex items-center gap-3 min-w-0">
@@ -154,15 +188,15 @@ class ServerUi {
                         <button type="button" class="icon-btn" data-action="server-menu" data-server="${id}" aria-label="More actions for ${safe(server.name)}" aria-haspopup="menu" title="More">${icon('dots')}</button>
                     </div>
                 </div>
-                <div class="${running ? '' : 'opacity-75'} flex flex-col gap-1.5">
-                    <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-800 dark:text-[#d7dee9]">${facts}</p>
-                    <p class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-gray-800 dark:text-[#d7dee9]">
+                <div class="${running ? '' : 'opacity-75 dimmed'} flex flex-col gap-1.5">
+                    <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-700 dark:text-[#bac5d4]">${facts}</p>
+                    <p class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-gray-700 dark:text-[#bac5d4]">
                         ${egress}
                         <button type="button" class="icon-btn icon-btn-sm" data-action="probe-egress" data-server="${id}" aria-label="Check egress IP again" title="Check egress IP again">${icon('refresh', 'w-3.5 h-3.5')}</button>
                     </p>
                 </div>${band}
             </div>
-            <div id="clients-${id}" class="border-t border-gray-300 dark:border-[#2b3647] ${running ? '' : 'opacity-75'}">
+            <div id="clients-${id}" class="border-t border-gray-300 dark:border-[#334155] ${running ? '' : 'opacity-75 dimmed'}">
                 ${renderServerClients(server.id, server.clients || [])}
             </div>
         </article>`;
@@ -200,7 +234,7 @@ class ServerUi {
                 <span class="section-title">Total</span>
                 <span class="text-xs text-gray-600 dark:text-[#98a6ba] whitespace-nowrap">${since}</span>
             </span>
-            <span class="flex flex-col gap-0.5 flex-none text-xs tabular-nums text-right text-gray-800 dark:text-[#d7dee9]">${line('↓', 'sent_bytes')}${line('↑', 'received_bytes')}</span>`;
+            <span class="flex flex-col gap-0.5 flex-none text-xs tabular-nums text-right text-gray-700 dark:text-[#bac5d4]">${line('↓', 'sent_bytes')}${line('↑', 'received_bytes')}</span>`;
     }
 
     // "3 d 4 h", "2 h 10 min", "5 min": how long an interface has been up.
@@ -237,7 +271,7 @@ class ServerUi {
         const rows = clients.map((client) => ServerUi.clientRowHtml({
             server, client, clientTraffic: traffic[client.id] || {}, spark: sparks[client.id], safe, isClientActiveFromTraffic,
         })).join('');
-        return `${header}<ul class="divide-y divide-gray-300 dark:divide-[#2b3647]">${rows}</ul>`;
+        return `${header}<ul class="divide-y divide-gray-300 dark:divide-[#334155]">${rows}</ul>`;
     }
 
     // The 2.8 verdicts (a client's `diagnosis` in its traffic entry): the pill, which opens
@@ -245,7 +279,7 @@ class ServerUi {
     static DIAGNOSES = {
         old_config: {
             label: 'Old config',
-            pill: 'bg-red-100 text-red-800 hover:bg-red-200 dark:bg-[#3b1219] dark:text-[#fca5a5] dark:hover:bg-[#5c1a26]',
+            pill: 'pill-bad hover:bg-red-200 dark:hover:bg-[#5c1a1a]',
             row: 'bg-red-50 dark:bg-[#2a1c24]',
             title: 'Its handshakes carry parameters this server no longer uses. Show the evidence.',
         },
@@ -279,11 +313,11 @@ class ServerUi {
                 ? `<button type="button" class="pill flex-none ${diagnosis.pill}" data-action="client-diagnosis"
                        data-server="${safe(server.id)}" data-client="${safe(client.id)}" title="${diagnosis.title}">${window.Ui.icon('alert', 'w-3 h-3')}${diagnosis.label}</button>`
                 : '',
-            dotClass: `w-2.5 h-2.5 rounded-full flex-none ${suspended ? 'bg-amber-400'
-                : on ? 'bg-green-500' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#64748b]'}`,
+            dotClass: `w-2 h-2 rounded-full flex-none ${suspended ? 'bg-amber-500'
+                : on ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]'}`,
             dotTitle: suspended ? 'Suspended' : on ? 'Online: handshake in the last 5 minutes' : 'Offline',
             place: endpoint
-                ? `${ServerUi.flag(cc)} <span class="font-mono">${safe(endpoint)}</span>${where ? ` <span class="text-gray-700 dark:text-[#bac5d4]">${safe(where)}</span>` : ''}`
+                ? `${ServerUi.flagHtml(cc)}${ServerUi.addr(endpoint, safe)}${where ? ` <span>${safe(where)}</span>` : ''}`
                 : '<span class="text-gray-600 dark:text-[#98a6ba]">Not connected</span>',
             handshake: endpoint && age ? `handshake ${age}` : '',
             down: ServerUi.bytes(clientTraffic.sent_bytes),
@@ -311,10 +345,10 @@ class ServerUi {
         const cid = safe(client.id);
         const suspended = !!client.suspended;
         const cells = ServerUi.liveCells({ server, client, clientTraffic, spark, safe, isClientActiveFromTraffic });
-        const dim = suspended ? 'opacity-70' : '';
+        const dim = suspended ? 'opacity-70 dimmed' : ''; // dimmed: its addresses in the text's colour
 
         const suspendedPill = suspended
-            ? '<span class="pill bg-amber-100 text-amber-800 dark:bg-[#451a03] dark:text-[#fcd34d]">Suspended</span>' : '';
+            ? '<span class="pill pill-warn">Suspended</span>' : '';
         const issuedOn = ServerUi.stamp(client.config_issued_at);
         const reimportPill = client.config_outdated
             ? `<button type="button" class="pill flex-none bg-rose-100 text-rose-800 hover:bg-rose-200 dark:bg-[#4c0519] dark:text-[#fda4af] dark:hover:bg-[#6b0f2a]"
@@ -326,14 +360,14 @@ class ServerUi {
         <li class="${cells.rowClass}" data-client-id="${cid}">
             <div class="col-span-2 md:col-span-1 flex items-center gap-2 min-w-0 ${dim}">
                 <span data-cell="dot" class="${cells.dotClass}" title="${cells.dotTitle}"></span>
-                <span class="text-sm font-medium text-sky-700 dark:text-[#7dd3fc] truncate" data-name="${cid}">${safe(client.name)}</span>
-                <span class="font-mono text-xs text-gray-700 dark:text-[#bac5d4]">${safe(client.client_ip)}</span>
+                <span class="text-sm font-semibold text-sky-700 dark:text-[#60a5fa] truncate" data-name="${cid}">${safe(client.name)}</span>
+                <span class="text-xs ${ServerUi.addrClass(client.client_ip)}">${safe(client.client_ip)}</span>
             </div>
-            <div class="col-span-2 md:col-span-1 flex flex-col items-start gap-0.5 text-xs text-gray-800 dark:text-[#d7dee9] min-w-0">
+            <div class="col-span-2 md:col-span-1 flex flex-col items-start gap-0.5 text-xs text-gray-700 dark:text-[#bac5d4] min-w-0">
                 <span class="flex items-center gap-2 min-w-0 max-w-full"><span data-cell="diagnosis" class="contents" data-verdict="${cells.verdict}">${cells.diagnosis}</span>${reimportPill}${suspendedPill}<span data-cell="place" class="min-w-0 truncate ${dim}">${cells.place}</span></span>
-                <span data-cell="handshake" class="text-gray-700 dark:text-[#bac5d4] ${dim}"${cells.handshake ? '' : ' hidden'}>${safe(cells.handshake)}</span>
+                <span data-cell="handshake" class="text-gray-600 dark:text-[#98a6ba] ${dim}"${cells.handshake ? '' : ' hidden'}>${safe(cells.handshake)}</span>
             </div>
-            <div class="flex flex-col whitespace-nowrap text-xs font-mono tabular-nums text-gray-800 dark:text-[#d7dee9] md:text-right ${dim}">
+            <div class="flex flex-col whitespace-nowrap text-xs tabular-nums text-gray-700 dark:text-[#bac5d4] md:text-right ${dim}">
                 <span title="Downloaded by the device"><span class="traffic-arrow" data-cell="down-arrow">↓</span> <span data-cell="down">${safe(cells.down)}</span></span>
                 <span title="Uploaded by the device"><span class="traffic-arrow" data-cell="up-arrow">↑</span> <span data-cell="up">${safe(cells.up)}</span></span>
                 <span data-cell="spark" class="${cells.sparkClass}" title="${cells.sparkTitle}">${cells.spark}</span>
