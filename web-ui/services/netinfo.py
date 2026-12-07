@@ -174,11 +174,12 @@ class NetInfo:
         Unbounded growth was slow but real: one entry per distinct client endpoint IP,
         never removed.
         """
-        label, country_code = place
+        label, country_code = place[:2]
+        owner = place[2] if len(place) > 2 else None
         with self._geoip_lock:
             if provider != self.geoip_provider:
                 return
-            self._geoip_cache[ip] = {"ts": now, "ttl": ttl, "label": label, "country_code": country_code}
+            self._geoip_cache[ip] = {"ts": now, "ttl": ttl, "label": label, "country_code": country_code, "owner": owner}
 
             if len(self._geoip_cache) <= self.GEOIP_CACHE_MAX_ENTRIES:
                 return
@@ -326,11 +327,25 @@ class NetInfo:
 
     def _place_at(self, base_url, ip, timeout):
         """(label, country code) from one service; raises when it has no place."""
+        return self._answer_at(base_url, ip, timeout)[:2]
+
+    def _answer_at(self, base_url, ip, timeout):
+        """(label, country code, owner) from one service; raises when it has no place."""
         data = self._ask_geoip(base_url, ip, timeout)
         label, country_code = _geo_label(data), _country_code(data)
         if not label and not country_code:
             raise ValueError("no country or place in the answer")
-        return (label, country_code)
+        return (label, country_code, _owner(data))
+
+    def geoip_owner(self, ip):
+        """Who holds a public IP (its network's organisation, e.g. "Proton AG"), from the
+        cache only, for the page's address tip: None until lookup_geoip placed it, or when
+        the source named none. The place stays lookup_geoip's (label, country code)."""
+        ip = self._geoip_candidate(ip)
+        cached = self._geoip_cache.get(ip) if ip else None
+        if not isinstance(cached, dict) or (time.time() - cached["ts"]) >= cached["ttl"]:
+            return None
+        return cached.get("owner")
 
     def lookup_geoip(self, ip):
         """Return (geo label, country code) for a public IP with caching.
@@ -355,7 +370,7 @@ class NetInfo:
         if provider:
             started = time.monotonic()
             try:
-                place = self._place_at(provider, ip, self.GEOIP_PROVIDER_TIMEOUT_SECONDS)
+                answer = self._answer_at(provider, ip, self.GEOIP_PROVIDER_TIMEOUT_SECONDS)
             except Exception as exc:  # pylint: disable=broad-exception-caught  -- any failure falls back
                 # Its host, never the URL: the path may carry a token.
                 host = _host(provider)
@@ -364,13 +379,13 @@ class NetInfo:
                 self._record_geoip(provider, reason)
             else:
                 self._record_geoip(provider)
-                self._cache_geoip(provider, ip, now, place, self.GEOIP_CACHE_TTL_SECONDS)
-                return place
+                self._cache_geoip(provider, ip, now, answer, self.GEOIP_CACHE_TTL_SECONDS)
+                return answer[:2]
             timeout -= time.monotonic() - started
-        place, ttl = (None, None), self.GEOIP_FAILURE_TTL_SECONDS
+        answer, ttl = (None, None, None), self.GEOIP_FAILURE_TTL_SECONDS
         if timeout >= self.GEOIP_MIN_TIMEOUT_SECONDS:
             try:
-                place = self._place_at(self.GEOIP_DEFAULT_URL, ip, timeout)
+                answer = self._answer_at(self.GEOIP_DEFAULT_URL, ip, timeout)
             except Exception as exc:  # pylint: disable=broad-exception-caught  -- cached as a failure below
                 if not provider:  # ipapi.co was the first source: its record
                     self._record_geoip(provider, str(exc))
@@ -378,8 +393,8 @@ class NetInfo:
                 if not provider:
                     ttl = self.GEOIP_CACHE_TTL_SECONDS
                     self._record_geoip(provider)
-        self._cache_geoip(provider, ip, now, place, ttl)
-        return place
+        self._cache_geoip(provider, ip, now, answer, ttl)
+        return answer[:2]
 
 
 def _new_record():
@@ -451,6 +466,13 @@ def _geo_label(raw):
     if country:
         return str(country)
     return loc or None
+
+
+def _owner(raw):
+    """Who holds the address: `org` (ipapi.co's and lan-dash's: the network's
+    organisation), else ip-api.com's `isp`; at most 120 characters, or None."""
+    owner = str(raw.get("org") or raw.get("isp") or "").strip()[:120]
+    return owner or None
 
 
 def _country_code(raw):

@@ -2154,7 +2154,8 @@ PersistentKeepalive = 25
         traffic, rates = {}, self.history.rates(server_id)
         for client in server.get("clients", []):
             info, seconds = self._peer_telemetry(server, client)
-            geo_label, geo_country_code = self.netinfo.lookup_geoip_cached(self.endpoint_ip(info.get("endpoint")))
+            endpoint_ip = self.endpoint_ip(info.get("endpoint"))
+            geo_label, geo_country_code = self.netinfo.lookup_geoip_cached(endpoint_ip)
             received_bps, sent_bps = rates.get(client.get("id"), (0, 0))
             traffic[client.get("id")] = {
                 "received_bytes": info.get("rx", 0),
@@ -2164,6 +2165,7 @@ PersistentKeepalive = 25
                 "endpoint": info.get("endpoint"),
                 "geo": geo_label,
                 "geo_country_code": geo_country_code,
+                "geo_owner": self.netinfo.geoip_owner(endpoint_ip),
                 "latest_handshake_at": info.get("handshake_at"),
                 "latest_handshake_seconds": seconds,
                 "active": self.is_online(seconds),

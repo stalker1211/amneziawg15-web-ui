@@ -25,9 +25,7 @@ class ServerUi {
     // `addr-net` (violet) for any other, a host name included. A port ("[::1]:51820") or
     // a prefix length ("10.8.0.0/24") stays in the text and out of the decision.
     static addrClass(value) {
-        let host = String(value ?? '').trim();
-        host = (host.match(/^\[(.+)\](?::\d+)?$/) || host.match(/^([^:]+):\d+$/) || [null, host])[1];
-        host = host.replace(/\/\d+$/, '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+        const host = ServerUi.hostOf(value);
         const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
         if (v4) {
             const [a, b] = [Number(v4[1]), Number(v4[2])];
@@ -41,9 +39,28 @@ class ServerUi {
         return host.includes(':') && lan6 ? 'addr-lan' : 'addr-net';
     }
 
-    // An address in its colour; `escapeHtml` is the caller's.
+    // The host of an address as written: "[::1]:51820" → "::1", "10.8.0.0/24" → "10.8.0.0",
+    // lower-cased, a v4-mapped v6 as its v4.
+    static hostOf(value) {
+        let host = String(value ?? '').trim();
+        host = (host.match(/^\[(.+)\](?::\d+)?$/) || host.match(/^([^:]+):\d+$/) || [null, host])[1];
+        return host.replace(/\/\d+$/, '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+    }
+
+    // An address in its colour; `escapeHtml` is the caller's. An Internet IP (not a host
+    // name) gets lan-dash's address tip, wherever it shows (AmneziaApp's 'addr' tip: its
+    // place and who holds it).
     static addr(value, escapeHtml) {
-        return `<span class="${ServerUi.addrClass(value)}">${escapeHtml(value ?? '')}</span>`;
+        const cls = ServerUi.addrClass(value);
+        const host = ServerUi.hostOf(value);
+        const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || (host.includes(':') && /^[0-9a-f:.]+$/.test(host));
+        const tip = cls === 'addr-net' && ip ? ` data-tip="addr" data-addr="${escapeHtml(host)}" title="${escapeHtml(value)}"` : '';
+        return `<span class="${cls}"${tip}>${escapeHtml(value ?? '')}</span>`;
+    }
+
+    // An address with its country's flag before it, kept on one line.
+    static placedAddr(value, safe, countryCode = '') {
+        return `<span class="whitespace-nowrap">${ServerUi.flagHtml(countryCode)}${ServerUi.addr(value, safe)}</span>`;
     }
 
     // "5 min ago" style, for the egress check time.
@@ -94,15 +111,69 @@ class ServerUi {
         return server.status === 'running' && !client.suspended && isActive(clientTraffic);
     }
 
-    static renderServersHtml({ servers, escapeHtml, renderServerClients }) {
+    static renderServersHtml({ servers, escapeHtml, renderServerClients, verdictOf = null, footOf = null }) {
         if (!Array.isArray(servers) || servers.length === 0) {
             return `<p class="rounded-xl border border-dashed border-gray-400 dark:border-[#334155] p-8 text-center text-sm text-gray-700 dark:text-[#bac5d4]">
                 No servers yet. Create one with New server.</p>`;
         }
-        return servers.map((server) => ServerUi.serverCardHtml({ server, escapeHtml, renderServerClients })).join('');
+        return servers.map((server) => ServerUi.serverCardHtml({
+            server, escapeHtml, renderServerClients,
+            verdict: verdictOf ? verdictOf(server) : ServerUi.verdict(server, server.traffic || {}),
+            foot: footOf ? footOf(server) : '',
+        })).join('');
     }
 
-    static serverCardHtml({ server, escapeHtml, renderServerClients }) {
+    // --- a server's verdict, lan-dash's ✓ ⚠ ✗ ---------------------------------------------
+    // ✗ only for the server itself: a health problem /status reports for it (from the
+    // Activity ring, AmneziaApp.healthProblems). A client's trouble (an old config, maybe
+    // blocked, to re-import) makes it ⚠ at most: the server works, the client's row says
+    // what is wrong. Otherwise ok while it runs, off when stopped. `items` say why, worst
+    // first, each at its own level (an old config stays bad in the tip): {level, name, words, own}.
+    static verdict(server, traffic, problems = []) {
+        const items = problems.map((p) => ({ level: 'bad', name: 'Health', words: p.line, own: true }));
+        (server.clients || []).forEach((c) => {
+            const diagnosis = traffic?.[c.id]?.diagnosis?.verdict;
+            if (diagnosis === 'old_config') items.push({ level: 'bad', name: c.name, words: 'trying with an old config', own: false });
+            if (diagnosis === 'maybe_blocked') items.push({ level: 'warn', name: c.name, words: 'maybe blocked', own: false });
+            if (c.config_outdated) items.push({ level: 'warn', name: c.name, words: 'to re-import', own: false });
+        });
+        items.sort((a, b) => (a.level === b.level ? 0 : a.level === 'bad' ? -1 : 1));
+        const level = items.some((i) => i.own) ? 'bad' : items.length ? 'warn'
+            : server.status === 'running' ? 'ok' : 'off';
+        return { level, items };
+    }
+
+    // U+FE0E keeps ⚠ a text glyph in the verdict's colour, not an emoji.
+    static GLYPH = { ok: '✓', warn: '⚠\uFE0E', bad: '✗', off: '–' };
+    // The mark's colour per level, written out whole: Tailwind builds a component only
+    // when its name appears in the source.
+    static VMARK = { ok: 'vmark vmark-ok', warn: 'vmark vmark-warn', bad: 'vmark vmark-bad', off: 'vmark vmark-off' };
+
+    // A tip row's swatch per level (Ui.registerTip tables).
+    static SWATCH = {
+        ok: 'bg-green-500 dark:bg-[#16a34a]',
+        warn: 'bg-amber-500 dark:bg-[#f59e0b]',
+        bad: 'bg-red-500 dark:bg-[#ef4444]',
+        off: 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]',
+    };
+
+    // The card's own classes: a warning's or a failure's border, else the plain one.
+    static cardClass(level) {
+        const border = level === 'warn' ? 'card-warn' : level === 'bad' ? 'card-bad' : 'border-gray-400 dark:border-[#334155]';
+        return `server-card rounded-xl border bg-white dark:bg-[#1f2937] ${border}`;
+    }
+
+    // The mark's title in words (its tip is the table, AmneziaApp's 'verdict' tip).
+    static verdictWords(verdict) {
+        if (verdict.items.length) return verdict.items.map((i) => `${i.name}: ${i.words}`).join('; ');
+        return verdict.level === 'ok' ? 'Running: nothing to look at' : 'Stopped';
+    }
+
+    static markAttrs(verdict) {
+        return { className: `${ServerUi.VMARK[verdict.level]} text-[15px]`, text: ServerUi.GLYPH[verdict.level], title: ServerUi.verdictWords(verdict) };
+    }
+
+    static serverCardHtml({ server, escapeHtml, renderServerClients, verdict = ServerUi.verdict(server, server.traffic || {}), foot = '' }) {
         const safe = (v) => escapeHtml(v ?? '');
         const icon = window.Ui.icon;
         const id = safe(server.id);
@@ -135,7 +206,7 @@ class ServerUi {
             const checked = ServerUi.ago(probe.checked_at);
             const via = probe.service_name || probe.service;
             egress = `<span>Egress</span>
-                <span>${ServerUi.flagHtml(cc)}${ServerUi.addr(probe.external_ip, safe)}</span>
+                ${ServerUi.placedAddr(probe.external_ip, safe, cc)}
                 ${where ? `<span>${safe(where)}</span>` : ''}
                 ${checked || via ? `<span class="text-gray-600 dark:text-[#98a6ba]">${checked ? `checked ${safe(checked)}` : ''}${via ? ` via ${safe(via)}` : ''}</span>` : ''}`;
         } else if (probe) {
@@ -168,12 +239,16 @@ class ServerUi {
             ? '<span class="pill pill-ok">Running</span>'
             : '<span class="pill pill-dim">Stopped</span>';
 
+        const mark = ServerUi.markAttrs(verdict);
         return `
-        <article class="server-card rounded-xl border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]" aria-label="${safe(server.name)}" data-server-id="${id}">
+        <article class="${ServerUi.cardClass(verdict.level)}" aria-label="${safe(server.name)}" data-server-id="${id}">
             <div class="p-4 sm:p-5 flex flex-col gap-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
                     <div class="flex items-center gap-3 min-w-0">
-                        <h3 class="text-lg font-semibold text-purple-700 dark:text-[#c084fc] truncate" data-name="${id}">${safe(server.name)}</h3>
+                        <span class="flex items-center gap-2 min-w-0">
+                            <span data-mark="${id}" data-tip="verdict" data-server="${id}" class="${mark.className}" title="${safe(mark.title)}">${mark.text}</span>
+                            <h3 class="text-[15px] font-semibold text-gray-900 dark:text-[#f1f5f9] truncate" data-name="${id}">${safe(server.name)}</h3>
+                        </span>
                         <label class="switch" title="${running ? 'Stop server' : 'Start server'}">
                             <input type="checkbox" ${running ? 'checked' : ''} aria-label="${safe(server.name)} running"
                                 data-action="toggle-server" data-server="${id}">
@@ -199,6 +274,8 @@ class ServerUi {
             <div id="clients-${id}" class="border-t border-gray-300 dark:border-[#334155] ${running ? '' : 'opacity-75 dimmed'}">
                 ${renderServerClients(server.id, server.clients || [])}
             </div>
+            <button type="button" data-action="server-activity" data-server="${id}" data-foot="${id}" title="Open this server's activity"
+                class="w-full flex items-baseline gap-1.5 px-4 sm:px-5 py-2 rounded-b-xl border-t border-gray-300 dark:border-[#334155] text-left text-xs text-gray-700 dark:text-[#bac5d4] hover:bg-gray-100 dark:hover:bg-[#273449]">${foot}</button>
         </article>`;
     }
 
@@ -291,8 +368,8 @@ class ServerUi {
         },
     };
 
-    // `last:rounded-b-xl`: a tinted last row keeps the card's rounded corners.
-    static ROW_CLASS = 'last:rounded-b-xl px-4 sm:px-5 py-3 grid gap-x-4 gap-y-1.5 grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)_8rem_auto] items-center';
+    // The card's foot comes after the last row, so a tinted row keeps square corners.
+    static ROW_CLASS = 'px-4 sm:px-5 py-3 grid gap-x-4 gap-y-1.5 grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)_8rem_auto] items-center';
 
     // What the telemetry-driven cells of a row show; shared by the render and the patch.
     // An online row gets a third line under its totals: its last hour (`spark`) and its
@@ -317,7 +394,7 @@ class ServerUi {
                 : on ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]'}`,
             dotTitle: suspended ? 'Suspended' : on ? 'Online: handshake in the last 5 minutes' : 'Offline',
             place: endpoint
-                ? `${ServerUi.flagHtml(cc)}${ServerUi.addr(endpoint, safe)}${where ? ` <span>${safe(where)}</span>` : ''}`
+                ? `${ServerUi.placedAddr(endpoint, safe, cc)}${where ? ` <span>${safe(where)}</span>` : ''}`
                 : '<span class="text-gray-600 dark:text-[#98a6ba]">Not connected</span>',
             handshake: endpoint && age ? `handshake ${age}` : '',
             down: ServerUi.bytes(clientTraffic.sent_bytes),
@@ -385,6 +462,9 @@ class ServerUi {
         </li>`;
     }
 
+    // The HTML patchClients last wrote into a cell.
+    static written = new WeakMap();
+
     // Apply a telemetry update to a rendered card: only the data-cell elements change.
     // `previous` is the traffic the rows show now, to flash the arrows of totals that grew.
     static patchClients({ container, server, traffic, previous, sparks = {}, escapeHtml, isClientActiveFromTraffic }) {
@@ -411,8 +491,12 @@ class ServerUi {
                 dot.className = cells.dotClass;
                 dot.title = cells.dotTitle;
             }
+            // Compared with what was written, not read back: a tip sets its title aside.
             const place = cell('place');
-            if (place && place.innerHTML !== cells.place) place.innerHTML = cells.place;
+            if (place && ServerUi.written.get(place) !== cells.place) {
+                place.innerHTML = cells.place;
+                ServerUi.written.set(place, cells.place);
+            }
             const handshake = cell('handshake');
             if (handshake) {
                 handshake.textContent = cells.handshake;

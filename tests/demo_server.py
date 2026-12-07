@@ -54,8 +54,24 @@ GEO = {
     "198.51.100.61": ("Frankfurt am Main", "DE"),
     "198.51.100.23": ("Rotterdam", "NL"),
     "203.0.113.140": ("Moscow", "RU"),
+    "192.0.2.77": ("Riga", "LV"),  # failed sign-ins (seed_activity)
+    "198.51.100.200": ("Singapore", "SG"),
     # ⚙'s Test: the demo's public IPs are documentation addresses, so it asks about this one.
     "8.8.8.8": ("United States / Mountain View, California", "US"),
+}
+# Who holds each address (the address tip's owner): invented names for the documentation ranges.
+OWNERS = {
+    "203.0.113.24": "Example Fibre B.V.",
+    "203.0.113.57": "Example Fibre B.V.",
+    "198.51.100.40": "Demo Mobile Netherlands",
+    "203.0.113.88": "Sample Telekom GmbH",
+    "203.0.113.201": "Sample Net Polska",
+    "198.51.100.17": "Example Hosting B.V.",
+    "198.51.100.61": "Example Hosting GmbH",
+    "198.51.100.23": "Example Hosting B.V.",
+    "203.0.113.140": "Sample Mobile",
+    "192.0.2.77": "Sample Cloud SIA",
+    "198.51.100.200": "Example VPS Pte",
 }
 MiB, GiB = 1024**2, 1024**3
 
@@ -73,6 +89,9 @@ class DemoNetInfo(NetInfo):
 
     def lookup_geoip(self, ip):
         return GEO.get(ip, (None, None))
+
+    def geoip_owner(self, ip):
+        return OWNERS.get(ip)
 
     # The traffic loop's cache-only lookup would skip documentation-range addresses.
     def lookup_geoip_cached(self, ip):

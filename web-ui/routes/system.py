@@ -202,11 +202,14 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
 
     @system_bp.route("/api/system/status")
     def system_status():
-        _, public_ip_geo_country_code = amnezia_manager.netinfo.lookup_geoip(amnezia_manager.public_ip)
+        netinfo = amnezia_manager.netinfo
+        public_ip_geo, public_ip_geo_country_code = netinfo.lookup_geoip(amnezia_manager.public_ip)
         status = {
             "awg_available": (os.path.exists("/usr/bin/awg") and os.path.exists("/usr/bin/awg-quick")),
             "public_ip": amnezia_manager.public_ip,
+            "public_ip_geo": public_ip_geo,
             "public_ip_geo_country_code": public_ip_geo_country_code,
+            "public_ip_geo_owner": netinfo.geoip_owner(amnezia_manager.public_ip),
             "total_servers": len(amnezia_manager.config["servers"]),
             "total_clients": len(amnezia_manager.get_client_configs()),
             "active_servers": len(
@@ -320,7 +323,7 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
         if not new_ip:
             return jsonify({"error": "Could not detect the public IP; nothing was changed"}), 502
         amnezia_manager.public_ip = new_ip
-        _, public_ip_geo_country_code = amnezia_manager.netinfo.lookup_geoip(new_ip)
+        public_ip_geo, public_ip_geo_country_code = amnezia_manager.netinfo.lookup_geoip(new_ip)
 
         for server in amnezia_manager.config["servers"]:
             server["public_ip"] = new_ip
@@ -329,7 +332,9 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
         return jsonify(
             {
                 "public_ip": new_ip,
+                "public_ip_geo": public_ip_geo,
                 "public_ip_geo_country_code": public_ip_geo_country_code,
+                "public_ip_geo_owner": amnezia_manager.netinfo.geoip_owner(new_ip),
             }
         )
 

@@ -27,8 +27,8 @@ docker run -d --name amnezia-web-ui \
   stalker1211/amneziawg15-web-ui:latest
 ```
 
-Open `http://<host>:8080` (`admin` / `changeme`), change the password in **⚙ → Access**,
-add a server. The first server gets port 51820; publish a UDP port for each further
+Open `http://<host>:8080` (`admin` / `changeme`), change the password (**⚙ → Access →
+Change password**), add a server. The first server gets port 51820; publish a UDP port for each further
 one. Compose and variables: [Docker Deployment](#-docker-deployment).
 
 ## ✨ Features
@@ -367,6 +367,7 @@ API with your cached credential.
 | GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 7 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
 | GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 7 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
 | GET | `/api/activity` | the Activity events kept in memory: `{"events": [...newest first], "since": "<boot time>"}` |
+| GET | `/api/geo/<ip>` | where a public address is and who holds it: `{"ip", "place", "country_code", "owner"}` (GeoIP's cache or one lookup) |
 | GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`; `null` where there is no data; totals in bytes; `since`, when the history started |
 | POST | `/api/servers` | create (`name` required; `protocol`, `port`, `subnet`, `mtu`, `dns`, `endpoint_host`, `auto_start`, `enable_nat`, `block_lan_cidrs`, `connection_analyzer`, `transport_params`, `client_defaults`) |
 | DELETE | `/api/servers/<id>` | delete server and its clients |
@@ -456,10 +457,10 @@ The panel is exposed on its port behind HTTP Basic Auth.
 > proxy of your own.
 
 A new volume signs in with `admin` / `changeme`, and the panel shows a **Default
-password** banner until it is changed in **⚙ → Access** (the current password is
-required). It is stored hashed (SHA-512 crypt) in `/etc/amnezia/.htpasswd` and survives
+password** warning at the top until it is changed with **Change password** (there or in
+**⚙ → Access**; the current password is required). It is stored hashed (SHA-512 crypt) in `/etc/amnezia/.htpasswd` and survives
 image updates; other browsers are asked for the new one. `NGINX_PASSWORD` pins it
-instead (the field turns read-only), which also works as a recovery: set it, restart,
+instead (its fields turn read-only), which also works as a recovery: set it, restart,
 sign in, remove it.
 
 > [!NOTE]

@@ -458,7 +458,7 @@ CLIENT_KEYS = {
 # A client's telemetry in `traffic` (and in each traffic_update): the daemon's counters,
 # and since 2.5 its rates over the last tick (bit/s), so the page never differences them.
 TRAFFIC_KEYS = {
-    "received_bytes", "sent_bytes", "received_bps", "sent_bps", "endpoint", "geo", "geo_country_code",
+    "received_bytes", "sent_bytes", "received_bps", "sent_bps", "endpoint", "geo", "geo_country_code", "geo_owner",
     "latest_handshake_at", "latest_handshake_seconds", "active", "diagnosis",
 }  # fmt: skip
 # Stored for the probe (2.8) and never sent: the replaced HeaderProtectionKeys, and when
@@ -691,12 +691,35 @@ class ServerListTests(unittest.TestCase):
         server = _create_server(client)
         manager.get_server(server["id"])["egress_probe"] = {"external_ip": "198.51.100.9", "service": "https://ident.me"}
 
-        with mock.patch.object(manager.netinfo, "lookup_geoip", return_value=("Netherlands / Amsterdam", "NL")):
+        with mock.patch.object(manager.netinfo, "lookup_geoip", return_value=("Netherlands / Amsterdam", "NL")), \
+             mock.patch.object(manager.netinfo, "geoip_owner", return_value="Example Hosting"):  # fmt: skip
             listed = client.get("/api/servers").get_json()[0]
+            status = client.get("/api/system/status").get_json()
 
         self.assertEqual((listed["public_ip_geo"], listed["public_ip_geo_country_code"]), ("Netherlands / Amsterdam", "NL"))
         probe = listed["egress_probe"]
         self.assertEqual((probe["service_name"], probe["external_ip_geo_country_code"]), ("ident.me", "NL"))
+        self.assertEqual(probe["external_ip_geo_owner"], "Example Hosting")
+        # The header's public IP: its place and owner, for the flag and the address tip.
+        self.assertEqual((status["public_ip_geo"], status["public_ip_geo_country_code"], status["public_ip_geo_owner"]),
+                         ("Netherlands / Amsterdam", "NL", "Example Hosting"))  # fmt: skip
+
+
+class GeoRouteTests(unittest.TestCase):
+    def test_an_address_is_placed_and_its_owner_named(self):
+        app, manager = build_app()
+        client = app.test_client()
+        with mock.patch.object(manager.netinfo, "lookup_geoip", return_value=("Sweden / Stockholm", "SE")) as geo, \
+             mock.patch.object(manager.netinfo, "geoip_owner", return_value="Example AB"):  # fmt: skip
+            body = client.get("/api/geo/198.51.100.9").get_json()
+            v6 = client.get("/api/geo/2001:db8::1")
+        geo.assert_any_call("198.51.100.9")
+        self.assertEqual(
+            body, {"ip": "198.51.100.9", "place": "Sweden / Stockholm", "country_code": "SE", "owner": "Example AB"}
+        )
+        self.assertEqual(v6.status_code, 200)
+        refused = client.get("/api/geo/not-an-ip")
+        self.assertEqual((refused.status_code, refused.get_json()["error"]), (400, "Not an IP address"))
 
 
 class ServerRouteTests(_RealSystemApp):
@@ -887,7 +910,8 @@ class SystemRouteExtraTests(_RealSystemApp):
         with mock.patch.object(self.manager, "detect_public_ip", return_value="198.51.100.20"), \
              mock.patch.object(self.manager.netinfo, "lookup_geoip", return_value=("Somewhere", "NL")):  # fmt: skip
             payload = self.client.post("/api/system/refresh-ip", json={}).get_json()
-        self.assertEqual(payload, {"public_ip": "198.51.100.20", "public_ip_geo_country_code": "NL"})
+        self.assertEqual(payload, {"public_ip": "198.51.100.20", "public_ip_geo": "Somewhere",
+                                   "public_ip_geo_country_code": "NL", "public_ip_geo_owner": None})  # fmt: skip
         self.assertEqual(self.manager.public_ip, "198.51.100.20")
         stored = json.loads(Path(self.manager.config_file).read_text(encoding="utf-8"))
         self.assertEqual({s["public_ip"] for s in stored["servers"]}, {"198.51.100.20"})

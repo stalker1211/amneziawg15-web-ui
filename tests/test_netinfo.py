@@ -84,6 +84,24 @@ class GeoIpTests(_Base):
             result, _ = self._lookup(f"8.8.8.{n}", _Response(data=data))
             self.assertEqual(result, expected, data)
 
+    def test_the_owner_comes_from_org_or_isp_and_is_read_from_the_cache_only(self):
+        # The address tip's owner: ipapi.co's and lan-dash's `org`, else ip-api.com's `isp`.
+        cases = [
+            ({"country": "SE", "org": " Proton AG ", "asn": "AS62371"}, "Proton AG"),
+            ({"country": "US", "isp": "Cox Communications"}, "Cox Communications"),
+            ({"country": "NL"}, None),
+            ({"country": "NL", "org": "x" * 300}, "x" * 120),
+        ]  # fmt: skip
+        for n, (data, expected) in enumerate(cases):
+            ip = f"8.8.9.{n}"
+            self.assertIsNone(self.net.geoip_owner(ip))  # not looked up yet: no request for it
+            result, _ = self._lookup(ip, _Response(data=data))
+            self.assertEqual(result[1], data["country"])  # lookup_geoip's shape is unchanged
+            self.assertEqual(self.net.geoip_owner(ip), expected, data)
+        self.assertIsNone(self.net.geoip_owner("10.0.0.1"))
+        with mock.patch(f"{MODULE}.time.time", return_value=time.time() + 2 * 86400):
+            self.assertIsNone(self.net.geoip_owner("8.8.9.0"))  # expired with its place
+
     def test_non_json_answer_has_no_label(self):
         result, _ = self._lookup("8.8.4.4", _Response(text="<html>", content_type="text/html"))
         self.assertEqual(result, (None, None))
@@ -197,7 +215,7 @@ class GeoIpProviderTests(_Base):
         self.assertEqual((result, len(calls)), ((None, None), 2))
         entry = self.net._geoip_cache["8.8.8.8"]
         self.assertEqual(entry["ttl"], self.net.GEOIP_FAILURE_TTL_SECONDS)  # retried in 10 minutes, not a day
-        self.assertEqual(sorted(entry), ["country_code", "label", "ts", "ttl"])  # never the whole answer
+        self.assertEqual(sorted(entry), ["country_code", "label", "owner", "ts", "ttl"])  # never the whole answer
 
     def test_ipapi_stands_in_only_until_the_provider_is_back(self):
         # The provider is down for a minute: ipapi.co's answer is kept 10 minutes, not

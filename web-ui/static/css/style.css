@@ -34,6 +34,11 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
     max-width: 340px;
     white-space: pre-line;
 }
+/* A list as a table (Ui.registerTip): wider, its own cells deciding where lines break. */
+#tip:has(table) {
+    max-width: min(520px, calc(100vw - 16px));
+    white-space: normal;
+}
 
 /* The ↓/↑ arrows of a client row flash green when their total changes. */
 .traffic-arrow {

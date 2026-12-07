@@ -144,13 +144,16 @@ class TrafficTests(unittest.TestCase):
         return (self.manager.get_traffic_for_server(self.server["id"]) or {}).get(self.client["id"])
 
     def test_bytes_endpoint_and_handshake(self):
-        with mock.patch.object(self.manager.netinfo, "lookup_geoip_cached", return_value=("Somewhere", "NL")) as geo:
+        netinfo = self.manager.netinfo
+        with mock.patch.object(netinfo, "lookup_geoip_cached", return_value=("Somewhere", "NL")) as geo, \
+             mock.patch.object(netinfo, "geoip_owner", return_value="Example Net") as owner:  # fmt: skip
             info = self.read({})
         geo.assert_called_with("198.51.100.7")
+        owner.assert_called_with("198.51.100.7")
         self.assertEqual(
             info,
             {"received_bytes": 1_457_520, "sent_bytes": 6_909_870, "received_bps": 0, "sent_bps": 0,
-             "endpoint": "198.51.100.7:60848", "geo": "Somewhere", "geo_country_code": "NL",
+             "endpoint": "198.51.100.7:60848", "geo": "Somewhere", "geo_country_code": "NL", "geo_owner": "Example Net",
              "latest_handshake_at": NOW - 62, "latest_handshake_seconds": 62, "active": True, "diagnosis": None},
         )  # fmt: skip
 

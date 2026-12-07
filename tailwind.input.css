@@ -14,18 +14,19 @@
      border  gray-400 / #334155     line     gray-300 / #334155    hover        gray-100 / #273449
      ink     gray-900 / #f1f5f9     body     gray-900 / #e5e7eb    ink-2        gray-700 / #bac5d4
      muted   gray-600 / #98a6ba     faint    gray-500 / #7b8aa1 (icons and dots, never small text)
-     accent  purple-700 / #c084fc   (server names, Internet addresses, focus)
+     accent  purple-700 / #c084fc   (Internet addresses, focus; a server's name is ink, as a lan-dash card's title)
      name    sky-700 / #60a5fa      (client names)      lan  #0d7d5f / #2dd4bf (private addresses)
      ok      green-700 / #4ade80    warn  amber-700 / #fbbf24     bad  red-700 / #f87171 (verdict text)
      dots    online green-500 / #16a34a, suspended amber-500 in both
    tests/test_frontend.py checks that each palette colour here has its dark: partner. */
 @layer components {
-    /* Focus is style.css's one accent outline, as on every button. */
+    /* Focus is style.css's one accent outline, as on every button. lan-dash's sizes: a
+       button and a field 30 px tall, a small button 28; the header's stay 36 (index.html). */
     .btn {
-        @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-md text-sm font-medium whitespace-nowrap transition
+        @apply inline-flex items-center justify-center gap-1.5 h-[30px] px-3 rounded-md text-[13px] font-medium whitespace-nowrap transition
             disabled:opacity-45 disabled:cursor-not-allowed;
     }
-    .btn-sm { @apply h-8 px-2.5 text-xs; }
+    .btn-sm { @apply h-7 px-2 text-xs; }
     .btn-primary { @apply bg-purple-600 text-white hover:bg-purple-700 dark:bg-[#7c3aed] dark:hover:bg-[#6d28d9]; }
     .btn-secondary {
         @apply bg-white text-gray-800 border border-gray-400 hover:bg-gray-100 hover:border-gray-500
@@ -35,13 +36,13 @@
     .btn-danger { @apply bg-red-600 text-white hover:bg-red-700 dark:bg-[#dc2626] dark:hover:bg-[#b91c1c]; }
 
     .icon-btn {
-        @apply inline-flex items-center justify-center flex-none w-9 h-9 rounded-lg text-gray-700 transition
+        @apply inline-flex items-center justify-center flex-none w-[30px] h-[30px] rounded-md text-gray-700 transition
             hover:bg-gray-100 hover:text-gray-900 dark:text-[#bac5d4] dark:hover:bg-[#273449] dark:hover:text-white;
     }
-    .icon-btn-sm { @apply w-8 h-8; }
+    .icon-btn-sm { @apply w-7 h-7; }
 
     .field {
-        @apply block w-full h-9 px-3 rounded-md border border-gray-500 bg-white text-sm text-gray-900 placeholder-gray-500
+        @apply block w-full h-[30px] px-2.5 rounded-md border border-gray-500 bg-white text-[13px] text-gray-900 placeholder-gray-500
             focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200
             dark:bg-[#111827] dark:border-[#3b4a60] dark:text-[#e5e7eb] dark:placeholder-[#98a6ba] dark:focus:ring-[#4c1d95];
     }
@@ -77,6 +78,32 @@
     .pill-bad { @apply bg-red-100 text-red-800 dark:bg-[#450a0a] dark:text-[#fecaca]; }
     .pill-dim { @apply border border-gray-300 bg-[#f6f7f9] text-gray-600 dark:border-[#334155] dark:bg-[#1a2332] dark:text-[#98a6ba]; }
 
+    /* A server's verdict, lan-dash's ✓ ⚠ ✗ (ServerUi.verdict): the mark before its name, in
+       the card's foot and in the Attention box, in the verdict text colours; – faint for a
+       stopped server with nothing to look at. */
+    .vmark { @apply inline-block flex-none w-4 text-center font-bold leading-none; }
+    .vmark-ok { @apply text-green-700 dark:text-[#4ade80]; }
+    .vmark-warn { @apply text-amber-700 dark:text-[#fbbf24]; }
+    .vmark-bad { @apply text-red-700 dark:text-[#f87171]; }
+    .vmark-off { @apply text-gray-500 dark:text-[#7b8aa1]; }
+    /* A card whose verdict warns or fails, as a lan-dash tile: the border and a 3 px bar at
+       its left in the verdict's dot colour (the same in both themes). The bar is drawn over
+       the card's rows, so a tinted row does not hide it. ServerUi.cardClass picks one of
+       these or the plain border: a utility border colour beside them would win. */
+    .card-warn { @apply border-amber-500 dark:border-[#f59e0b]; }
+    .card-bad { @apply border-red-500 dark:border-[#ef4444]; }
+    .card-warn, .card-bad { position: relative; }
+    .card-warn::after, .card-bad::after { content: ""; position: absolute; inset: 0; border-radius: 11px; pointer-events: none; }
+    .card-warn::after { box-shadow: inset 3px 0 0 #f59e0b; }
+    .card-bad::after { box-shadow: inset 3px 0 0 #ef4444; }
+
+    /* The Attention box's rows (AmneziaApp.renderAttention), lan-dash's callout items: the
+       mark, the words, the button; a line between two. The default-password row is static
+       (#passwordBanner); the others are drawn into #attentionRows after it. */
+    .attn-row { @apply grid grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-2.5; }
+    #attentionRows > .attn-row { @apply border-t border-amber-300 pt-3 dark:border-[#78350f]; }
+    #passwordBanner[hidden] + #attentionRows > .attn-row:first-child { @apply border-t-0 pt-0; }
+
     /* An address by its value (ServerUi.addrClass): violet for one on the Internet, teal
        for a private, CGNAT, loopback or link-local one. Teal only inside cards, drawers
        and dialogs: on the bare page it falls short of 4.5:1. */
@@ -110,6 +137,16 @@
             shadow-[0_6px_18px_rgba(15,23,42,.18)]
             dark:border-[#0b1220] dark:bg-[#0b1220] dark:text-[#e5e7eb] dark:shadow-[0_6px_18px_rgba(0,0,0,.5)];
     }
+    /* A tip that is a list (lan-dash's tipRows; Ui.registerTip): a caption, then a row per
+       item, a swatch first (ServerUi.SWATCH) and the item's name bold. */
+    .tip .tt { opacity: .75; margin-bottom: 2px; }
+    .tip .tx { border-collapse: collapse; }
+    .tip .tx td { padding: 1px 12px 1px 0; white-space: nowrap; vertical-align: baseline; }
+    .tip .tx td:first-child { padding-right: 6px; }
+    .tip .tx td:last-child { padding-right: 0; white-space: normal; }
+    .tip .tx td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .tip .tx strong { font-weight: 600; }
+    .tip .sw { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; position: relative; top: -1px; }
 
     /* On/off switch: a real checkbox over a drawn track. */
     .switch { position: relative; display: inline-flex; flex: none; width: 2.25rem; height: 1.25rem; }

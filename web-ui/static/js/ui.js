@@ -260,11 +260,18 @@ const Ui = (() => {
     // the browser's own tooltip does not show too; one the page writes again meanwhile (a
     // row's dot every tick) is set aside again and the tip follows it. A keyboard focus
     // shows the focused element's title over it (under it at the top of the window).
-    // Touch: nothing, as before.
+    // A touch (no hover on a phone or an iPad; lan-dash's rule): the first tap on a piece
+    // of information with a title shows its tip over it; a tap on it again, a tap elsewhere
+    // or a scroll hides it. A control (a button, a switch, a field) acts at once, no tip.
+    // An element naming a tip in data-tip (registerTip) shows that tip's HTML, a list as a
+    // table; its title stays the plain words.
     const TIP_DELAY = 350;
+    const TAP_CONTROL = 'a, button, input, select, textarea, label, summary, [role="button"], [data-action]';
+    /** @type {Record<string, (el: HTMLElement) => string>} */
+    const tipFns = {};
     /** @type {HTMLElement | null} */
     let held = null; // the element whose title the tip shows (or is about to)
-    let heldBy = ''; // 'mouse' or 'focus'
+    let heldBy = ''; // 'mouse', 'focus' or 'tap'
     /** @type {HTMLElement[]} */
     let aside = []; // its ancestors whose titles wait meanwhile
     /** @type {HTMLElement | null} */
@@ -285,8 +292,19 @@ const Ui = (() => {
         if (heldBy === 'mouse') setAside(held);
         const text = titleText(held);
         if (!text) hideTip(); // a title emptied: no empty box
-        else if (!tipBox().hidden) tipBox().textContent = text;
+        else if (!tipBox().hidden) fillTip(held, text);
     });
+
+    // Register a tip built when it shows: `fn(el)` returns its HTML, every value escaped.
+    function registerTip(name, fn) {
+        tipFns[name] = fn;
+    }
+
+    // The tip's content: its registered builder's HTML, else the title as text.
+    function fillTip(/** @type {HTMLElement} */ el, text) {
+        const html = tipFns[el.dataset?.tip || '']?.(el) || '';
+        if (html) tipBox().innerHTML = html; else tipBox().textContent = text;
+    }
 
     // The nearest element with a title, from the one under the pointer (an SVG's
     // parts included: they have a dataset too).
@@ -341,7 +359,8 @@ const Ui = (() => {
         if (!held || !held.isConnected || !tip) { untitle(); return; }
         const text = titleText(held);
         if (!text) return;
-        tip.textContent = text;
+        fillTip(held, text);
+        lastShow = () => showTip(x, y, below);
         tip.style.left = '0px'; // measured at its full width, wherever it showed last
         tip.hidden = false;
         const w = tip.offsetWidth;
@@ -361,6 +380,12 @@ const Ui = (() => {
     }
 
     // Gone with its element: removed by a render, or no longer shown.
+    // The shown tip built again where it is: a builder's data arrived (an address's place).
+    let lastShow = () => {};
+    function refreshTip() {
+        if (held && !tipBox().hidden) lastShow();
+    }
+
     function syncTip() {
         if (held && (!held.isConnected || !held.getClientRects().length)) untitle();
     }
@@ -392,10 +417,20 @@ const Ui = (() => {
         }
     }, { passive: true });
     // A press hides it (a click opens something); what was pressed stays quiet until
-    // the pointer leaves it.
+    // the pointer leaves it. A tap on information shows its tip instead (above).
     document.addEventListener('pointerdown', (e) => {
-        hideTip();
-        if (e.pointerType === 'mouse') quiet = titleOf(/** @type {HTMLElement} */ (e.target));
+        const target = /** @type {HTMLElement} */ (e.target);
+        if (e.pointerType === 'mouse') {
+            hideTip();
+            quiet = titleOf(target);
+            return;
+        }
+        const el = target.closest?.(TAP_CONTROL) ? null : titleOf(target);
+        const again = el && el === held && heldBy === 'tap' && !tipBox().hidden;
+        untitle();
+        if (!el || again || menuOpen()) return;
+        hold(el, 'tap');
+        showFocusTip();
     }, { passive: true });
     document.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget) untitle(); });
     document.addEventListener('focusin', (e) => {
@@ -436,7 +471,7 @@ const Ui = (() => {
         esc, icon, toast,
         openDialog, closeDialog, dialogHeader, confirm,
         openDrawer, closeDrawer, isDrawerOpen,
-        openMenu, closeMenu, startRename, syncTip,
+        openMenu, closeMenu, startRename, syncTip, registerTip, refreshTip,
     };
 })();
 

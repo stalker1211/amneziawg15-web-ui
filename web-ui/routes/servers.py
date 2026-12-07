@@ -1,6 +1,7 @@
 """Server and client management API routes."""
 
 import io
+import ipaddress
 import os
 import re
 
@@ -90,6 +91,20 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
         except ValueError as exc:
             errors.append(str(exc))
             return None
+
+    @server_bp.route("/api/geo/<path:ip>")
+    def geo(ip):
+        """Where an address is and who holds it, for the page's address tip on an address
+        no payload placed (one in Activity): GeoIP's cache or one lookup, at most 2 s. A
+        private address, or GeoIP switched off, has no place."""
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            raise ValueError("Not an IP address") from None
+        place, country_code = amnezia_manager.netinfo.lookup_geoip(ip)
+        return jsonify(
+            {"ip": ip, "place": place, "country_code": country_code, "owner": amnezia_manager.netinfo.geoip_owner(ip)}
+        )
 
     @server_bp.route("/api/validate", methods=["POST"])
     def validate():
@@ -228,6 +243,7 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
                 probe["external_ip_geo"], probe["external_ip_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(
                     probe.get("external_ip")
                 )
+                probe["external_ip_geo_owner"] = amnezia_manager.netinfo.geoip_owner(probe.get("external_ip"))
                 probe["service_name"] = amnezia_manager.netinfo.format_probe_service_name(probe.get("service"))
                 item["egress_probe"] = probe
 

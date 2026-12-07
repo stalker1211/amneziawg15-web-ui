@@ -858,6 +858,7 @@ class FormUi {
         const access = data.access;
         const banner = document.getElementById('passwordBanner');
         if (banner) banner.hidden = !access.password_is_default;
+        this.renderAttention();
         const safe = (v) => this.escapeHtml(v ?? '');
         const pinned = (k) => data.sources[k] === 'env';
         const hint = (k, text = '') => (pinned(k) ? this.pinnedHint(data.env[k]) : text);
@@ -877,52 +878,17 @@ class FormUi {
             });
             return out;
         };
-        const collectAccess = () => {
-            const user = (this.control('s-user')?.value || '').trim();
-            const password = this.control('s-password')?.value || '';
-            return {
-                ...(!userPinned && user !== access.user ? { user } : {}),
-                ...(!passwordPinned && password ? { password } : {}),
-            };
-        };
+        // The sign-in is not part of this form: its own dialog changes it (openPasswordDialog).
         const ctx = {
             snapshot: null,
             saveLabel: 'Save settings',
-            collect: () => ({ settings: collectSettings(), access: collectAccess() }),
-            validateBody: () => ({ settings: collectSettings(), access: collectAccess() }),
-            localErrors: () => {
-                const errors = [];
-                const changing = Object.keys(collectAccess()).length > 0;
-                const password = this.control('s-password')?.value || '';
-                if (password && password !== (this.control('s-password2')?.value || '')) {
-                    errors.push('The new password and its repeat differ.');
-                }
-                if (changing && !(this.control('s-current')?.value)) {
-                    errors.push('Enter the current password to change the user name or password.');
-                }
-                return errors;
-            },
+            collect: () => ({ settings: collectSettings() }),
+            validateBody: () => ({ settings: collectSettings() }),
+            localErrors: () => [],
             submit: async () => {
-                const credential = collectAccess();
-                const current = this.control('s-current')?.value || '';
-                const saved = await this.postJson('/api/settings', {
-                    settings: collectSettings(),
-                    ...(Object.keys(credential).length ? { access: { ...credential, current_password: current } } : {}),
-                });
+                const saved = await this.postJson('/api/settings', { settings: collectSettings() });
                 window.Ui.closeDrawer();
                 this.applySettings(saved);
-                if (saved.access_changed) {
-                    // Hand the new credential to this browser, so it keeps working
-                    // without a sign-in prompt; other browsers ask for it.
-                    if (await this.api.rememberCredentials(saved.access.user, credential.password ?? current)) {
-                        this.showTempMessage('Sign-in changed. This browser uses the new one; others will ask for it.', 'success');
-                        this.loadServers();
-                    } else {
-                        this.showTempMessage('Sign-in changed. Sign in again with the new one.', 'info');
-                        setTimeout(() => window.location.reload(), 1500);
-                    }
-                    return;
-                }
                 this.showTempMessage(saved.changed.length ? 'Settings saved' : 'Nothing changed', 'success');
                 if (saved.changed.includes('geoip_provider') && saved.values.geoip_provider) this.toastGeoipTest(saved.values.geoip_provider);
                 if (saved.restart_needed) await this.offerDaemonRestart(saved.restart_needed);
@@ -937,17 +903,17 @@ class FormUi {
                     ${access.password_is_default ? this.formCallout(passwordPinned
                         ? 'The password is still <span class="font-mono">changeme</span>, and <span class="font-mono">NGINX_PASSWORD</span> sets it. '
                             + 'Give the variable a new value and restart the container, or remove it, restart, and change the password here.'
-                        : 'This panel still signs in with the default password <span class="font-mono">changeme</span>. Set a new one below.') : ''}
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        ${this.formField('s-user', 'User name', access.user, { attrs: `autocomplete="username" ${userPinned ? 'disabled' : ''}`,
-                            hint: userPinned ? this.pinnedHint('NGINX_USER') : '' })}
-                        ${this.formField('s-current', 'Current password', '', { type: 'password', attrs: `autocomplete="current-password" ${access.editable ? '' : 'disabled'}`,
-                            hint: access.editable ? 'Needed to change the user name or password.' : 'Nothing to change here: both are set by environment variables.' })}
-                        ${this.formField('s-password', 'New password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}`,
-                            hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 8 characters.' })}
-                        ${this.formField('s-password2', 'Repeat new password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}` })}
+                        : 'This panel still signs in with the default password <span class="font-mono">changeme</span>. Change it with Change password.') : ''}
+                    <div class="flex flex-wrap items-end justify-between gap-3">
+                        <div class="min-w-0">
+                            <span class="label">User name</span>
+                            <span id="s-user-name" class="block font-mono text-sm text-gray-900 dark:text-[#e5e7eb] break-all">${safe(access.user)}</span>
+                        </div>
+                        <button type="button" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>
                     </div>
-                    <p class="hint">Saving a new one signs other browsers out; this one keeps working.</p>
+                    ${!access.editable ? '<p class="hint">Nothing to change here: the user name and the password are set by environment variables.</p>'
+                        : userPinned ? `<p class="hint">${this.pinnedHint('NGINX_USER')}</p>`
+                        : passwordPinned ? `<p class="hint">${this.pinnedHint('NGINX_PASSWORD')}</p>` : ''}
                     ${this.formField('s-trusted_proxies', 'Trusted proxies', values.trusted_proxies, { mono: true,
                         placeholder: 'none', attrs: `spellcheck="false" autocomplete="off" ${pinned('trusted_proxies') ? 'disabled' : ''}`,
                         hint: hint('trusted_proxies', 'Reverse proxies in front of the panel, IPs or CIDRs separated by commas. Their X-Forwarded-For names the client, '
@@ -1006,6 +972,107 @@ class FormUi {
     applySettings(saved) {
         const banner = document.getElementById('passwordBanner');
         if (banner) banner.hidden = !saved.access.password_is_default;
+        this.renderAttention();
+    }
+
+    // The sign-in in its own dialog, from ⚙'s Change password or the Attention box: the
+    // user name, the current password, the new one and its repeat. /api/validate checks it
+    // as typed; POST /api/settings saves `access` alone. A field an environment variable
+    // pins is read-only, as in the drawer.
+    /** @this {AmneziaApp} */
+    async openPasswordDialog() {
+        let data;
+        try {
+            data = await this.getJson('/api/settings');
+        } catch (error) {
+            this.showTempMessage(`Could not load the sign-in: ${error.message}`, 'error');
+            return;
+        }
+        const access = data.access;
+        const userPinned = access.user_source === 'env';
+        const passwordPinned = access.password_source === 'env';
+        const box = window.Ui.openDialog(`
+            ${window.Ui.dialogHeader('Change password', 'Saving signs other browsers out; this one keeps working.')}
+            <form id="pwForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
+                ${access.password_is_default && passwordPinned ? this.formCallout('The password is <span class="font-mono">changeme</span>, set by '
+                    + '<span class="font-mono">NGINX_PASSWORD</span>. Give the variable a new value and restart the container.') : ''}
+                ${this.formField('pw-user', 'User name', access.user, { attrs: `autocomplete="username" ${userPinned ? 'disabled' : ''}`,
+                    hint: userPinned ? this.pinnedHint('NGINX_USER') : '' })}
+                ${this.formField('pw-current', 'Current password', '', { type: 'password',
+                    attrs: `autocomplete="current-password" data-autofocus ${access.editable ? '' : 'disabled'}` })}
+                ${this.formField('pw-password', 'New password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}`,
+                    hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 8 characters.' })}
+                ${this.formField('pw-password2', 'Repeat new password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}` })}
+                <p id="pwChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" class="btn btn-secondary" data-close="dialog">Cancel</button>
+                    <button type="submit" id="pwSave" class="btn btn-primary" disabled>Change password</button>
+                </div>
+            </form>`, { size: 'max-w-md' });
+        const value = (id) => this.control(id)?.value || '';
+        const credential = () => {
+            const user = value('pw-user').trim();
+            return {
+                ...(!userPinned && user !== access.user ? { user } : {}),
+                ...(!passwordPinned && value('pw-password') ? { password: value('pw-password') } : {}),
+            };
+        };
+        const checks = box.querySelector('#pwChecks');
+        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#pwSave'));
+        let asked = 0;
+        // What is wrong as typed: the repeat and the current password here, the rest
+        // (the length, a user name's characters) by /api/validate.
+        const check = async () => {
+            const changes = credential();
+            const errors = [];
+            if (value('pw-password') && value('pw-password') !== value('pw-password2')) errors.push('The new password and its repeat differ.');
+            if (Object.keys(changes).length && !value('pw-current')) errors.push('Enter the current password.');
+            const ask = ++asked;
+            if (Object.keys(changes).length && !errors.length) {
+                try {
+                    const answer = await this.postJson('/api/validate', { access: changes });
+                    if (ask !== asked) return;
+                    errors.push(...(answer.errors || []));
+                } catch (error) {
+                    if (ask !== asked) return;
+                    errors.push(error.message);
+                }
+            }
+            checks.textContent = errors.join(' ');
+            save.disabled = !Object.keys(changes).length || errors.length > 0;
+        };
+        let timer = 0;
+        box.querySelector('#pwForm').addEventListener('input', () => {
+            save.disabled = true;
+            clearTimeout(timer);
+            timer = window.setTimeout(check, 300);
+        });
+        box.querySelector('#pwForm').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const changes = credential();
+            const current = value('pw-current');
+            save.disabled = true;
+            let saved;
+            try {
+                saved = await this.postJson('/api/settings', { access: { ...changes, current_password: current } });
+            } catch (error) {
+                checks.textContent = error.message;
+                return;
+            }
+            window.Ui.closeDialog();
+            this.applySettings(saved);
+            const name = document.getElementById('s-user-name');
+            if (name) name.textContent = saved.access.user;
+            // Hand the new credential to this browser, so it keeps working without a
+            // sign-in prompt; other browsers ask for it.
+            if (await this.api.rememberCredentials(saved.access.user, changes.password ?? current)) {
+                this.showTempMessage('Sign-in changed. This browser uses the new one; others will ask for it.', 'success');
+                this.loadServers();
+            } else {
+                this.showTempMessage('Sign-in changed. Sign in again with the new one.', 'info');
+                setTimeout(() => window.location.reload(), 1500);
+            }
+        });
     }
 
     // amneziawg-go reads its log level once, when it starts.

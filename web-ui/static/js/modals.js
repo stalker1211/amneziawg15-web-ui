@@ -6,6 +6,13 @@
 // (like forms.js), so `this` is the app. Every interpolated value is escaped.
 class ModalUi {
     // The Activity dialog's filters: an event's `kind` and its label.
+    // The events a card's foot shows (AmneziaApp.serverFootHtml), lan-dash's alerts and
+    // clears, with their verdict.
+    static FOOT_EVENTS = {
+        'client.old_config': 'bad', 'client.maybe_blocked': 'warn', 'client.recovered': 'ok',
+        'health.problem': 'bad', 'health.clear': 'ok', 'egress.change': 'warn',
+    };
+
     static ACTIVITY_KINDS = [['all', 'All'], ['change', 'Changes'], ['session', 'Sessions'], ['health', 'Health'], ['auth', 'Sign-ins']];
 
     // The code box every view uses: a well, following the theme like the rest of the page.
@@ -773,8 +780,8 @@ class ModalUi {
             net: 'bg-indigo-100 text-indigo-700 dark:bg-[#1e1b4b] dark:text-[#a5b4fc]',
             bad: 'pill-bad',
         };
-        // Names by kind, as on the cards: a server's violet, a client's blue.
-        const server = e.server ? `<span class="font-semibold text-purple-700 dark:text-[#c084fc]">${safe(e.server)}</span>` : 'a server';
+        // Names by kind, as on the cards: a server's in ink, a client's blue.
+        const server = e.server ? `<span class="font-semibold text-gray-900 dark:text-[#f1f5f9]">${safe(e.server)}</span>` : 'a server';
         const client = e.client ? `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client)}</span>` : 'a client';
         const mono = (v) => `<span class="font-mono">${safe(v)}</span>`;
         const muted = (v) => `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${safe(v)}</span>`;
@@ -830,6 +837,25 @@ class ModalUi {
         };
         const [icon, tone, title, detail = changes] = table[e.event] || ['dots', tones.quiet, safe(e.event)];
         return [icon, tone, title, detail];
+    }
+
+    // A card's foot line: [verdict, words] for one of FOOT_EVENTS, without the server's
+    // name (the card is its own); every value escaped.
+    /** @this {AmneziaApp} */
+    footEventText(e) {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const d = e.detail || {};
+        const client = `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client || 'a client')}</span>`;
+        const ip = (v) => (typeof v === 'string' && v ? window.ServerUi.addr(v, safe) : 'none');
+        const words = {
+            'client.old_config': `${client} is trying with an old config`,
+            'client.maybe_blocked': `${client} may be blocked`,
+            'client.recovered': `${client} connects again`,
+            'health.problem': safe(d.problem),
+            'health.clear': `cleared: ${safe(d.problem)}`,
+            'egress.change': `egress ${ip(d.old)} → ${ip(d.new)}`,
+        }[e.event] || safe(e.event);
+        return [ModalUi.FOOT_EVENTS[e.event] || 'off', words];
     }
 
     // The server's .conf as the panel generated it. It holds the server's private key.

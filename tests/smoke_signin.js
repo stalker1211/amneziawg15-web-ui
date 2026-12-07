@@ -2,8 +2,8 @@
 // (credentials cached by the browser; no puppeteer auth hook, which would hide the
 // problem). Two cases:
 //
-// 1. In this tab's settings drawer: the page keeps working with no sign-in prompt.
-//    The drawer hands the new credential to the browser (ApiClient.rememberCredentials),
+// 1. In this tab's password dialog (⚙ → Change password): the page keeps working with no
+//    sign-in prompt. The dialog hands the new credential to the browser (ApiClient.rememberCredentials),
 //    so a new event stream and a reload go through.
 // 2. Elsewhere (another browser; here a plain request): this tab's next stream gets a
 //    401, the browser gives it up, and the page reloads into the sign-in -- once, not
@@ -40,13 +40,15 @@ const basic = (password) => 'Basic ' + Buffer.from(`${USER}:${password}`).toStri
   await p.goto(BASE + '/', { waitUntil: 'networkidle2' });
   log.push('banner before: ' + !(await p.evaluate(() => document.getElementById('passwordBanner').hidden)));
 
-  // 1. In the drawer.
+  // 1. In the password dialog, opened from the drawer's Change password.
   await p.evaluate(() => amneziaApp.openSettings());
   await sleep(1200);
-  const type = async (id, v) => { await p.focus('#' + id); await p.keyboard.type(v); };
-  await type('s-current', OLD); await type('s-password', NEW); await type('s-password2', NEW);
+  await p.click('#drawerBody [data-action="change-password"]');
   await sleep(1000);
-  await p.click('#drawerPrimary');
+  const type = async (id, v) => { await p.focus('#' + id); await p.keyboard.type(v); };
+  await type('pw-current', OLD); await type('pw-password', NEW); await type('pw-password2', NEW);
+  await sleep(1200);
+  await p.click('#pwSave');
   await sleep(3000);
   log.push('toast: ' + await p.evaluate(() => document.getElementById('toasts').textContent.trim()));
   log.push('banner after: ' + !(await p.evaluate(() => document.getElementById('passwordBanner').hidden)));
