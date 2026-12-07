@@ -1,5 +1,45 @@
 # CHANGELOG
 
+## Version 2.10 (2026-12-07)
+
+### A new look
+- **Flatter and more compact**, light and dark: new greys, segmented controls, verdict
+  pills, inset wells and one focus outline; flat cards; buttons and fields 30 px tall
+  with 13 px text; a 24-hour clock and dates without a comma.
+- **Addresses coloured by kind:** an Internet address violet with its flag, a private
+  one teal. A server's name is now in the text colour, so violet means only "on the
+  Internet".
+
+### What needs a look
+- **A verdict before each server's name:** ✗ when the server itself is broken (down
+  though it should run, or its peers or firewall rules differ from the panel's), ⚠ when
+  a client needs a look (an old config, maybe blocked, a config to re-import), ✓ when
+  it runs and nothing does, – when stopped. A server that warns or fails gets a border
+  in that colour. Its tip lists why.
+- **An Attention box at the top** replaces the default-password banner: "1 problem ·
+  3 warnings", then a row each (the default password, a health problem, Old config,
+  Maybe blocked, to re-import), each with the button that shows it.
+- **A server's last alert at the foot of its card** (a client that may be blocked or
+  connects again, a health problem or its clearing, an egress change); a click opens its
+  Activity.
+
+### Tips
+- **Every title shows in the page's own tip**, and on a phone or an iPad too: the first
+  tap on a piece of information shows its tip, a second tap or a scroll hides it;
+  buttons and switches act at once.
+- **Lists as tables:** the servers, the clients online and each server's traffic, from
+  the status strip; why a server warns, from its mark.
+- **Every Internet address, wherever it shows** (clients, egress, the public IP,
+  Activity, the evidence of a device that cannot connect): its flag, its place and who
+  holds it, as the GeoIP provider names it (`org`, which ipapi.co and GeoLite2-based
+  services send). An address no page data placed is asked once, through `GET /api/geo/<ip>`.
+- **The public IP shows its flag** in the status strip.
+
+### Sign-in
+- **Change password is its own dialog**, from ⚙ → Access (which shows the user name)
+  or from the Attention box: user name, current password, new password and its repeat,
+  checked as you type.
+
 ## Version 2.9.1 (2026-11-22)
 
 ### Image
