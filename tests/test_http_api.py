@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core.settings import Access, Settings
+
 from tests.support import HEADER_PROTECTION_KEY, WEB_UI_DIR, SystemPaths, build_app, build_manager, build_real_manager
 
 DOCKERFILE = Path(__file__).resolve().parent.parent / "Dockerfile"
@@ -1210,6 +1212,52 @@ class SystemRouteExtraTests(_RealSystemApp):
         response = self._status(uptime=600)
         self.assertEqual(response.status_code, 503)
         self.assertIn("Firewall rules: could not list the nat table", response.get_data(as_text=True))
+
+
+class FailedRestartTests(unittest.TestCase):
+    """A restart whose start fails leaves the server one that should run."""
+
+    def setUp(self):
+        self.paths = SystemPaths().start(self)
+        manager, self.fake = build_real_manager(self, settings=Settings({}))
+        access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
+        self.app, self.manager = build_app(manager=manager, access=access)
+        self.client = self.app.test_client()
+        self.server = _create_server(self.client)
+        self.iface = self.server["interface"]
+        self.manager.get_server(self.server["id"])["status"] = "running"
+        self.manager.save_config()
+        self.paths.interfaces.add(self.iface)
+        self.fake.respond(["/usr/bin/awg-quick", "down"], lambda *_: self.paths.interfaces.clear() or "")
+        self.fake.respond(["/usr/bin/awg-quick", "up"], 1)
+        self.fake.calls.clear()
+
+    def _restart(self, path, body):
+        up = ["/usr/bin/awg-quick", "up", self.iface]
+        with self.assertLogs("services.amnezia_manager", "ERROR"):
+            result = self.client.post(path, json=body).get_json()
+        self.assertIn(up, self.fake.argvs())
+
+        listed = self.client.get("/api/summary").get_json()["servers"][0]
+        self.assertEqual((listed["status"], listed["should_run"]), ("stopped", True))
+        stored = json.loads(Path(self.manager.config_file).read_text(encoding="utf-8"))
+        self.assertEqual(stored["servers"][0]["status"], "running")
+
+        self.fake.respond(["/usr/bin/awg-quick", "up"], "")
+        self.fake.calls.clear()
+        self.manager.auto_start_servers()  # as the next boot does
+        self.assertIn(up, self.fake.argvs())
+        return result
+
+    def test_from_the_settings(self):
+        result = self._restart("/api/settings/restart-servers", {})
+        self.assertEqual(result, {"restarted": [], "failed": [self.server["name"]]})
+
+    def test_after_a_transport_save(self):
+        transport = {"protocol": "AWG 2.0", "S1": 70, "S2": 80, "S3": 30, "S4": 25,
+                     "H1": "5000", "H2": "6000", "H3": "7000", "H4": "8000"}  # fmt: skip
+        result = self._restart(f"/api/servers/{self.server['id']}/transport-params", transport)
+        self.assertEqual((result["was_running"], result["restarted"]), (True, False))
 
 
 class DockerHealthcheckTests(unittest.TestCase):

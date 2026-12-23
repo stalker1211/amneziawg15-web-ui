@@ -358,7 +358,7 @@ class SettingsRouteTests(unittest.TestCase):
             ):
                 result = self.http.post("/api/settings/restart-servers", json={}).get_json()
         self.assertEqual(result, {"restarted": ["x"], "failed": []})
-        stop.assert_called_once_with(server["id"])
+        stop.assert_called_once_with(server["id"], keep_status=True)
         start.assert_called_once_with(server["id"])
 
     def test_a_password_change_with_a_wrong_current_password_applies_nothing(self):

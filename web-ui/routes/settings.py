@@ -116,7 +116,7 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
         """Restart every running server, so it picks up the daemon's log level."""
         restarted, failed = [], []
         for server in running_servers():
-            ok = amnezia_manager.stop_server(server["id"]) and amnezia_manager.start_server(server["id"])
+            ok = amnezia_manager.stop_server(server["id"], keep_status=True) and amnezia_manager.start_server(server["id"])
             (restarted if ok else failed).append(server["name"])
         return jsonify({"restarted": restarted, "failed": failed})
 

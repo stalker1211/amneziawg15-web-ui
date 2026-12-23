@@ -1075,7 +1075,7 @@ AllowedIPs = {client["client_ip"]}/32
         # Restart if running
         was_running = self.get_server_status(server_id) == "running"
         restarted = False
-        if was_running and self.stop_server(server_id):
+        if was_running and self.stop_server(server_id, keep_status=True):
             restarted = bool(self.start_server(server_id))
 
         return {
@@ -1886,8 +1886,12 @@ PersistentKeepalive = 25
             logger.error("Failed to start server %s: %s", server_id, e)
         return False
 
-    def stop_server(self, server_id):
-        """Stop a WireGuard server using awg-quick with iptables cleanup"""
+    def stop_server(self, server_id, keep_status=False):
+        """Stop a WireGuard server using awg-quick with iptables cleanup.
+
+        A restart passes `keep_status`: the server stays one that should run, so a
+        start that then fails shows as down, and boot tries it again.
+        """
         server = self.get_server(server_id)
         if not server:
             return False
@@ -1904,8 +1908,9 @@ PersistentKeepalive = 25
             # Use awg-quick to bring down the interface
             result = self.run_command(["/usr/bin/awg-quick", "down", server["interface"]])
             if result is not None:
-                server["status"] = "stopped"
-                self.save_config()
+                if not keep_status:
+                    server["status"] = "stopped"
+                    self.save_config()
 
                 logger.info("Server %s stopped successfully", server["name"])
                 self.activity.change("server.stop", server=server)
