@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.10**
+Current version: **2.11**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -43,6 +43,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - What needs a look at the top; a verdict (✓ ⚠ ✗) and the last alert on each server
 - Activity log, also in `docker logs`
 - Docker health check on drift
+- A read-only sign-in for dashboards: one JSON summary, no keys
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
 - Panel settings (sign-in, log levels, GeoIP and its provider) in **⚙**; any can be pinned by a variable
 - Every Internet address: its flag, place and owner on hover or tap
@@ -470,9 +471,9 @@ sign in, remove it.
 
 **A dashboard does not need that sign-in**, which creates clients and downloads their
 configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
-it on asks for a password (and your own, to confirm); user `monitor` then reads
-`GET /api/summary` and gets `401` on everything else. Switching it off removes the
-password, and the summary answers `403`. It is stored hashed in
+it on asks for its password, which must differ from yours, and for yours, to confirm;
+user `monitor` then reads `GET /api/summary` and gets `401` on everything else.
+Switching it off removes the password, and the summary answers `403`. It is stored hashed in
 `/etc/amnezia/.htpasswd-monitor`, so a backup carries it. `MONITOR_PASSWORD` can set it
 instead (in a compose file a `$` is written `$$`) and pins it, as `NGINX_PASSWORD` does
 the main one.
