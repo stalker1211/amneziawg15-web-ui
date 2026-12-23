@@ -92,7 +92,7 @@ function check(label, condition, detail) {
         if (!server) return false;
         const client = server.clients.find((c) => !c.suspended);
         const row = () => document.querySelector(`#clients-${server.id} li[data-client-id="${client.id}"]`);
-        const edit = [...row().querySelectorAll('button')].find((b) => /Edit/.test(b.textContent));
+        const edit = row().querySelector('[data-action="client-edit"]'); // the name
         edit.focus();
         const before = server.traffic[client.id] || {};
         // A live tick since the render leaves its flash on; start from none.
@@ -102,7 +102,7 @@ function check(label, condition, detail) {
             sent_bytes: (before.sent_bytes || 0) + 5 * 1024 * 1024 } });
         // ↓ is the device's download: what the server sent it.
         return edit.isConnected && document.activeElement === edit && /198\.51\.100\.99/.test(row().textContent)
-            && /handshake 3 s ago/.test(row().textContent)
+            && row().querySelector('[data-cell="handshake"]').textContent === '3 s ago'
             && row().querySelector('[data-cell="down-arrow"]').classList.contains('traffic-flash')
             && !row().querySelector('[data-cell="up-arrow"]').classList.contains('traffic-flash');
     }));
@@ -165,7 +165,7 @@ function check(label, condition, detail) {
         await page.evaluate((t) => document.body.classList.toggle('dark', t === 'dark'), theme);
 
         // Traffic (step 13): a band on running cards, a sparkline on online rows, the
-        // dialog from the band, from ⋯ and from the totals, its ranges, readout, highlight and pin.
+        // dialog from the band and from ⋯, its ranges, readout, highlight and pin.
         check('a traffic band on running cards only, with a chart', await page.evaluate(() => amneziaApp.lastServers.every((s) => {
             const band = document.querySelector(`article[data-server-id="${s.id}"] [data-action="server-traffic"]`);
             return s.status === 'running' ? !!band?.querySelector('[data-band-plot] svg path') : !band;
@@ -177,7 +177,7 @@ function check(label, condition, detail) {
             const text = box?.textContent.replace(/\s+/g, ' ') || '';
             return /Total/i.test(text) && /since \S/.test(text) && /↓ [\d.]+ (B|KiB|MiB|GiB|TiB)/.test(text) && /↑ [\d.]+ /.test(text);
         })));
-        check('a sparkline under the totals on online rows only', await page.evaluate(() => amneziaApp.lastServers.every((s) =>
+        check('a sparkline under Now on online rows only', await page.evaluate(() => amneziaApp.lastServers.every((s) =>
             (s.clients || []).every((c) => {
                 const cell = document.querySelector(`li[data-client-id="${c.id}"] [data-cell="spark"]`);
                 const online = window.ServerUi.isOnline(s, c, (s.traffic || {})[c.id], (t) => !!t?.active);
@@ -230,14 +230,9 @@ function check(label, condition, detail) {
             await wait(700);
             out.fromMenu = amneziaApp.trafficView?.serverId === server.id && !!document.querySelector('#trafficPlot svg');
             window.Ui.closeDialog();
-            // The totals box beside the band opens the same dialog (2.6).
-            document.querySelector(`[data-total="${server.id}"]`).click();
-            await wait(700);
-            out.fromTotals = amneziaApp.trafficView?.serverId === server.id && !!document.querySelector('#trafficPlot svg');
-            window.Ui.closeDialog();
             return out;
         });
-        check('the Traffic dialog: from the band, every range, the readout, highlight, pin, from ⋯ and from the totals',
+        check('the Traffic dialog: from the band, every range, the readout, highlight, pin and from ⋯',
             Object.values(dialog).every((v) => (typeof v === 'object' ? Object.values(v).every(Boolean) : v)), dialog);
 
         // Why a client cannot connect (2.8): rows loaded with a verdict show its pill (the
@@ -265,7 +260,7 @@ function check(label, condition, detail) {
             const now = Math.floor(Date.now() / 1000);
             const tick = (d) => amneziaApp.updateServerTraffic(server.id, { ...server.traffic, [client.id]: { ...(server.traffic[client.id] || {}), diagnosis: d } });
             const evidence = () => document.querySelector('#dialog [data-diagnosis="evidence"]')?.textContent.replace(/\s+/g, ' ') || '';
-            const edit = [...row().querySelectorAll('button')].find((b) => /Edit/.test(b.textContent));
+            const edit = row().querySelector('[data-action="client-edit"]'); // the name
             edit.focus();
 
             tick({ verdict: 'old_config', since: now - 60, last_attempt: now, attempts: 5, endpoint: '192.0.2.10:31784', country: 'US',
@@ -644,24 +639,76 @@ function check(label, condition, detail) {
         await page.evaluate(() => window.Ui.closeDrawer());
     }
 
-    // At phone width nothing scrolls sideways: the page, the Traffic or the Activity dialog.
-    await page.setViewport({ width: 390, height: 900 });
-    await new Promise((r) => setTimeout(r, 500));
-    const narrow = await page.evaluate(async () => {
-        const page = document.documentElement.scrollWidth;
-        const server = amneziaApp.lastServers.find((s) => s.status === 'running');
-        amneziaApp.showServerTraffic(server.id);
-        await new Promise((r) => setTimeout(r, 900));
-        const dialog = document.documentElement.scrollWidth;
-        window.Ui.closeDialog();
-        amneziaApp.showActivity();
-        await new Promise((r) => setTimeout(r, 700));
-        const activity = document.documentElement.scrollWidth;
-        window.Ui.closeDialog();
-        return { page, dialog, activity };
+    // Nothing scrolls sideways at any of the three layouts: the page, the Traffic or the
+    // Activity dialog.
+    const widths = {};
+    for (const width of [390, 820, 1280]) {
+        await page.setViewport({ width, height: 1000 });
+        await new Promise((r) => setTimeout(r, 400));
+        widths[width] = await page.evaluate(async () => {
+            const wide = () => document.documentElement.scrollWidth;
+            const page = wide();
+            const server = amneziaApp.lastServers.find((s) => s.status === 'running');
+            amneziaApp.showServerTraffic(server.id);
+            await new Promise((r) => setTimeout(r, 900));
+            const dialog = wide();
+            window.Ui.closeDialog();
+            amneziaApp.showActivity();
+            await new Promise((r) => setTimeout(r, 700));
+            const activity = wide();
+            window.Ui.closeDialog();
+            return { page, dialog, activity };
+        });
+    }
+    check('no horizontal scroll at 390, 820 and 1280 px, with a dialog open too',
+        Object.entries(widths).every(([w, seen]) => Object.values(seen).every((v) => v <= Number(w))), widths);
+
+    // The main page (2.12): no switch on it, a foot only where there was an alert, and a
+    // name opens the drawer its ⋯ menu's first item opens.
+    check('no switch on the page, and a foot only with an alert', await page.evaluate(() =>
+        !document.querySelector('#serversList input')
+        && amneziaApp.lastServers.every((s) => {
+            const foot = document.querySelector(`[data-foot="${s.id}"]`);
+            return (foot.offsetHeight > 0) === !!amneziaApp.serverFootHtml(s.id);
+        })));
+    const names = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
+        const client = server.clients[0];
+        const opened = async (act) => {
+            act();
+            await wait(700);
+            const seen = `${document.getElementById('drawerTitle').textContent} / ${document.getElementById('d-state')?.dataset.action}`;
+            window.Ui.closeDrawer();
+            return seen;
+        };
+        const byMenu = (selector, label) => () => {
+            document.querySelector(selector).click();
+            const first = document.querySelector('#menu button');
+            if (first.textContent === label) first.click();
+        };
+        return {
+            server: [await opened(() => document.querySelector(`h3 [data-name="${server.id}"]`).click()),
+                await opened(byMenu(`[data-action="server-menu"][data-server="${server.id}"]`, 'Settings')), `${server.name} settings / toggle-server`],
+            client: [await opened(() => document.querySelector(`[data-name="${client.id}"]`).click()),
+                await opened(byMenu(`[data-action="client-menu"][data-client="${client.id}"]`, 'Edit')), `${client.name} / toggle-client`],
+        };
     });
-    check('no horizontal scroll at 390 px, with a dialog open too', narrow.page <= 390 && narrow.dialog <= 390 && narrow.activity <= 390, narrow);
-    await page.setViewport({ width: 1280, height: 1000 });
+    check('a name opens the drawer its ⋯ menu opens first: a server\'s settings, a client\'s parameters',
+        Object.values(names).every((seen) => seen.every((v) => v === seen[2])), names);
+    // Rename swaps the name's button for a field, which fits its column.
+    check('Rename from ⋯: a field in the name\'s place, inside its column; Escape puts the name back', await page.evaluate(() => {
+        const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
+        const client = server.clients[0];
+        document.querySelector(`[data-action="client-menu"][data-client="${client.id}"]`).click();
+        [...document.querySelectorAll('#menu button')].find((b) => b.textContent === 'Rename').click();
+        const cell = document.querySelector(`li[data-client-id="${client.id}"] .cl-name`);
+        const field = cell.querySelector('input');
+        const fits = document.activeElement === field && field.offsetWidth >= 100
+            && field.getBoundingClientRect().right <= cell.getBoundingClientRect().right + 1;
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return fits && cell.querySelector(`[data-name="${client.id}"]`)?.textContent === client.name;
+    }));
 
     // AllowedIPs edits arm Save without a warning; an endpoint host counts every
     // client config it changes, without the restart a transport change needs.
@@ -897,6 +944,99 @@ function check(label, condition, detail) {
         window.Ui.closeDialog();
         return blocked && /repeat differ/.test(text) && /current password/.test(text);
     }));
+
+    // The switches live in the drawers (2.12) and act at once: a client of its own is
+    // suspended and resumed while a typed field stays unsaved in the form.
+    const enabled = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const server = amneziaApp.lastServers[0];
+        const { client } = await amneziaApp.postJson(`/api/servers/${server.id}/clients`, { name: 'smoke-switch' });
+        await amneziaApp.loadServers();
+        amneziaApp.showClientParamsModal(server.id, client.id);
+        await wait(600);
+        const box = document.getElementById('d-state');
+        const jc = document.getElementById('c-Jc');
+        jc.value = '11';
+        jc.dispatchEvent(new Event('input', { bubbles: true }));
+        const now = () => amneziaApp.findClient(server.id, client.id);
+        const row = () => document.querySelector(`li[data-client-id="${client.id}"]`).textContent;
+        const out = { on: box.checked };
+        box.click();
+        await wait(900);
+        out.suspended = !box.checked && now().suspended === true && /Suspended/.test(row()) && !/Not connected/.test(row());
+        box.click();
+        await wait(900);
+        out.resumed = box.checked && !now().suspended && !/Suspended/.test(row());
+        out.typedKept = jc.isConnected && jc.value === '11' && now().client_params?.Jc !== 11
+            && !document.getElementById('drawerPrimary').disabled;
+        const { apiFetch } = amneziaApp;
+        amneziaApp.apiFetch = async (url, options) => (/\/suspend$/.test(url)
+            ? { ok: false, status: 500, json: async () => ({ error: 'smoke' }) } : apiFetch.call(amneziaApp, url, options));
+        box.click();
+        await wait(700);
+        amneziaApp.apiFetch = apiFetch;
+        out.backOnFailure = box.checked && !now().suspended;
+        window.Ui.closeDrawer();
+        await amneziaApp.postJson(`/api/servers/${server.id}/clients/${client.id}`, {}, 'DELETE');
+        await amneziaApp.loadServers();
+        return out;
+    });
+    check('a client\'s Enabled switch: suspends and resumes at once, a typed field kept, back when it fails',
+        Object.values(enabled).every(Boolean), enabled);
+    // Last: it stops a server, so its clients (the release checker's are real) drop.
+    const stopping = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const active = (t) => amneziaApp.isClientActiveFromTraffic(t);
+        const onlineOf = (s) => (s.clients || []).filter((c) => window.ServerUi.isOnline(s, c, s.traffic?.[c.id], active));
+        const running = amneziaApp.lastServers.filter((s) => s.status === 'running');
+        const { id } = running.find((s) => onlineOf(s).length) || running[0];
+        const server = () => amneziaApp.lastServers.find((s) => s.id === id);
+        await amneziaApp.showServerConfig(id);
+        await wait(600);
+        const box = document.getElementById('d-state');
+        const host = document.getElementById('s-endpoint_host');
+        host.value = 'vpn.example.org';
+        host.dispatchEvent(new Event('input', { bubbles: true }));
+        const says = (word) => document.getElementById('d-running').textContent === word;
+        const out = { on: box.checked && says('running') };
+        const online = onlineOf(server());
+        box.click();
+        await wait(200);
+        const text = document.getElementById('dialog').textContent;
+        out.asks = /^\s*Stop .+\?/.test(text) && (online.length ? online.every((c) => text.includes(c.name)) : /No client is online/.test(text));
+        out.onUntilAnswered = box.checked;
+        window.Ui.closeDialog();
+        await wait(300);
+        out.cancelled = box.checked && server().status === 'running';
+
+        const { apiFetch } = amneziaApp;
+        amneziaApp.apiFetch = async (url, options) => (/\/stop$/.test(url)
+            ? { ok: false, status: 500, json: async () => ({ error: 'smoke' }) } : apiFetch.call(amneziaApp, url, options));
+        box.click();
+        await wait(200);
+        document.querySelector('#dialog [data-confirm]').click();
+        await wait(700);
+        amneziaApp.apiFetch = apiFetch;
+        out.backOnFailure = box.checked && says('running') && server().status === 'running';
+
+        const until = async (test) => { for (let i = 0; i < 50 && !test(); i += 1) await wait(200); return test(); };
+        const card = () => document.querySelector(`article[data-server-id="${id}"]`);
+        box.click();
+        await wait(200);
+        document.querySelector('#dialog [data-confirm]').click();
+        out.stopped = await until(() => !box.checked && says('stopped') && server().status !== 'running')
+            && /Stopped/.test(card().textContent) && !card().querySelector('.card-band');
+        box.click();
+        await wait(100);
+        out.startAsksNothing = document.getElementById('dialogRoot').hidden;
+        out.started = await until(() => box.checked && says('running') && server().status === 'running')
+            && !!card().querySelector('.card-band');
+        out.typedKept = host.isConnected && host.value === 'vpn.example.org' && server().endpoint_host !== host.value;
+        window.Ui.closeDrawer();
+        return out;
+    });
+    check('a server\'s Running switch: stop asks and names who is online, Cancel and a failure leave it on, then off and on, a typed field kept',
+        Object.values(stopping).every(Boolean), stopping);
 
     console.log('');
     check('no request left the panel\'s origin', foreignRequests.size === 0, [...foreignRequests]);

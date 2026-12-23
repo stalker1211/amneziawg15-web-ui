@@ -45,27 +45,26 @@
              into #attentionRows. `hidden` sits on wrappers with no display class: Tailwind's
              .flex or .grid would win over it. -->
         <section id="attention" aria-label="Attention" hidden>
-            <div class="rounded-xl border px-4 py-3.5 text-sm flex flex-col gap-3 callout-amber">
+            <div class="rounded-xl border px-4 py-2.5 text-sm flex flex-col gap-1.5 callout-amber">
                 <strong id="attentionHead" class="font-semibold"></strong>
-                <div class="flex flex-col gap-3">
+                <div class="flex flex-col gap-1.5">
                     <div id="passwordBanner" hidden>
                         <div class="attn-row">
-                            <span class="vmark vmark-warn mt-[3px]">⚠&#xFE0E;</span>
+                            <span class="vmark vmark-warn">⚠&#xFE0E;</span>
                             <span class="min-w-0"><strong class="font-semibold">Default password:</strong> <span id="passwordBannerText">this panel still signs in with <span class="font-mono">changeme</span>.</span></span>
                             <button type="button" class="btn btn-secondary btn-sm" data-action="change-password">Change password</button>
                         </div>
                     </div>
-                    <div id="attentionRows" class="flex flex-col gap-3"></div>
+                    <div id="attentionRows" class="flex flex-col gap-1.5"></div>
                 </div>
             </div>
         </section>
 
-        <!-- Status strip: public IP, servers running, clients online (handshake <= 5 min),
-             traffic now. Two by two at sm, so each tile's borders name its own place. -->
-        <section aria-label="Status"
-                 class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]">
-            <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0">
-                <span class="section-title whitespace-nowrap">Public IP</span>
+        <!-- Status strip, one row: public IP, servers running, clients online (handshake <= 5
+             min), traffic now, New server. -->
+        <section aria-label="Status" class="strip rounded-xl border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]">
+            <div class="strip-cell">
+                <span class="section-title">Public IP</span>
                 <span class="flex items-center gap-1">
                     <span id="publicIp" class="whitespace-nowrap text-gray-700 dark:text-[#bac5d4]">Detecting…</span>
                     <button id="refreshIpBtn" type="button" class="icon-btn icon-btn-sm" aria-label="Detect public IP again" title="Detect public IP again">
@@ -73,30 +72,28 @@
                     </button>
                 </span>
             </div>
-            <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0 border-t sm:border-t-0 sm:border-l border-gray-300 dark:border-[#334155]">
-                <span class="section-title whitespace-nowrap">Servers</span>
+            <div class="strip-cell">
+                <span class="section-title">Servers</span>
                 <span class="whitespace-nowrap" data-tip="servers" title="Each server, running or stopped"><strong id="stripServersRunning" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripServersTotal">–</span> running</span>
             </div>
-            <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0 border-t lg:border-t-0 lg:border-l border-gray-300 dark:border-[#334155]">
-                <span class="section-title whitespace-nowrap">Clients</span>
+            <div class="strip-cell">
+                <span class="section-title">Clients</span>
                 <span class="whitespace-nowrap" data-tip="clients" title="The clients online now"><strong id="stripClientsOnline" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripClientsTotal">–</span> online</span>
             </div>
-            <div class="flex items-center justify-between gap-3 px-4 py-3 min-w-0 border-t sm:border-l lg:border-t-0 border-gray-300 dark:border-[#334155]">
-                <span class="section-title whitespace-nowrap">Traffic</span>
+            <div class="strip-cell">
+                <span class="section-title">Traffic</span>
                 <span class="flex items-center gap-2.5" data-tip="traffic" title="Every running server, the last hour: download above the line, upload below">
                     <span id="stripTrafficChart"></span>
                     <span class="whitespace-nowrap"><strong id="stripTrafficNow" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> Mbit/s</span>
                 </span>
             </div>
+            <button id="showCreateServerBtn" type="button" class="btn btn-secondary strip-new">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New server
+            </button>
         </section>
 
         <section class="flex flex-col gap-3" aria-labelledby="serversHeading">
-            <div class="flex items-center justify-between gap-3">
-                <h2 id="serversHeading" class="text-lg font-semibold text-gray-900 dark:text-[#f1f5f9]">Servers</h2>
-                <button id="showCreateServerBtn" type="button" class="btn btn-primary">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New server
-                </button>
-            </div>
+            <h2 id="serversHeading" class="sr-only">Servers</h2>
             <div id="serversList" class="flex flex-col gap-4">
                 <p class="py-8 text-center text-sm text-gray-700 dark:text-[#bac5d4]">Loading servers…</p>
             </div>

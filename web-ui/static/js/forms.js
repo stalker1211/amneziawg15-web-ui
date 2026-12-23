@@ -56,6 +56,14 @@ class FormUi {
             </section>`;
     }
 
+    // Status, on top of a server's or a client's drawer: its switch, which acts at once
+    // (toggleServer, toggleClientSuspend), not with Save. AmneziaApp.syncDrawerState keeps
+    // it as the server says.
+    /** @this {AmneziaApp} */
+    stateSection(title, description, on, attrs) {
+        return this.formSection('Status', this.formSwitch('d-state', title, `${description} Applies at once.`, on, false, attrs));
+    }
+
     /** @this {AmneziaApp} */
     formCallout(html) {
         return `<p class="rounded-lg border px-3 py-2 text-xs callout-amber">${html}</p>`;
@@ -315,7 +323,8 @@ class FormUi {
 
     // --- checking as you type -----------------------------------------------------
     // ctx: { collect(), validateBody(), submit(), and optionally snapshot (null for an
-    //        edit form), saveLabel, localErrors(), onResult(result), mount(), serverId }
+    //        edit form), saveLabel, localErrors(), onResult(result), mount(), serverId,
+    //        onStateChange() (syncDrawerState: the server was started or stopped) }
     /** @this {AmneziaApp} */
     openFormDrawer({ title, sub, body, primaryLabel, left = '', ctx }) {
         this.drawerCtx = ctx;
@@ -614,6 +623,8 @@ class FormUi {
         const server = (this.lastServers || []).find((s) => s.id === info.id) || {};
         const safe = (v) => this.escapeHtml(v ?? '');
         const running = info.status === 'running';
+        // Live: the Running switch above the form may have changed it.
+        const runsNow = () => (this.lastServers || []).find((s) => s.id === info.id)?.status === 'running';
         const clients = server.clients || [];
         const defaultImpact = 'Changing anything here rewrites every client config, and a running server restarts. '
             + 'Each client then has to re-import its QR code or .conf.';
@@ -638,7 +649,11 @@ class FormUi {
                 const { protocol, ...transport } = this.collectTransportForm();
                 return { server_id: info.id, protocol, transport_params: transport, endpoint_host: endpointHost() };
             },
+            result: null,
+            // Stopped or started above the form: whether a save restarts it changes too.
+            onStateChange: () => { if (ctx.result) ctx.onResult(ctx.result); },
             onResult: (result) => {
+                ctx.result = result;
                 const impact = document.getElementById('impact');
                 if (!impact) return;
                 const changed = result.configs_changed || 0;
@@ -649,7 +664,7 @@ class FormUi {
                 // An endpoint host alone changes client configs without a restart.
                 const before = ctx.snapshot ? JSON.parse(ctx.snapshot) : null;
                 const transportTouched = !before || JSON.stringify(transportOnly(collect())) !== JSON.stringify(transportOnly(before));
-                const restart = running && transportTouched ? ' and restarts the server' : '';
+                const restart = runsNow() && transportTouched ? ' and restarts the server' : '';
                 let text = this.escapeHtml(defaultImpact);
                 if (changed && after) {
                     text = `Saving changes ${configs}${restart}. <strong>${after} of ${n} client${n === 1 ? '' : 's'} will need to re-import</strong> (QR code or .conf) and stay marked until then.`;
@@ -696,8 +711,10 @@ class FormUi {
 
         this.openFormDrawer({
             title: `<span class="text-purple-700 dark:text-[#c084fc]">${safe(info.name)}</span> settings`,
-            sub: `${safe(info.protocol)} · <span class="font-mono">${safe(info.interface)}</span> · ${running ? 'running' : 'stopped'}`,
+            sub: `${safe(info.protocol)} · <span class="font-mono">${safe(info.interface)}</span> · <span id="d-running">${running ? 'running' : 'stopped'}</span>`,
             body: `
+                ${this.stateSection('Running', 'Off stops the server: its clients lose the VPN until you start it.', running,
+                    `data-action="toggle-server" data-server="${safe(info.id)}"`)}
                 ${this.formSection('Overview', `
                     <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
                         ${row('Port', `${safe(info.port)}/udp`)}${row('Subnet', window.ServerUi.addr(info.subnet, safe), false)}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), false)}
@@ -832,6 +849,8 @@ class FormUi {
             title: `<span class="text-sky-700 dark:text-[#60a5fa]">${safe(client.name)}</span>`,
             sub: `${window.ServerUi.addr(client.client_ip, safe)} · ${safe(server.name)} · ${seen}`,
             body: `
+                ${this.stateSection('Enabled', 'Off suspends the client: it cannot connect, its config stays valid.', !client.suspended,
+                    `data-action="toggle-client" data-server="${safe(serverId)}" data-client="${safe(clientId)}"`)}
                 ${this.formSection('Routing', this.allowedIpsFieldHtml(client.allowed_ips || '0.0.0.0/0'))}
                 ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, params))}
                 ${this.formCallout('Only this client changes. Re-import its QR code or .conf on the device afterwards.')}`,

@@ -33,6 +33,8 @@ class AmneziaApp {
         this.trafficAt = 0;
         this.lastResyncAt = 0;
         this.drawerCtx = null;
+        // A drawer's Status switch is being answered (toggleServer, toggleClientSuspend).
+        this.stateBusy = false;
         // The open Activity dialog's state (modals.js showActivity), else null.
         this.activityView = null;
         // The Activity ring, newest first (loadRecentActivity, then noteActivity), for the
@@ -648,6 +650,7 @@ class AmneziaApp {
             },
         });
         this.renderAttention();
+        this.syncDrawerState();
         window.Ui.syncTip(); // a tip over a button that is gone goes too
         this.drawTraffic();
     }
@@ -696,6 +699,7 @@ class AmneziaApp {
         const server = (this.lastServers || []).find((s) => s.id === serverId);
         if (!server) return;
         window.Ui.openMenu(anchor, [
+            { label: 'Settings', icon: 'gear', run: () => this.showServerConfig(serverId) },
             { label: 'Traffic', icon: 'activity', run: () => this.showServerTraffic(serverId) },
             { label: 'Activity', icon: 'history', run: () => this.showActivity(serverId) },
             { label: 'Full config', icon: 'code', run: () => this.showRawServerConfig(serverId) },
@@ -708,6 +712,7 @@ class AmneziaApp {
 
     openClientMenu(serverId, clientId, anchor) {
         window.Ui.openMenu(anchor, [
+            { label: 'Edit', icon: 'edit', run: () => this.showClientParamsModal(serverId, clientId) },
             { label: 'Rename', icon: 'edit', run: () => this.renameClient(serverId, clientId, document.querySelector(`[data-name="${clientId}"]`)) },
             { label: 'Download .conf', icon: 'download', run: () => this.downloadClientConfig(serverId, clientId) },
             '-',
@@ -791,11 +796,11 @@ class AmneziaApp {
     }
 
     // The card's foot: the server's last alert or clear (ModalUi.FOOT_EVENTS), as a
-    // lan-dash tile's; a click opens its Activity.
+    // lan-dash tile's; a click opens its Activity. Nothing without one: the foot hides.
     serverFootHtml(serverId) {
         const S = window.ServerUi;
         const e = this.recentActivity.find((x) => x.server_id === serverId && window.ModalUi.FOOT_EVENTS[x.event]);
-        if (!e) return '<span class="text-gray-600 dark:text-[#98a6ba]">no alert since the panel started</span>';
+        if (!e) return '';
         const [level, words] = this.footEventText(e);
         const at = new Date(e.ts);
         const when = at.toDateString() === new Date().toDateString()
@@ -865,7 +870,7 @@ class AmneziaApp {
         const rows = [];
         const row = (level, label, words, button) => ({
             level,
-            html: `<div class="attn-row"><span class="${S.VMARK[level]} mt-[3px]">${S.GLYPH[level]}</span>`
+            html: `<div class="attn-row"><span class="${S.VMARK[level]}">${S.GLYPH[level]}</span>`
                 + `<span class="min-w-0"><strong class="font-semibold">${label}:</strong> ${words}</span>${button}</div>`,
         });
         const btn = (action, label, server = '', client = '') => `<button type="button" class="btn btn-secondary btn-sm"
@@ -1086,7 +1091,7 @@ class AmneziaApp {
     }
 
     // A running card's band: its last hour across the card's width, its rates now, and
-    // the totals box beside it.
+    // the totals beside it.
     drawBand(server) {
         const { maxOf, mirrored } = window.Charts;
         const plot = document.querySelector(`[data-band-plot="${server.id}"]`);
@@ -1220,7 +1225,10 @@ class AmneziaApp {
         return data;
     }
 
+    // The Enabled switch of a client's drawer. The route flips the state it finds.
     async toggleClientSuspend(serverId, clientId) {
+        if (this.stateBusy) { this.syncDrawerState(); return; }
+        this.stateBusy = true;
         try {
             const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/suspend`, {});
             const name = data?.client?.name || 'Client';
@@ -1231,12 +1239,32 @@ class AmneziaApp {
             console.error('Error toggling client suspend:', error);
             this.showTempMessage('Error toggling client suspend: ' + error.message, 'error');
         }
-        this.loadServers();
+        await this.loadServers();
+        this.stateBusy = false;
+        this.syncDrawerState();
     }
 
+    // The Running switch of a server's drawer. Stopping asks first and names who is online;
+    // the switch stays on until the answer.
     async toggleServer(serverId, shouldRun) {
+        if (this.stateBusy) { this.syncDrawerState(); return; }
         const action = shouldRun ? 'start' : 'stop';
         const server = (this.lastServers || []).find((s) => s.id === serverId);
+        if (!shouldRun) {
+            this.syncDrawerState();
+            const online = (server?.clients || []).filter((c) => window.ServerUi.isOnline(server, c, (server.traffic || {})[c.id],
+                (t) => this.isClientActiveFromTraffic(t)));
+            const names = online.map((c) => `<strong>${this.escapeHtml(c.name)}</strong>`).join(', ');
+            const ok = await window.Ui.confirm({
+                title: `Stop ${this.escapeHtml(server?.name || 'this server')}?`,
+                body: online.length ? `Online now: ${names}. They lose the VPN until it starts again.` : 'No client is online now.',
+                confirmLabel: 'Stop server',
+                danger: false,
+            });
+            if (!ok) return;
+        }
+        this.stateBusy = true;
+        this.syncDrawerState(shouldRun);
         try {
             await this.postJson(`/api/servers/${serverId}/${action}`, {});
             this.showTempMessage(`${server?.name || 'Server'} ${shouldRun ? 'started' : 'stopped'}`, 'success');
@@ -1244,7 +1272,27 @@ class AmneziaApp {
             console.error(`Error ${action}ing server:`, error);
             this.showTempMessage(`Error ${action}ing server: ` + error.message, 'error');
         }
-        this.loadServers();
+        await this.loadServers();
+        this.stateBusy = false;
+        this.syncDrawerState();
+    }
+
+    // An open drawer's Status switch, and a server's "· running", as the last answer says
+    // (or as asked for, while a request runs). The form under it is left alone.
+    syncDrawerState(asked = null) {
+        const box = this.control('d-state');
+        if (!box || (this.stateBusy && asked === null)) return;
+        const { server: serverId, client: clientId } = box.dataset;
+        const server = (this.lastServers || []).find((s) => s.id === serverId);
+        const client = clientId ? this.findClient(serverId, clientId) : null;
+        if (!server || (clientId && !client)) return; // deleted meanwhile
+        const running = server.status === 'running';
+        box.checked = asked ?? (client ? !client.suspended : running);
+        const word = document.getElementById('d-running');
+        const text = running ? 'running' : 'stopped';
+        if (!word || word.textContent === text) return;
+        word.textContent = text;
+        this.drawerCtx?.onStateChange?.();
     }
 
     async copyText(text, what = 'Text') {
