@@ -247,8 +247,14 @@ class AccessTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "set by MONITOR_PASSWORD"):
                 change()
 
+        # Nor may the main password become the monitor's: a dashboard would hold it again.
+        with self.assertRaisesRegex(ValueError, "must differ from the monitor"):
+            self.access.change("changeme", password="watch-me-2")
+        self.assertTrue(self.access.verify("changeme"))
+
         self.assertTrue(self.access.remove_monitor())
         self.assertEqual(self.access.monitor(), {"enabled": False, "pinned": False})
+        self.access.change("changeme", password="watch-me-2")  # no monitor sign-in: free again
 
 
 class ManagerSettingsTests(unittest.TestCase):

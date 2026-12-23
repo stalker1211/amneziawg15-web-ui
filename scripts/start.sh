@@ -66,6 +66,11 @@ if [ -n "${MONITOR_PASSWORD:-}" ]; then
     fi
     write_htpasswd "$MONITOR_HTPASSWD" monitor "$hash"
     echo "Monitor sign-in: on, password from MONITOR_PASSWORD"
+    # Settings refuses this (core/settings.py Access); a boot only says so.
+    salt=$(cut -d'$' -f3 "$HTPASSWD")
+    if [ "$(printf '%s' "$MONITOR_PASSWORD" | openssl passwd -6 -salt "$salt" -stdin)" = "$(cut -d: -f2- "$HTPASSWD")" ]; then
+        echo "WARNING: MONITOR_PASSWORD is the panel's own password: a dashboard that has it can sign in to everything" >&2
+    fi
 elif [ -s "$MONITOR_HTPASSWD" ]; then
     chown root:nginx "$MONITOR_HTPASSWD"
     chmod 640 "$MONITOR_HTPASSWD"

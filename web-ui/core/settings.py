@@ -322,8 +322,9 @@ class Access:
         result = subprocess.run(argv, input=password, capture_output=True, text=True, check=True)
         return result.stdout.strip()
 
-    def verify(self, password):
-        _user, stored = self._entry()
+    def verify(self, password, path=None):
+        """Whether `password` is the stored one: the main sign-in's, or the one in `path`."""
+        _user, stored = self._entry(path)
         parts = stored.split("$")
         if len(parts) < 4 or parts[1] != "6":
             return False
@@ -350,6 +351,9 @@ class Access:
             raise ValueError(errors[0])
         if not self.verify(current_password or ""):
             raise ValueError("The current password is wrong")
+        if password is not None and self.verify(password, self.monitor_path):
+            # As in set_monitor: a dashboard would hold the main password.
+            raise ValueError("The new password must differ from the monitor sign-in's")
         _old_user, old_hash = self._entry()
         new_hash = self.hash_password(password) if password is not None else old_hash
         self._write(user if user is not None else self.user(), new_hash)
