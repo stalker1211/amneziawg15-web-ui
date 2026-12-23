@@ -16,6 +16,31 @@ from werkzeug.exceptions import HTTPException
 logger = get_logger(__name__)
 
 
+# What GET /api/summary answers, each field by name: a new stored field stays out until it
+# is listed here. No key, and no S, H or I parameter (a diagnosis' `device` and `server`
+# hold S1 and H1; `mismatch` only names them).
+SUMMARY_SERVER = (
+    *("id", "name", "status", "protocol", "public_ip", "public_ip_geo", "public_ip_geo_country_code", "port"),
+    *("server_ip", "subnet", "dns", "enable_nat", "connection_analyzer"),
+)
+SUMMARY_TOTALS = ("received_bytes", "sent_bytes", "since")
+SUMMARY_PROBE = ("external_ip", "external_ip_geo", "external_ip_geo_country_code", "checked_at")
+SUMMARY_CLIENT = ("id", "name", "client_ip", "status", "suspended", "config_outdated")
+SUMMARY_TRAFFIC = (
+    *("received_bytes", "sent_bytes", "received_bps", "sent_bps", "endpoint", "geo", "geo_country_code", "geo_owner"),
+    *("latest_handshake_at", "latest_handshake_seconds", "active"),
+)
+SUMMARY_DIAGNOSIS = (
+    *("verdict", "since", "last_attempt", "attempts", "endpoint", "country", "mismatch"),
+    *("last_handshake", "params_changed_at"),
+)
+
+
+def pick(source, fields):
+    """`source`'s `fields` and nothing else (None for a missing one)."""
+    return {field: source.get(field) for field in fields}
+
+
 def register_server_routes(app, amnezia_manager, *, to_bool):
     """Register server/client management routes on the Flask app."""
     server_bp = Blueprint("server_routes", __name__)
@@ -81,6 +106,26 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
     def serialize_server(server):
         payload = {key: value for key, value in server.items() if key not in secret_keys}
         return {**payload, "clients": [serialize_client(client, server) for client in server.get("clients", [])]}
+
+    def list_item(server):
+        """A server as GET /api/servers lists it: with the display values computed."""
+        item = serialize_server(server)
+        item["status"] = amnezia_manager.get_server_status(server["id"])
+        item["traffic"] = amnezia_manager.get_traffic_for_server(server["id"]) or {}
+        item["totals"] = amnezia_manager.get_server_totals(server["id"])
+        item["public_ip_geo"], item["public_ip_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(
+            server.get("public_ip")
+        )
+
+        if isinstance(server.get("egress_probe"), dict):
+            probe = dict(server["egress_probe"])
+            probe["external_ip_geo"], probe["external_ip_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(
+                probe.get("external_ip")
+            )
+            probe["external_ip_geo_owner"] = amnezia_manager.netinfo.geoip_owner(probe.get("external_ip"))
+            probe["service_name"] = amnezia_manager.netinfo.format_probe_service_name(probe.get("service"))
+            item["egress_probe"] = probe
+        return item
 
     # --- dry-run validation -----------------------------------------------------
 
@@ -228,27 +273,34 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
         empty for a stopped server), with the interface's `totals` since it came up
         (None when stopped). Read-only: display values are computed into the
         response, never written back to the stored config."""
-        payload = []
+        return jsonify([list_item(server) for server in amnezia_manager.config["servers"]])
+
+    @server_bp.route("/api/summary", methods=["GET"])
+    def get_summary():
+        """What a dashboard needs, for the monitor sign-in (nginx.conf): the last /status
+        findings and the servers, named and shaped as in /api/servers but with only the
+        SUMMARY_* fields. `should_run` is what was last asked for, `status` what is.
+        Polled every few seconds, so it runs no health check of its own."""
+        servers = []
         for server in amnezia_manager.config["servers"]:
-            item = serialize_server(server)
-            item["status"] = amnezia_manager.get_server_status(server["id"])
-            item["traffic"] = amnezia_manager.get_traffic_for_server(server["id"]) or {}
-            item["totals"] = amnezia_manager.get_server_totals(server["id"])
-            item["public_ip_geo"], item["public_ip_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(
-                server.get("public_ip")
+            item = list_item(server)
+            servers.append(
+                {
+                    **pick(item, SUMMARY_SERVER),
+                    "should_run": server.get("status") == "running",
+                    "totals": item["totals"] and pick(item["totals"], SUMMARY_TOTALS),
+                    "egress_probe": item.get("egress_probe") and pick(item["egress_probe"], SUMMARY_PROBE),
+                    "clients": [pick(client, SUMMARY_CLIENT) for client in item["clients"]],
+                    "traffic": {
+                        client_id: {
+                            **pick(entry, SUMMARY_TRAFFIC),
+                            "diagnosis": entry["diagnosis"] and pick(entry["diagnosis"], SUMMARY_DIAGNOSIS),
+                        }
+                        for client_id, entry in item["traffic"].items()
+                    },
+                }
             )
-
-            if isinstance(server.get("egress_probe"), dict):
-                probe = dict(server["egress_probe"])
-                probe["external_ip_geo"], probe["external_ip_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(
-                    probe.get("external_ip")
-                )
-                probe["external_ip_geo_owner"] = amnezia_manager.netinfo.geoip_owner(probe.get("external_ip"))
-                probe["service_name"] = amnezia_manager.netinfo.format_probe_service_name(probe.get("service"))
-                item["egress_probe"] = probe
-
-            payload.append(item)
-        return jsonify(payload)
+        return jsonify({"health": amnezia_manager.last_health(), "servers": servers})
 
     @server_bp.route("/api/servers", methods=["POST"])
     def create_server():

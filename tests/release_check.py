@@ -10,7 +10,10 @@
    to be fooled here by hand, since day-to-day testing bind-mounts the source.
 3. Boot it without a bind mount, with the default admin/changeme sign-in: / gives
    200 with the password, 401 without and 401 with a wrong one; every script loads; a
-   form POST gets 415; .htpasswd is root:nginx 640.
+   form POST gets 415; .htpasswd is root:nginx 640. Then the monitor sign-in (2.11):
+   none, and /api/summary refuses with 403; a throwaway container started with
+   MONITOR_PASSWORD writes its file onto a volume, and one without the variable keeps
+   it: 200 on /api/summary, 401 on everything else, and the main sign-in 401 there.
 4. A server per protocol (from #appConfig), and one on AWG 3.1 with random trailers and
    Generate's equal S1-S4, each with a client whose I1-I5 come from Generate (the
    profiles in turn): running, the .conf's peers equal `awg show`'s, mode 600;
@@ -57,6 +60,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 IMAGE, NAME, CLIENT, PORT = "amneziawg-web-ui:check", "awg-release-check", "awg-release-client", 18099
+MONITOR, MONITOR_PORT = "awg-release-monitor", 18100  # the monitor sign-in's container and volume
 HOST = "awg.check"  # the panel's alias on its network: what client configs dial
 BASE = f"http://127.0.0.1:{PORT}"
 failures = []
@@ -77,11 +81,11 @@ def in_container(*cmd, name=NAME, stdin=None):
     return subprocess.run(["docker", "exec", "-i", name, *cmd], input=stdin, capture_output=True, text=True, check=False)
 
 
-def http(method, path, body=None, password: str | None = "changeme", content_type="application/json"):
+def http(method, path, body=None, password: str | None = "changeme", content_type="application/json", user="admin", base=BASE):
     """(status, body) through nginx, as a browser signed in as admin would."""
-    req = urllib.request.Request(BASE + path, method=method, data=None if body is None else body.encode())
+    req = urllib.request.Request(base + path, method=method, data=None if body is None else body.encode())
     if password is not None:
-        req.add_header("Authorization", "Basic " + base64.b64encode(f"admin:{password}".encode()).decode())
+        req.add_header("Authorization", "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
     if body is not None:
         req.add_header("Content-Type", content_type)
     try:
@@ -111,7 +115,8 @@ def wait(ready, seconds=60):
 
 
 def cleanup():
-    subprocess.run(["docker", "rm", "-f", NAME, CLIENT], capture_output=True, check=False)
+    subprocess.run(["docker", "rm", "-f", NAME, CLIENT, MONITOR], capture_output=True, check=False)
+    subprocess.run(["docker", "volume", "rm", MONITOR], capture_output=True, check=False)
     subprocess.run(["docker", "network", "rm", NAME], capture_output=True, check=False)
 
 
@@ -194,6 +199,13 @@ def diagnoses(configs):
     check(f"(a) AWG 2.0, S1 {old['S1']} -> {fresh['S1']}: Old config in {took:.0f} s, old and new S1/H1", ok, d)
     show(d)
     check("(a) the Activity has client.old_config", bool(events("client.old_config", case)))
+    # The same verdict in GET /api/summary (asked of Flask itself: no monitor sign-in
+    # here), without the parameters it was reached by.
+    text = in_container("wget", "-q", "-O-", "http://127.0.0.1:5000/api/summary").stdout
+    summary = {s["id"]: s for s in json.loads(text or '{"servers": []}')["servers"]}
+    told = summary.get(case["sid"], {}).get("traffic", {}).get(case["cid"], {}).get("diagnosis") or {}
+    check("(a) /api/summary has the verdict, not S1 and H1",
+          told.get("verdict") == "old_config" and not {"device", "server"} & set(told), told)  # fmt: skip
 
     # (b) The device's replies dropped on their way back: the server reads and answers
     # its handshakes. A device that connects anew; one blocked mid-session sends data on
@@ -287,6 +299,55 @@ def capture_cost(configs):
                  float(rate) > 1e6 and float(cpu) < 1, run.stdout)  # fmt: skip
 
 
+def monitor_sign_in(tun):
+    """The second credential (2.11), in a container and volume of its own: it needs a boot
+    with MONITOR_PASSWORD and one without. A client's config is asked for by a path that
+    names no real one: nginx decides before Flask."""
+    base, path = f"http://127.0.0.1:{MONITOR_PORT}", "/etc/amnezia/.htpasswd-monitor"
+
+    def boot(*env):
+        subprocess.run(["docker", "rm", "-f", MONITOR], capture_output=True, check=False)
+        sh("docker", "run", "-d", "--name", MONITOR, *tun, "-v", f"{MONITOR}:/etc/amnezia", *env,
+           "-p", f"127.0.0.1:{MONITOR_PORT}:80", IMAGE)  # fmt: skip
+        return wait(lambda: http("GET", "/", base=base)[0] == 200)
+
+    def codes(path, *who):
+        return [http("GET", path, user=user, password=password, base=base)[0] for user, password in who]
+
+    monitor, main_one = ("monitor", "watch-me"), ("admin", "changeme")
+    everyone = (monitor, main_one, ("monitor", "wrong"), ("monitor", None))
+    check("no monitor sign-in: boots, /api/summary 403 for any, 401 without one",
+          boot() and codes("/api/summary", *everyone) == [403, 403, 403, 401])  # fmt: skip
+    up = boot("-e", "MONITOR_PASSWORD=watch-me")
+    mode = in_container("stat", "-c", "%U:%G %a", path, name=MONITOR).stdout.strip()
+    check(".htpasswd-monitor is root:nginx 640", up and mode == "root:nginx 640", mode)
+    for label in ("MONITOR_PASSWORD set", "restarted without the variable"):
+        got = codes("/api/summary", *everyone)
+        check(
+            f"{label}: /api/summary 200 for monitor, 401 for admin, a wrong password and none", got == [200, 401, 401, 401], got
+        )
+        paths = ("/", "/api/servers", "/api/servers/x/clients/y/config", "/api/summary/", "/api/settings")
+        got = [codes(p, monitor)[0] for p in paths]
+        check(f"{label}: 401 for monitor on {', '.join(paths)}", set(got) == {401}, got)
+        if label.startswith("MONITOR"):
+            check("the container starts again without MONITOR_PASSWORD", boot())
+
+    # The drawer's switch: off refuses at once and removes the file, on sets a password.
+    def switch(body):
+        return http("POST", "/api/settings", json.dumps({"monitor": body}), base=base)[0]
+
+    got = [switch({"enabled": False}), *codes("/api/summary", *everyone)]
+    gone = in_container("test", "-e", path, name=MONITOR).returncode == 1
+    check("switched off in Settings: the file gone, refused at once (403)", got == [200, 403, 403, 403, 401] and gone, got)
+    panel = ("monitor", "set-in-panel")
+    got = [switch({"current_password": "changeme", "password": panel[1]}), *codes("/api/summary", panel, monitor)]
+    mode = in_container("stat", "-c", "%U:%G %a", path, name=MONITOR).stdout.strip()
+    check("switched on there: 200 with the new password, 401 with the old, root:nginx 640",
+          got == [200, 200, 401] and mode == "root:nginx 640", [got, mode])  # fmt: skip
+    got = [boot(), *codes("/api/summary", panel, main_one), *codes("/api/servers", panel)]
+    check("kept over a restart; still nothing but the summary", got == [True, 200, 401, 401], got)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--keep", action="store_true", help="leave the container running")
@@ -327,6 +388,8 @@ def main():
         )
         mode = in_container("stat", "-c", "%U:%G %a", "/etc/amnezia/.htpasswd").stdout.strip()
         check(".htpasswd is root:nginx 640", mode == "root:nginx 640", mode)
+
+        monitor_sign_in(tun)
 
         print("4. A server per protocol, with a client", flush=True)
         configs = {}  # interface -> (protocol, subnet, the client's .conf)

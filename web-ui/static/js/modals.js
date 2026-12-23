@@ -817,7 +817,9 @@ class ModalUi {
             'client.rename': ['edit', tones.change, `Client ${client} renamed${onServer}`],
             'client.params': ['edit', tones.change, `Parameters of ${client} changed${onServer}`],
             'settings.save': ['gear', tones.change, 'Panel settings saved'],
-            'access.change': ['key', tones.warn, d.user_changed ? 'Sign-in user and password changed' : 'Sign-in password changed'],
+            'access.change': ['key', tones.warn, d.monitor === true ? 'Monitor sign-in switched on, with a new password'
+                : d.monitor === false ? 'Monitor sign-in switched off'
+                : d.user_changed ? 'Sign-in user and password changed' : 'Sign-in password changed'],
             'client.online': ['activity', tones.good, `${client} came online${onServer}`,
                 where ? `from ${where}` : ''],
             'client.offline': ['activity', tones.quiet, `${client} went offline${onServer}`,

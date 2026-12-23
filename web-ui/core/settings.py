@@ -224,25 +224,31 @@ class Settings:
 
 
 class Access:
-    """The one Basic Auth credential: /etc/amnezia/.htpasswd, which nginx reads directly.
+    """The Basic Auth credential: /etc/amnezia/.htpasswd, which nginx reads directly.
 
     scripts/start.sh writes it at boot: from NGINX_PASSWORD when set (and NGINX_USER
     renames it), else it keeps the stored one, else admin/changeme. The drawer changes
     it here, after checking the current password. Hashes are SHA-512 crypt ($6$) from
     `openssl passwd`, which reads the password on stdin, never argv.
+
+    The monitor sign-in (.htpasswd-monitor beside it, GET /api/summary only) follows the
+    same rule with MONITOR_PASSWORD, but there is none by default. The drawer's switch
+    sets its password (on) or removes the file (off).
     """
 
     DEFAULT_USER = "admin"
     DEFAULT_PASSWORD = "changeme"
+    MONITOR_USER = "monitor"
 
     def __init__(self, htpasswd_path, environ=None):
         self.path = htpasswd_path
+        self.monitor_path = f"{htpasswd_path}-monitor"
         self.environ = os.environ if environ is None else environ
         self._default_checked = (None, False)  # (the file's mtime and size, the answer)
 
-    def _entry(self):
+    def _entry(self, path=None):
         try:
-            with open(self.path, encoding="utf-8") as f:
+            with open(path or self.path, encoding="utf-8") as f:
                 user, _, password_hash = f.readline().strip().partition(":")
                 return user, password_hash
         except OSError:
@@ -275,7 +281,40 @@ class Access:
             "password_is_default": self.is_default(),
             # Nothing to change in the drawer when both come from the environment.
             "editable": not (self.pinned("NGINX_USER") and self.pinned("NGINX_PASSWORD")),
+            "monitor": self.monitor(),
         }
+
+    def monitor(self):
+        """The monitor sign-in for the drawer: on or off, and whether MONITOR_PASSWORD
+        pins it on."""
+        return {"enabled": bool(self._entry(self.monitor_path)[0]), "pinned": self.pinned("MONITOR_PASSWORD")}
+
+    def _monitor_unpinned(self):
+        if self.pinned("MONITOR_PASSWORD"):
+            raise ValueError("The monitor sign-in is set by MONITOR_PASSWORD; remove the variable to change it here")
+
+    def set_monitor(self, current_password, password):
+        """Switch the monitor sign-in on with a new password, the main one required."""
+        self._monitor_unpinned()
+        errors = self.check_new(None, password or "")
+        if errors:
+            raise ValueError(errors[0])
+        if not self.verify(current_password or ""):
+            raise ValueError("The current password is wrong")
+        if self.verify(password):
+            # A dashboard would hold the main password again, which this is there to avoid.
+            raise ValueError("The monitor's password must differ from the main one")
+        self._write(self.MONITOR_USER, self.hash_password(password), self.monitor_path)
+
+    def remove_monitor(self):
+        """Switch it off: nginx reads the file on each request and without it answers 403.
+        True when there was one."""
+        self._monitor_unpinned()
+        try:
+            os.unlink(self.monitor_path)
+        except FileNotFoundError:
+            return False
+        return True
 
     @staticmethod
     def hash_password(password, salt=None):
@@ -315,9 +354,10 @@ class Access:
         new_hash = self.hash_password(password) if password is not None else old_hash
         self._write(user if user is not None else self.user(), new_hash)
 
-    def _write(self, user, password_hash):
+    def _write(self, user, password_hash, path=None):
         """Atomically, root:nginx 640: nginx's workers run as nginx (a root-only file is a 500)."""
-        directory = os.path.dirname(self.path)
+        path = path or self.path
+        directory = os.path.dirname(path)
         fd, tmp = tempfile.mkstemp(prefix=".htpasswd-", dir=directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -327,7 +367,7 @@ class Access:
             except (KeyError, PermissionError):
                 pass  # outside the container (tests): no nginx group to hand it to
             os.chmod(tmp, 0o640)
-            os.replace(tmp, self.path)
+            os.replace(tmp, path)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)

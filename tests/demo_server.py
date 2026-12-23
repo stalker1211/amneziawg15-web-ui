@@ -550,6 +550,8 @@ def main():
     settings = Settings({"AWG_LOG_LEVEL": "error"})
     access = Access(os.path.join(tmp, ".htpasswd"), environ={})
     Path(access.path).write_text(f"admin:{Access.hash_password('changeme')}\n", encoding="utf-8")
+    # The monitor sign-in as start.sh stores it: ⚙ → Access switches it.
+    Path(access.monitor_path).write_text(f"monitor:{Access.hash_password('demo-monitor')}\n", encoding="utf-8")
     manager = DemoManager(
         events=EventBroadcaster(), auto_start_servers=False, dns_servers=["1.1.1.1", "9.9.9.9"],
         default_enable_nat=True, default_block_lan_cidrs=True, config_dir=tmp, enable_geoip=True,

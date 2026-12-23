@@ -190,6 +190,7 @@ An invalid value is logged and ignored.
 | Variable | Default | Setting |
 |----------|---------|---------|
 | `NGINX_USER` / `NGINX_PASSWORD` | `admin` / `changeme` | The Basic Auth sign-in, stored hashed in `/etc/amnezia/.htpasswd`; see [Security](#security) |
+| `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers. ⚙ → Privacy can test it and shows how it has answered |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
@@ -361,13 +362,14 @@ stopped successfully`) with a second `match` after the first (the regex has no `
 
 Every `/api/*` route is behind nginx Basic Auth ([Security](#security)); the web UI
 listens on 127.0.0.1 only, so nothing reaches it around nginx. Scripts use the same
-credential (`curl -u`). **Mutating requests must send `Content-Type:
+credential (`curl -u`), but for `/api/summary`, which takes only the monitor sign-in. **Mutating requests must send `Content-Type:
 application/json`** (`415` otherwise): this stops another site's page from driving the
 API with your cached credential.
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 7 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
+| GET | `/api/summary` | for a dashboard, with the monitor sign-in only: `{"health": {"checked_at", "problems"}, "servers": [...]}`. `health` is what the last `/status` found (`checked_at` null before the first check, about a minute after a start). The servers and clients are named and shaped as in `/api/servers`, with `should_run` (false: stopped in the panel) and without any key or obfuscation parameter; a `diagnosis` leaves out its `device` and `server` |
 | GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 7 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
 | GET | `/api/activity` | the Activity events kept in memory: `{"events": [...newest first], "since": "<boot time>"}` |
 | GET | `/api/geo/<ip>` | where a public address is and who holds it: `{"ip", "place", "country_code", "owner"}` (GeoIP's cache or one lookup) |
@@ -390,7 +392,7 @@ API with your cached credential.
 | POST | `/api/servers/<id>/clients/<cid>/rename` \| `/suspend` | rename, or toggle access |
 | POST | `/api/servers/<id>/clients/<cid>/issued` | record that the current config was handed to the device (clears `config_outdated`) |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
-| POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}}`; nothing applies unless all of it is valid |
+| POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}, "monitor": {...}}`; `monitor` goes alone: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off; nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
 | POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; saves nothing |
@@ -465,6 +467,19 @@ password** warning at the top until it is changed with **Change password** (ther
 image updates; other browsers are asked for the new one. `NGINX_PASSWORD` pins it
 instead (its fields turn read-only), which also works as a recovery: set it, restart,
 sign in, remove it.
+
+**A dashboard does not need that sign-in**, which creates clients and downloads their
+configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
+it on asks for a password (and your own, to confirm); user `monitor` then reads
+`GET /api/summary` and gets `401` on everything else. Switching it off removes the
+password, and the summary answers `403`. It is stored hashed in
+`/etc/amnezia/.htpasswd-monitor`, so a backup carries it. `MONITOR_PASSWORD` can set it
+instead (in a compose file a `$` is written `$$`) and pins it, as `NGINX_PASSWORD` does
+the main one.
+
+```bash
+curl -u monitor:pass http://localhost:8080/api/summary
+```
 
 > [!NOTE]
 > The built-in nginx cannot filter by client IP: in Docker's bridge mode the

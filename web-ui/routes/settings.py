@@ -2,7 +2,10 @@
 
 GET  /api/settings                  values, where each comes from, the credential's state, About,
                                     how the GeoIP source has done (geoip_status)
-POST /api/settings                  {"settings": {...partial}, "access": {current_password, user?, password?}}
+POST /api/settings                  {"settings": {...partial}, "access": {current_password, user?, password?},
+                                     "monitor": {current_password, password} | {"enabled": false}}: the
+                                    monitor sign-in on, with a password (current_password is
+                                    the main one), or off
 POST /api/settings/restart-servers  restart the running servers (a new daemon log level needs it)
 POST /api/settings/geoip-test       {"provider"}: ask it, as typed, where the public IP is; saves nothing
 
@@ -71,6 +74,17 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
         _values, errors = settings.check(changes)
         if errors:
             raise ValueError(errors[0])
+        monitor = data.get("monitor")
+        if monitor is not None:
+            # On its own: it is not a part of the drawer's Save.
+            if changes or credential or not isinstance(monitor, dict):
+                raise ValueError("Set the monitor sign-in in a request of its own")
+            on = monitor.get("enabled") is not False
+            if on:
+                access.set_monitor(monitor.get("current_password"), monitor.get("password"))
+            if on or access.remove_monitor():
+                logger.info("The monitor sign-in was switched %s in Settings", "on" if on else "off")
+                amnezia_manager.activity.record("change", "access.change", detail={"monitor": on})
 
         access_changed = bool(credential.get("user") is not None or credential.get("password") is not None)
         if access_changed:

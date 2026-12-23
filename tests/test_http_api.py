@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.support import WEB_UI_DIR, SystemPaths, build_app, build_manager, build_real_manager
+from tests.support import HEADER_PROTECTION_KEY, WEB_UI_DIR, SystemPaths, build_app, build_manager, build_real_manager
 
 DOCKERFILE = Path(__file__).resolve().parent.parent / "Dockerfile"
 
@@ -566,6 +566,127 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual((info["clients_count"], info["status"], info["protocol"]), (1, "stopped", "AWG 3.1"))
 
 
+# GET /api/summary, the monitor sign-in's one page: the exact fields, so that a new one
+# is a decision. The same names as in /api/servers, and should_run.
+SUMMARY_SERVER_KEYS = {
+    "clients", "connection_analyzer", "dns", "egress_probe", "enable_nat", "id", "name", "port", "protocol", "public_ip",
+    "public_ip_geo", "public_ip_geo_country_code", "server_ip", "should_run", "status", "subnet", "totals", "traffic",
+}  # fmt: skip
+SUMMARY_CLIENT_KEYS = {"id", "name", "client_ip", "status", "suspended", "config_outdated"}
+SUMMARY_PROBE_KEYS = {"external_ip", "external_ip_geo", "external_ip_geo_country_code", "checked_at"}
+SUMMARY_DIAGNOSIS_KEYS = {
+    "verdict", "since", "last_attempt", "attempts", "endpoint", "country", "mismatch", "last_handshake", "params_changed_at",
+}  # fmt: skip
+
+
+class SummaryTests(unittest.TestCase):
+    """GET /api/summary on a 3.1 server with every field set and a standing diagnosis."""
+
+    def setUp(self):
+        self.app, self.manager = build_app()
+        self.client = self.app.test_client()
+        self.transport = {
+            "S1": 117, "S2": 118, "S3": 119, "S4": 121,
+            "H1": "1111111-1111222", "H2": "2222222-2222333", "H3": "3333333-3333444", "H4": "4444444-4444555",
+            "HeaderProtectionKey": HEADER_PROTECTION_KEY, "RandomTrailers": True, "DisableCookies": True,
+        }  # fmt: skip
+        self.packets = {f"I{n}": f"<b 0xc0ffee0{n}><r {200 + n}>" for n in range(1, 6)}
+        server = _create_server(
+            self.client,
+            protocol="AWG 3.1",
+            transport_params=self.transport,
+            client_defaults=self.packets,
+            endpoint_host="vpn.test",
+        )
+        added = self.client.post(f"/api/servers/{server['id']}/clients", json={"name": "phone"})
+        self.assertEqual(added.status_code, 200, added.get_json())
+        self.cid = added.get_json()["client"]["id"]
+        # Handed out, so that its fingerprint is stored too.
+        self.client.post(f"/api/servers/{server['id']}/clients/{self.cid}/issued", json={})
+        self.server = self.manager.get_server(server["id"])
+        self.server["previous_header_protection_keys"] = [base64.b64encode(bytes(range(32))).decode()]
+        self.server["transport_changed_at"] = 1_700_000_000
+        self.server["egress_probe"] = {
+            "source_ip": "10.61.0.1", "route": "default", "checked_at": 1_700_000_100, "external_ip": "198.51.100.7",
+            "service": "https://ident.me", "error": None,
+        }  # fmt: skip
+        self.manager._telemetry = {"at": 1.0, "interfaces": {self.server["interface"]: {}}, "read": True}
+        self.diagnosis = {
+            "verdict": "old_config", "since": 1_700_000_200, "last_attempt": 1_700_000_300, "attempts": 3,
+            "endpoint": "198.51.100.9:4500", "country": "NL",
+            "device": {"S1": 127, "H1": 5555555, "trailers": False, "key": True},
+            "server": {"S1": 117, "H1": "1111111-1111222", "trailers": True, "key": True},
+            "mismatch": ["S1", "H1"], "last_handshake": None, "params_changed_at": 1_700_000_000,
+        }  # fmt: skip
+        self.manager.probe._verdicts[self.cid] = {"diagnosis": self.diagnosis}
+        self.totals = {"received_bytes": 1, "sent_bytes": 2, "since": 1_700_000_000}
+
+    def _summary(self):
+        with mock.patch.object(self.manager, "interface_totals", return_value=self.totals):
+            response = self.client.get("/api/summary")
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_the_exact_fields(self):
+        summary = self._summary().get_json()
+        self.assertEqual(set(summary), {"health", "servers"})
+        self.assertEqual(set(summary["health"]), {"checked_at", "problems"})
+        server = summary["servers"][0]
+        self.assertEqual(set(server), SUMMARY_SERVER_KEYS)
+        self.assertEqual(set(server["clients"][0]), SUMMARY_CLIENT_KEYS)
+        self.assertEqual(set(server["egress_probe"]), SUMMARY_PROBE_KEYS)
+        self.assertEqual(server["totals"], self.totals)
+        entry = server["traffic"][self.cid]
+        self.assertEqual(set(entry), TRAFFIC_KEYS)
+        self.assertEqual(set(entry["diagnosis"]), SUMMARY_DIAGNOSIS_KEYS)
+        self.assertEqual(entry["diagnosis"], {k: v for k, v in self.diagnosis.items() if k not in ("device", "server")})
+
+    def test_the_values_are_those_of_the_server_list(self):
+        summary = self._summary().get_json()["servers"][0]
+        with mock.patch.object(self.manager, "interface_totals", return_value=self.totals):
+            listed = self.client.get("/api/servers").get_json()[0]
+        for field in SUMMARY_SERVER_KEYS - {"should_run", "clients", "egress_probe", "traffic"}:
+            self.assertEqual(summary[field], listed[field], field)
+        for field in SUMMARY_CLIENT_KEYS:
+            self.assertEqual(summary["clients"][0][field], listed["clients"][0][field], field)
+        for field in SUMMARY_PROBE_KEYS:
+            self.assertEqual(summary["egress_probe"][field], listed["egress_probe"][field], field)
+
+    def test_no_key_and_no_obfuscation_parameter(self):
+        client = self.server["clients"][0]
+        self.assertEqual({k: self.server["transport_params"][k] for k in self.transport}, self.transport)
+        self.assertEqual({k: client["client_params"][k] for k in self.packets}, self.packets)
+        secrets = [self.server[k] for k in ("server_private_key", "server_public_key")]
+        secrets += [
+            client[k] for k in ("client_private_key", "client_public_key", "preshared_key", "config_issued_fingerprint")
+        ]
+        secrets += self.server["previous_header_protection_keys"] + list(self.packets.values())
+        secrets += [v for v in self.transport.values() if not isinstance(v, bool)]
+        secrets += [self.diagnosis["device"]["S1"], self.diagnosis["device"]["H1"]]
+        body = self._summary().get_data(as_text=True)
+        for secret in secrets:
+            self.assertTrue(secret)
+            # A number must stand alone: 117 is not in 1170.
+            pattern = rf"(?<![\w.]){secret}(?![\w.])" if isinstance(secret, int) else re.escape(secret)
+            self.assertNotRegex(body, pattern)
+        # The same search finds them where they are served.
+        listed = self.client.get("/api/servers").get_data(as_text=True)
+        self.assertIn(HEADER_PROTECTION_KEY, listed)
+        self.assertRegex(listed, r"(?<![\w.])117(?![\w.])")
+        self.assertIn(self.packets["I1"], listed)
+
+    def test_nothing_running_and_never_probed(self):
+        self.server["egress_probe"] = None
+        self.manager._telemetry = {"at": 1.0, "interfaces": {}, "read": True}
+        server = self._summary().get_json()["servers"][0]
+        self.assertEqual((server["totals"], server["egress_probe"], server["traffic"]), (None, None, {}))
+
+    def test_no_servers(self):
+        app, _ = build_app()
+        summary = app.test_client().get("/api/summary").get_json()
+        self.assertEqual(summary, {"health": {"checked_at": None, "problems": []}, "servers": []})
+
+
 class TrafficHistoryRouteTests(unittest.TestCase):
     """GET /api/servers/<sid>/traffic: the history the Traffic dialog and the charts draw."""
 
@@ -1014,6 +1135,37 @@ class SystemRouteExtraTests(_RealSystemApp):
             health(),
             [("health.problem", server["id"], {"problem": down}), ("health.clear", server["id"], {"problem": down})],
         )
+
+    def test_the_summary_tells_a_server_that_is_down_from_one_stopped(self):
+        server = self.manager.get_server(self.server["id"])
+        seen = []
+        for stored, up in (("running", True), ("running", False), ("stopped", False)):
+            server["status"] = stored
+            self.paths.interfaces = {server["interface"]} if up else set()
+            listed = self.client.get("/api/summary").get_json()["servers"][0]
+            seen.append((listed["status"], listed["should_run"]))
+        self.assertEqual(seen, [("running", True), ("stopped", True), ("stopped", False)])
+
+    def test_the_summary_carries_the_last_status_and_checks_nothing_itself(self):
+        server = self.manager.get_server(self.server["id"])
+        server["status"] = "running"
+
+        def health():
+            self.fake.calls.clear()
+            answer = self.client.get("/api/summary").get_json()["health"]
+            self.assertEqual(self.fake.calls, [])
+            return answer
+
+        self._status(uptime=30)  # the boot's grace: not a check
+        self.assertEqual(health(), {"checked_at": None, "problems": []})
+        with mock.patch("services.amnezia_manager.time.time", return_value=1_700_000_000.5):
+            self._status(uptime=600)
+        down = f"Down, though it should run: {server['name']} ({server['interface']})"
+        self.assertEqual(health(), {"checked_at": 1_700_000_000, "problems": [down]})
+        self._running(server)
+        with mock.patch("services.amnezia_manager.time.time", return_value=1_700_000_030.5):
+            self._status(uptime=630)
+        self.assertEqual(health(), {"checked_at": 1_700_000_030, "problems": []})
 
     def test_status_fails_when_the_daemons_peers_differ_from_the_panel(self):
         server = self.manager.get_server(self.server["id"])

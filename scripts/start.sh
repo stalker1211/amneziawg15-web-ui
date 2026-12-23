@@ -22,12 +22,13 @@ mkdir -p /etc/amnezia
 hash_password() {
     printf '%s' "$1" | openssl passwd -6 -stdin
 }
+# write_htpasswd <file> <user> <hash>
 write_htpasswd() {
-    printf '%s:%s\n' "$1" "$2" > "$HTPASSWD.tmp"
+    printf '%s:%s\n' "$2" "$3" > "$1.tmp"
     # nginx's workers run as `nginx`: a root-only file is a 500 on every request.
-    chown root:nginx "$HTPASSWD.tmp"
-    chmod 640 "$HTPASSWD.tmp"
-    mv "$HTPASSWD.tmp" "$HTPASSWD"
+    chown root:nginx "$1.tmp"
+    chmod 640 "$1.tmp"
+    mv "$1.tmp" "$1"
 }
 
 stored_user=$(cut -d: -f1 "$HTPASSWD" 2>/dev/null)
@@ -37,19 +38,38 @@ if [ -n "${NGINX_PASSWORD:-}" ]; then
         echo "FATAL: failed to generate the nginx Basic Auth password hash" >&2
         exit 1
     fi
-    write_htpasswd "$user" "$hash"
+    write_htpasswd "$HTPASSWD" "$user" "$hash"
     echo "Basic Auth: user '$user', password from NGINX_PASSWORD"
 elif [ -s "$HTPASSWD" ]; then
     if [ -n "${NGINX_USER:-}" ] && [ "$NGINX_USER" != "$stored_user" ]; then
-        write_htpasswd "$NGINX_USER" "$(cut -d: -f2- "$HTPASSWD")"
+        write_htpasswd "$HTPASSWD" "$NGINX_USER" "$(cut -d: -f2- "$HTPASSWD")"
     fi
     chown root:nginx "$HTPASSWD"
     chmod 640 "$HTPASSWD"
     echo "Basic Auth: user '$(cut -d: -f1 "$HTPASSWD")', the stored password"
 else
     user="${NGINX_USER:-admin}"
-    write_htpasswd "$user" "$(hash_password changeme)"
+    write_htpasswd "$HTPASSWD" "$user" "$(hash_password changeme)"
     echo "WARNING: Basic Auth is $user/changeme (no NGINX_PASSWORD, nothing stored): change it in Settings"
+fi
+
+# The monitor sign-in: a second credential, user `monitor`, that opens GET /api/summary
+# and nothing else (config/nginx.conf). The same rule, with no default: MONITOR_PASSWORD
+# writes through, otherwise the stored one stays, and with neither there is none and
+# nginx refuses the summary. The settings drawer sets and removes it too
+# (core/settings.py Access).
+MONITOR_HTPASSWD=/etc/amnezia/.htpasswd-monitor
+if [ -n "${MONITOR_PASSWORD:-}" ]; then
+    if ! hash=$(hash_password "$MONITOR_PASSWORD"); then
+        echo "FATAL: failed to generate the monitor sign-in's password hash" >&2
+        exit 1
+    fi
+    write_htpasswd "$MONITOR_HTPASSWD" monitor "$hash"
+    echo "Monitor sign-in: on, password from MONITOR_PASSWORD"
+elif [ -s "$MONITOR_HTPASSWD" ]; then
+    chown root:nginx "$MONITOR_HTPASSWD"
+    chmod 640 "$MONITOR_HTPASSWD"
+    echo "Monitor sign-in: on, the stored password"
 fi
 
 # nginx's part of the panel settings (the request lines by the log level, the trusted

@@ -721,7 +721,7 @@ function check(label, condition, detail) {
         const data = await amneziaApp.getJson('/api/settings');
         await amneziaApp.openSettings();
         await new Promise((r) => setTimeout(r, 800));
-        const disabled = [...document.querySelectorAll('#drawerBody input:disabled, #drawerBody select:disabled')].map((e) => e.id).sort();
+        const disabled = [...document.querySelectorAll('#drawerBody input:disabled, #drawerBody select:disabled')].map((e) => e.id).filter((id) => id !== 's-monitor').sort(); // checked below
         const pinned = Object.keys(data.sources).filter((k) => data.sources[k] === 'env').map((k) => `s-${k}`).sort();
         const a = data.access;
         const button = document.querySelector('#drawerBody [data-action="change-password"]');
@@ -801,6 +801,51 @@ function check(label, condition, detail) {
         return saved.values.trusted_proxies === '192.0.2.10, 198.51.100.0/24' ? 'saved' : `stored ${saved.values.trusted_proxies}`;
     });
     check('trusted proxies: a /0 is refused as typed, a list is saved normalized', proxiesSaved === 'saved', proxiesSaved);
+    // The monitor sign-in (2.11): switching on opens its dialog, which checks as typed,
+    // and Cancel leaves it off; off asks first, and Cancel leaves it on. smoke_signin.js
+    // saves both. MONITOR_PASSWORD makes the switch read-only.
+    const monitorSwitch = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await amneziaApp.openSettings();
+        await wait(600);
+        const { monitor } = (await amneziaApp.getJson('/api/settings')).access;
+        const box = document.getElementById('s-monitor');
+        if (!box || box.checked !== monitor.enabled || box.disabled !== monitor.pinned) return 'the switch does not show the state';
+        if (monitor.pinned) { window.Ui.closeDrawer(); return 'ok'; }
+        amneziaApp.refreshMonitor({ enabled: true, pinned: false });
+        document.getElementById('s-monitor').click();
+        await wait(600);
+        const asks = /Switch the monitor sign-in off/.test(document.body.innerText);
+        window.Ui.closeDialog();
+        await wait(300);
+        const stillOn = document.getElementById('s-monitor').checked;
+        amneziaApp.refreshMonitor({ enabled: false, pinned: false });
+        document.getElementById('s-monitor').click();
+        await wait(800);
+        const text = () => document.getElementById('monChecks').textContent;
+        const held = () => document.getElementById('monSave').disabled;
+        const type = async (id, v) => {
+            const el = document.getElementById(id);
+            el.value = v;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            await wait(700);
+        };
+        await type('mon-password', 'short');
+        const tooShort = /at least 8/.test(text());
+        await type('mon-password', 'long-enough');
+        await type('mon-password2', 'long-enouhg');
+        const differ = /differ/.test(text());
+        await type('mon-password2', 'long-enough');
+        const needsOwn = held();
+        await type('mon-current', 'whatever');
+        const armed = !held();
+        window.Ui.closeDialog();
+        const stillOff = !document.getElementById('s-monitor').checked;
+        window.Ui.closeDrawer();
+        const seen = { asks, stillOn, tooShort, differ, needsOwn, armed, stillOff };
+        return Object.values(seen).every(Boolean) ? 'ok' : JSON.stringify(seen);
+    });
+    check('the monitor switch: on opens its password dialog (checked as typed), off asks, Cancel changes nothing', monitorSwitch === 'ok', monitorSwitch);
     // GeoIP provider (2.9): a line says how its source has done, and Test asks the URL as
     // typed, unsaved (the demo answers from its table; a container asks the real one).
     const geoipTest = await page.evaluate(async () => {

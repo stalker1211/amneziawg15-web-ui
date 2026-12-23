@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Version 2.11 (unreleased)
+
+### A sign-in for dashboards
+- **A second sign-in that only reads a summary.** Switch it on in **⚙ → Access → Monitor
+  sign-in** and give it a password: user `monitor` opens `GET /api/summary` and nothing
+  else, so a dashboard no longer holds the sign-in that creates clients and downloads
+  their configs. Only a hash is stored; switching it off removes it. `MONITOR_PASSWORD`
+  can set it instead.
+- **`GET /api/summary`**: the servers and clients as in `/api/servers` (status, traffic,
+  egress, a client that cannot connect and why), without any key or obfuscation
+  parameter; whether a server that is down should be running; and what the last health
+  check found.
+
 ## Version 2.10 (2026-12-07)
 
 ### A new look

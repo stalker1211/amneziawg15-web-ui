@@ -9,6 +9,9 @@
 //    401, the browser gives it up, and the page reloads into the sign-in -- once, not
 //    in a loop.
 //
+// Between them, the monitor sign-in (2.11): switched on in its dialog, it opens
+// /api/summary alone and this browser keeps its own; switched off, it opens nothing.
+//
 // It CHANGES THE PASSWORD, twice: run it against a throwaway container on a fresh volume.
 //
 //   docker run -d --name awgpw --cap-add NET_ADMIN --device /dev/net/tun -p 18080:80 amneziawg-web-ui:local
@@ -60,6 +63,30 @@ const basic = (password) => 'Basic ' + Buffer.from(`${USER}:${password}`).toStri
   await p.reload({ waitUntil: 'networkidle2' });
   log.push('reload: ' + await p.title() + ', banner ' + !(await p.evaluate(() => document.getElementById('passwordBanner').hidden)));
 
+  // The monitor sign-in, with the panel's (now new) password.
+  await p.evaluate(() => amneziaApp.openSettings());
+  await sleep(1200);
+  const flip = () => p.evaluate(() => document.getElementById('s-monitor').click());
+  await flip();
+  await sleep(1000);
+  const MONITOR = 'watch-only-7';
+  await type('mon-password', MONITOR); await type('mon-password2', MONITOR); await type('mon-current', NEW);
+  await sleep(1200);
+  await p.click('#monSave');
+  await sleep(1500);
+  const shown = () => p.evaluate(() => document.getElementById('s-monitor').checked);
+  log.push('monitor in the drawer: ' + await shown());
+  const asMonitor = async (path) => (await fetch(BASE + path, {
+    headers: { Authorization: 'Basic ' + Buffer.from(`monitor:${MONITOR}`).toString('base64') } })).status;
+  log.push(`monitor on /api/summary, /api/servers: ${await asMonitor('/api/summary')} ${await asMonitor('/api/servers')}`);
+  log.push('page after the monitor: ' + await p.evaluate(async () => (await fetch('/api/servers')).status));
+  await flip();
+  await sleep(800);
+  await p.evaluate(() => [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === 'Switch off').click());
+  await sleep(1500);
+  log.push(`monitor switched off: ${await shown()} ${await asMonitor('/api/summary')}`);
+  await p.evaluate(() => window.Ui.closeDrawer());
+
   // 2. Elsewhere. Chrome holds a stream that meets a 401 for its own sign-in dialog,
   // which headless Chrome cannot show; dismiss it, as someone without the new password
   // would, so the 401 reaches the page.
@@ -85,7 +112,8 @@ const basic = (password) => 'Basic ' + Buffer.from(`${USER}:${password}`).toStri
   await b.close();
   const ok = log.some((l) => /uses the new one/.test(l)) && log.includes('banner after: false') && log.includes('servers load: 200')
     && log.some((l) => /^new stream: true/.test(l)) && log.some((l) => /^reload: AmneziaWG Web UI/.test(l))
-    && log.includes('changed elsewhere: 200') && !/AmneziaWG/.test(landed) && after >= 1 && stream401 === after;
+    && log.includes('monitor in the drawer: true') && log.includes('monitor switched off: false 403') && log.includes('monitor on /api/summary, /api/servers: 200 401')
+    && log.includes('page after the monitor: 200') && log.includes('changed elsewhere: 200') && !/AmneziaWG/.test(landed) && after >= 1 && stream401 === after;
   console.log(ok ? '\nOK' : '\nFAILED');
   process.exit(ok ? 0 : 1);
 })();

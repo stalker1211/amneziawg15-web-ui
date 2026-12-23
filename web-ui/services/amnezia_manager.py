@@ -163,6 +163,7 @@ class AmneziaManager:
         self.sessions = Sessions()
         self._watch_lock = threading.Lock()
         self._health = []
+        self._health_at = None  # when /status last checked; None before the first check
         self._egress_seen = {}
         # Old config / Maybe blocked (services/probe.py), ticked by the monitor after the
         # sessions; its events are *session* ones. Late-bound, like netinfo below.
@@ -344,7 +345,7 @@ class AmneziaManager:
         health_problems) that appeared or cleared since the last check. The first check
         reports what is wrong then; the server is set when the line names one alone."""
         with self._watch_lock:
-            before, self._health = self._health, list(problems)
+            before, self._health, self._health_at = self._health, list(problems), int(time.time())
             for event, lines in (("health.clear", [p for p in before if p not in problems]),
                                  ("health.problem", [p for p in problems if p not in before])):  # fmt: skip
                 for line in lines:
@@ -352,6 +353,12 @@ class AmneziaManager:
                     named = [s for s in self.config["servers"] if f"{s.get('name')} ({s.get('interface')})" in line]
                     server = named[0] if len(named) == 1 else None
                     self.activity.record("health", event, server=server, detail={"problem": line})
+
+    def last_health(self):
+        """What the last /status found, for GET /api/summary: {checked_at, problems};
+        checked_at is None before the first check."""
+        with self._watch_lock:
+            return {"checked_at": self._health_at, "problems": list(self._health)}
 
     def apply_settings(self):
         """Take GeoIP (on or off, and its provider) and the daemon's log level from the

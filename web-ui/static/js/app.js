@@ -237,6 +237,7 @@ class AmneziaApp {
             'show-checks': () => document.getElementById('checks')?.scrollIntoView({ block: 'nearest' }),
             'open-settings': () => this.openSettings(),
             'change-password': () => this.openPasswordDialog(),
+            'toggle-monitor': (el) => this.toggleMonitor(el),
             'open-activity': () => this.showActivity(),
             'server-activity': (el) => this.showActivity(el.dataset.server),
             'iptables-check': () => this.checkIptables(),

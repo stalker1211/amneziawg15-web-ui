@@ -45,9 +45,9 @@ def _nginx_text():
 
 
 def _nginx_locations():
-    """Map each `location <path>` to its directives (one nested block, such as an `if`,
+    """Map each `location <path>` (or `location = <path>`, as "= <path>") to its directives (one nested block, such as an `if`,
     included), comments stripped."""
-    pattern = r"location\s+(\S+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}"
+    pattern = r"location\s+((?:=\s+)?\S+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}"
     return {m.group(1): m.group(2) for m in re.finditer(pattern, _nginx_text())}
 
 
@@ -58,15 +58,27 @@ class NginxAuthConfigTests(unittest.TestCase):
         self.locations = _nginx_locations()
 
     def test_expected_locations_exist(self):
-        self.assertEqual(set(self.locations), {"/", "/api/", "/static/", "/status"})
+        self.assertEqual(set(self.locations), {"/", "/api/", "= /api/summary", "/static/", "/status"})
 
     def test_every_proxy_to_flask_requires_basic_auth(self):
         # /status alone is open, and only to localhost (the Docker healthcheck).
         proxied = [path for path, body in self.locations.items() if "proxy_pass" in body and path != "/status"]
-        self.assertEqual(sorted(proxied), ["/", "/api/"])
+        self.assertEqual(sorted(proxied), ["/", "/api/", "= /api/summary"])
         for path in proxied:
             self.assertRegex(self.locations[path], r"auth_basic\s+\"", path)
-            self.assertIn("auth_basic_user_file /etc/amnezia/.htpasswd;", self.locations[path], path)
+
+    def test_the_monitor_sign_in_opens_the_summary_and_nothing_else(self):
+        # Its own file on its own exact location; the main sign-in everywhere else.
+        files = {
+            path: re.findall(r"auth_basic_user_file\s+(\S+);", body)
+            for path, body in self.locations.items()
+            if "auth_basic_user_file" in body
+        }
+        main = ["/etc/amnezia/.htpasswd"]
+        self.assertEqual(files, {"/": main, "/api/": main, "= /api/summary": ["/etc/amnezia/.htpasswd-monitor"]})
+        self.assertEqual(_nginx_text().count(".htpasswd-monitor"), 1)
+        # Flask gets this path, not the request's own spelling of it.
+        self.assertIn("proxy_pass http://127.0.0.1:5000/api/summary;", self.locations["= /api/summary"])
 
     def test_no_websocket_is_proxied(self):
         # The upgrade headers went with /socket.io/ (2.5).

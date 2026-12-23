@@ -24,14 +24,14 @@ class FormUi {
     }
 
     /** @this {AmneziaApp} */
-    formSwitch(id, title, description, checked, disabled = false) {
+    formSwitch(id, title, description, checked, disabled = false, attrs = '') {
         return `
             <label class="flex items-start justify-between gap-4 py-1.5 ${disabled ? 'opacity-60' : 'cursor-pointer'}" for="${id}">
                 <span>
                     <span class="block text-sm font-medium text-gray-900 dark:text-[#e5e7eb]">${title}</span>
                     <span class="block text-xs text-gray-700 dark:text-[#bac5d4]">${description}</span>
                 </span>
-                <span class="switch mt-0.5"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="track"></span></span>
+                <span class="switch mt-0.5"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} ${attrs}><span class="track"></span></span>
             </label>`;
     }
 
@@ -878,7 +878,8 @@ class FormUi {
             });
             return out;
         };
-        // The sign-in is not part of this form: its own dialog changes it (openPasswordDialog).
+        // The sign-ins are not part of this form: their own dialogs change them
+        // (openPasswordDialog, toggleMonitor).
         const ctx = {
             snapshot: null,
             saveLabel: 'Save settings',
@@ -914,6 +915,7 @@ class FormUi {
                     ${!access.editable ? '<p class="hint">Nothing to change here: the user name and the password are set by environment variables.</p>'
                         : userPinned ? `<p class="hint">${this.pinnedHint('NGINX_USER')}</p>`
                         : passwordPinned ? `<p class="hint">${this.pinnedHint('NGINX_PASSWORD')}</p>` : ''}
+                    <div id="s-monitor-box">${this.monitorHtml(access.monitor)}</div>
                     ${this.formField('s-trusted_proxies', 'Trusted proxies', values.trusted_proxies, { mono: true,
                         placeholder: 'none', attrs: `spellcheck="false" autocomplete="off" ${pinned('trusted_proxies') ? 'disabled' : ''}`,
                         hint: hint('trusted_proxies', 'Reverse proxies in front of the panel, IPs or CIDRs separated by commas. Their X-Forwarded-For names the client, '
@@ -965,6 +967,112 @@ class FormUi {
     pinnedHint(variable) {
         return `<span class="hint-pinned">${window.Ui.icon('lock', 'inline w-3 h-3 mr-1 -mt-0.5')}Set by <span class="font-mono">${this.escapeHtml(variable)}</span>; `
             + 'remove the variable (and restart) to change it here.</span>';
+    }
+
+    // ⚙ → Access: the monitor sign-in (GET /api/summary only). Its switch acts at once,
+    // not with Save: on asks for a password, off removes it.
+    /** @this {AmneziaApp} */
+    monitorHtml(monitor) {
+        const mono = (v) => `<span class="font-mono">${v}</span>`;
+        const text = monitor.pinned ? this.pinnedHint('MONITOR_PASSWORD')
+            : `For a dashboard: user ${mono('monitor')} reads ${mono('/api/summary')} and nothing else. `
+                + (monitor.enabled ? 'For a new password, switch it off and on.' : 'Switching it on asks for a password.');
+        return this.formSwitch('s-monitor', 'Monitor sign-in', text, monitor.enabled, monitor.pinned, 'data-action="toggle-monitor"');
+    }
+
+    /** @this {AmneziaApp} */
+    async toggleMonitor(el) {
+        const on = el.checked;
+        el.checked = !on; // it moves once the server has done it
+        if (on) {
+            this.openMonitorDialog();
+            return;
+        }
+        const ok = await window.Ui.confirm({
+            title: 'Switch the monitor sign-in off?',
+            body: 'A dashboard that uses it stops reading at once. Its password is removed; switching it on again sets a new one.',
+            confirmLabel: 'Switch off',
+        });
+        if (!ok) return;
+        try {
+            const saved = await this.postJson('/api/settings', { monitor: { enabled: false } });
+            this.refreshMonitor(saved.access.monitor);
+            this.showTempMessage('Monitor sign-in switched off', 'success');
+        } catch (error) {
+            this.showTempMessage(`Could not switch it off: ${error.message}`, 'error');
+        }
+    }
+
+    // Over the drawer: the monitor's password, its repeat, and the panel's own.
+    /** @this {AmneziaApp} */
+    openMonitorDialog() {
+        const box = window.Ui.openDialog(`
+            ${window.Ui.dialogHeader('Monitor password', 'For the user monitor, who can read /api/summary and nothing else.')}
+            <form id="monForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
+                ${this.formField('mon-password', 'Monitor password', '', { type: 'password', attrs: 'autocomplete="new-password" data-autofocus',
+                    hint: 'At least 8 characters, not your own password. Only a hash is stored, so give it to the dashboard now.' })}
+                ${this.formField('mon-password2', 'Repeat monitor password', '', { type: 'password', attrs: 'autocomplete="new-password"' })}
+                ${this.formField('mon-current', 'Your own password', '', { type: 'password', attrs: 'autocomplete="current-password"',
+                    hint: 'The one you sign in to this panel with.' })}
+                <p id="monChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" class="btn btn-secondary" data-close="dialog">Cancel</button>
+                    <button type="submit" id="monSave" class="btn btn-primary" disabled>Switch on</button>
+                </div>
+            </form>`, { size: 'max-w-md' });
+        const value = (id) => this.control(id)?.value || '';
+        const checks = box.querySelector('#monChecks');
+        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#monSave'));
+        const form = box.querySelector('#monForm');
+        let asked = 0;
+        const check = async () => {
+            const password = value('mon-password');
+            const errors = [];
+            const ask = ++asked;
+            if (password) {
+                try {
+                    // The same rule as the panel's own password.
+                    const answer = await this.postJson('/api/validate', { access: { password } });
+                    if (ask !== asked) return;
+                    errors.push(...(answer.errors || []));
+                } catch (error) {
+                    if (ask !== asked) return;
+                    errors.push(error.message);
+                }
+            }
+            if (value('mon-password2') && password !== value('mon-password2')) errors.push('The password and its repeat differ.');
+            checks.textContent = errors.join(' ');
+            save.disabled = errors.length > 0 || !password || !value('mon-password2') || !value('mon-current');
+        };
+        let timer = 0;
+        form.addEventListener('input', () => {
+            save.disabled = true;
+            asked += 1;
+            clearTimeout(timer);
+            timer = window.setTimeout(check, 300);
+        });
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (save.disabled) return;
+            save.disabled = true;
+            let saved;
+            try {
+                saved = await this.postJson('/api/settings', { monitor: { password: value('mon-password'), current_password: value('mon-current') } });
+            } catch (error) {
+                checks.textContent = error.message;
+                return;
+            }
+            window.Ui.closeDialog();
+            this.refreshMonitor(saved.access.monitor);
+            this.showTempMessage('Monitor sign-in switched on', 'success');
+        });
+    }
+
+    // The open drawer shows the new state; its other edits stay unsaved.
+    /** @this {AmneziaApp} */
+    refreshMonitor(monitor) {
+        const box = document.getElementById('s-monitor-box');
+        if (box) box.innerHTML = this.monitorHtml(monitor);
     }
 
     // After a save: the banner follows the credential.

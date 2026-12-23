@@ -184,6 +184,7 @@ class AccessTests(unittest.TestCase):
                 "password_source": "default",
                 "password_is_default": True,
                 "editable": True,
+                "monitor": {"enabled": False, "pinned": False},
             },
         )
 
@@ -218,6 +219,36 @@ class AccessTests(unittest.TestCase):
         # Pinned to changeme it is still the default: the banner must not go away.
         self.assertTrue(pinned.is_default())
         self.assertFalse(pinned.payload()["editable"])
+
+    def test_the_monitor_sign_in_is_set_with_the_main_password_and_removed(self):
+        path = Path(self.access.monitor_path)
+        for args, why in (
+            (("changeme", "short"), "at least 8"),
+            (("changeme", None), "at least 8"),
+            (("wrong", "watch-me-1"), "current password is wrong"),
+            (("changeme", "changeme"), "must differ from the main"),
+        ):
+            with self.assertRaisesRegex(ValueError, why):
+                self.access.set_monitor(*args)
+        self.assertFalse(path.exists())
+        self.assertFalse(self.access.remove_monitor())  # there was none
+
+        for password in ("watch-me-1", "watch-me-2"):
+            self.access.set_monitor("changeme", password)
+            user, _, stored = path.read_text(encoding="utf-8").strip().partition(":")
+            self.assertEqual((user, Access.hash_password(password, salt=stored.split("$")[2])), ("monitor", stored))
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o640)
+        self.assertEqual(self.access.monitor(), {"enabled": True, "pinned": False})
+        self.assertTrue(self.access.verify("changeme"))  # the main one is untouched
+
+        pinned = Access(self.access.path, environ={"MONITOR_PASSWORD": "x"})
+        self.assertEqual(pinned.monitor(), {"enabled": True, "pinned": True})
+        for change in (lambda: pinned.set_monitor("changeme", "watch-me-3"), pinned.remove_monitor):
+            with self.assertRaisesRegex(ValueError, "set by MONITOR_PASSWORD"):
+                change()
+
+        self.assertTrue(self.access.remove_monitor())
+        self.assertEqual(self.access.monitor(), {"enabled": False, "pinned": False})
 
 
 class ManagerSettingsTests(unittest.TestCase):
@@ -334,6 +365,30 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertTrue(saved["access_changed"])
         self.assertFalse(saved["access"]["password_is_default"])
         self.assertTrue(self.access.verify("n3w-secret"))
+
+    def test_the_monitor_sign_in_over_http(self):
+        monitor = {"current_password": "changeme", "password": "watch-me-1"}
+        self.post({"monitor": {**monitor, "current_password": "wrong"}}, 400)
+        self.post({"monitor": {"enabled": True}}, 400)  # on needs a password
+        self.post({"monitor": monitor, "settings": {"awg_log_level": "debug"}}, 400)
+        self.post({"monitor": monitor, "access": {"current_password": "changeme", "password": "n3w-secret"}}, 400)
+        self.post({"monitor": True}, 400)
+        self.assertEqual((self.manager.awg_log_level, self.access.verify("changeme")), ("error", True))  # nothing applied
+        self.assertFalse(os.path.exists(self.access.monitor_path))
+        saved = self.post({"monitor": monitor})
+        self.assertEqual(saved["access"]["monitor"], {"enabled": True, "pinned": False})
+        self.assertFalse(saved["access_changed"])  # the browser keeps its own sign-in
+        off = self.post({"monitor": {"enabled": False}})
+        self.assertFalse(off["access"]["monitor"]["enabled"])
+        self.post({"monitor": {"enabled": False}})  # already off: no event
+        body = self.http.get("/api/activity").get_data(as_text=True)
+        self.assertEqual(
+            [(e["event"], e["detail"]) for e in json.loads(body)["events"]],
+            [("access.change", {"monitor": False}), ("access.change", {"monitor": True})],
+        )
+        for text in (body, json.dumps(saved)):
+            self.assertNotIn("watch-me-1", text)
+            self.assertNotIn("$6$", text)
 
     def test_the_geoip_test_asks_the_provider_as_typed_and_saves_nothing(self):
         from core.helpers import HttpsResponse
