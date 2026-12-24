@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Version 2.12 (unreleased)
+## Version 2.12 (2026-12-23)
 
 ### A denser main page
 - **One line per thing.** A server's card is two rows and its clients a table with one line
