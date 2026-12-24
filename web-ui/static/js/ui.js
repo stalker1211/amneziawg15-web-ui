@@ -141,6 +141,8 @@ const Ui = (() => {
     let drawerOnClose = null;
 
     // `onSubmit` runs for the form's submit (Enter, or the footer's type=submit button).
+    // The focus goes to the drawer itself, never to a field: iPadOS lays its keyboard bar over
+    // the page for a focused one. Tab goes on to its first control.
     function openDrawer({ title, sub = '', body, foot, onSubmit = null, onClose = null }) {
         closeMenu();
         untitle();
@@ -157,7 +159,7 @@ const Ui = (() => {
         document.body.style.overflow = 'hidden';
         $('#toasts')?.classList.add('lift');
         requestAnimationFrame(() => root.classList.add('is-open'));
-        setTimeout(() => $('#drawerBody input:not([type=checkbox]), #drawerBody select')?.focus(), reduceMotion() ? 0 : 60);
+        $('#drawer').focus({ preventScroll: true });
     }
 
     function closeDrawer() {

@@ -1038,6 +1038,25 @@ function check(label, condition, detail) {
         once.keyboard = (await seenAfter(() => pad.keyboard.press('Enter'))).open === 'drawer';
         await shut();
         check('a touch: QR, ⋯ and ↻ act at once, a scroll from a name does nothing; a mouse and Enter act at once', Object.values(once).every(Boolean), once);
+        // A drawer opens with no field focused (iPadOS shows its keyboard bar for one): it has the
+        // focus itself, and Tab goes to its first control.
+        const focused = await pad.evaluate(async () => {
+            const server = amneziaApp.lastServers[0];
+            const out = {};
+            for (const [key, open] of Object.entries({ client: () => amneziaApp.showClientParamsModal(server.id, server.clients[0].id),
+                server: () => amneziaApp.showServerConfig(server.id), panel: () => amneziaApp.openSettings(),
+                add: () => amneziaApp.addClient(server.id), create: () => document.getElementById('showCreateServerBtn').click() })) {
+                await open();
+                await new Promise((r) => setTimeout(r, 400));
+                out[key] = window.Ui.isDrawerOpen() ? document.activeElement.id || document.activeElement.tagName : 'not open';
+                if (key !== 'create') window.Ui.closeDrawer();
+            }
+            return out;
+        });
+        await pad.keyboard.press('Tab');
+        focused.tab = await pad.evaluate(() => document.activeElement !== document.getElementById('drawer') && !!document.activeElement.closest('#drawer'));
+        await shut();
+        check('a drawer opens with no field focused, and Tab goes into it', focused.tab && ['client', 'server', 'panel', 'add', 'create'].every((k) => focused[k] === 'drawer'), focused);
         await pad.close();
     }
 
@@ -1283,7 +1302,7 @@ function check(label, condition, detail) {
         await amneziaApp.loadServers();
         return seen;
     }, host.id);
-    check('a late QR does not open over the next form', notCovered.drawer && !notCovered.dialog && notCovered.focus === 'c-name', notCovered);
+    check('a late QR does not open over the next form', notCovered.drawer && !notCovered.dialog && notCovered.focus === 'drawer', notCovered);
 
     // AllowedIPs edits arm Save without a warning; an endpoint host counts every
     // client config it changes, without the restart a transport change needs.
