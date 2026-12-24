@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Version 2.12.3 (2026-12-23)
+
+- **A client's row has two lines at the same height**: the address under the name, the
+  place under the IP it connects from, upload under download, with the arrows in the
+  graphs' colours. Long names and places fit; on a tablet or a phone a long place wraps
+  instead of being cut.
+
 ## Version 2.12.2 (2026-12-23)
 
 - **A roomier main page**, between 2.11 and 2.12: a server's facts are on their own line

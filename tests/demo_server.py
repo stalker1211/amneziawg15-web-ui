@@ -54,6 +54,9 @@ GEO = {
     "198.51.100.61": ("Frankfurt am Main", "DE"),
     "198.51.100.23": ("Rotterdam", "NL"),
     "203.0.113.140": ("Moscow", "RU"),
+    # As long as a row gets (the two long-named clients): the geo source's full form, IPv6.
+    "203.0.113.212": ("United States / Winston-Salem, North Carolina", "US"),
+    "2001:db8:85a3:1f2c:9d4e:8a2e:370:7334": ("Argentina / San Fernando del Valle de Catamarca, Catamarca", "AR"),
     "192.0.2.77": ("Riga", "LV"),  # failed sign-ins (seed_activity)
     "198.51.100.200": ("Singapore", "SG"),
     # ⚙'s Test: the demo's public IPs are documentation addresses, so it asks about this one.
@@ -70,6 +73,8 @@ OWNERS = {
     "198.51.100.61": "Example Hosting GmbH",
     "198.51.100.23": "Example Hosting B.V.",
     "203.0.113.140": "Sample Mobile",
+    "203.0.113.212": "Example Cable Communications of North Carolina",
+    "2001:db8:85a3:1f2c:9d4e:8a2e:370:7334": "Sample Telecom Argentina",
     "192.0.2.77": "Sample Cloud SIA",
     "198.51.100.200": "Example VPS Pte",
 }
@@ -279,13 +284,20 @@ def seed(manager):
         "MacBook": ("203.0.113.88:61022", 184, 802.1 * MiB, 6.59 * GiB),
         "iPad": ("198.51.100.40:50112", 3 * 86400 + 7260, 38.9 * MiB, 412.3 * MiB),
         "Pixel": ("203.0.113.201:40211", 47, 101.7 * MiB, 922.4 * MiB),
+        "Grandma living room tablet": ("203.0.113.212:61544", 95, 118.4 * MiB, 102.75 * GiB),
+        "Galaxy S26 Ultra of my brother": (
+            "[2001:db8:85a3:1f2c:9d4e:8a2e:370:7334]:41822",
+            5 * 3600 + 2460,
+            675.2 * MiB,
+            13.74 * GiB,
+        ),
         # The two with a diagnosis (seed_diagnoses): last connected before it began.
         "Tablet": ("203.0.113.140:41822", 26 * 60, 2.1 * MiB, 15.4 * MiB),
         "Galaxy": ("198.51.100.40:50991", 6 * 3600 + 540, 61.2 * MiB, 734.8 * MiB),
     }
     clients = {}
-    for srv, names in ((home, ("iPhone", "MacBook", "iPad", "Router", "Tablet")),
-                       (travel, ("Pixel", "Work laptop", "Galaxy")), (lab, ("test-peer",))):  # fmt: skip
+    for srv, names in ((home, ("iPhone", "MacBook", "iPad", "Router", "Tablet", "Grandma living room tablet")),
+                       (travel, ("Pixel", "Work laptop", "Galaxy", "Galaxy S26 Ultra of my brother")), (lab, ("test-peer",))):  # fmt: skip
         for name in names:
             extra = {"ContentPaddingAddition": "8-24"} if name == "Pixel" else {}
             client, _ = manager.add_wireguard_client(srv["id"], name, client_params={**params, **extra})
@@ -457,7 +469,14 @@ def _work_laptop(h, r, dt, _ago):
     return ("o", down, up)
 
 
-DAYS = {"iPhone": _iphone, "MacBook": _macbook, "Router": _router, "Pixel": _pixel, "Work laptop": _work_laptop}
+DAYS = {
+    "iPhone": _iphone,
+    "MacBook": _macbook,
+    "Router": _router,
+    "Pixel": _pixel,
+    "Work laptop": _work_laptop,
+    "Grandma living room tablet": _iphone,
+}
 
 
 def seed_history(manager, hours=24):

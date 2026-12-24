@@ -201,7 +201,7 @@
 
     /* The Clients table (ServerUi.renderServerClientsHtml): the heads, then 44 px a client. */
     .cl-row {
-        display: grid; grid-template-columns: minmax(180px, 3fr) minmax(0, 4fr) 100px 132px 176px 84px; align-items: center; gap: 0 14px;
+        display: grid; grid-template-columns: minmax(180px, 3fr) minmax(0, 4fr) 100px 132px 96px 84px; align-items: center; gap: 0 14px;
         min-height: 44px; padding: 0 14px 0 20px; font-size: 13.5px; white-space: nowrap;
     }
     ul > .cl-row:hover { background-image: linear-gradient(rgba(17, 24, 39, .035), rgba(17, 24, 39, .035)); }
@@ -214,10 +214,29 @@
     .cl-name > input { min-width: 0; }
     .cl-seen, .cl-total, .cl-spark { font-variant-numeric: tabular-nums; }
     .cl-spark { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .cl-total { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+    .cl-total { display: grid; gap: 0 10px; }
     .cl-total > span { text-align: right; }
     .cl-ctl { justify-content: flex-end; gap: 2px; }
+    /* The totals' arrows in the charts' colours (Charts.C.dKey, uKey); a total that grew flashes over them. */
+    .cl-total .traffic-arrow { color: #2a78d6; font-weight: 700; }
+    .cl-total > :last-child .traffic-arrow { color: #eb6834; }
+    .dark .cl-total .traffic-arrow { color: #3987e5; }
+    .dark .cl-total > :last-child .traffic-arrow { color: #d95926; }
 
+    @media (min-width: 720px) { /* the address under the name */
+        ul .cl-name { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 8px; justify-items: start; }
+        ul .cl-name > * { max-width: 100%; }
+        ul .cl-name > :last-child { grid-column: 2; }
+    }
+    /* The place: under its address in the table; narrower, only when it does not fit beside it. */
+    ul .cl-from [data-cell="place"] > span + span { display: block; overflow: hidden; text-overflow: ellipsis; }
+    /* The table: two lines in the same 44 px, upload under download too. */
+    @media (min-width: 1100px) {
+        ul > .cl-row { line-height: 17px; }
+        ul .cl-from [data-cell="place"] > span + span, ul .cl-total { font-size: 12.5px; }
+        .cl-heads .cl-total { display: block; text-align: right; }
+        ul .cl-total > span { display: flex; justify-content: space-between; }
+    }
     @media (max-width: 1099px) {
         .strip { row-gap: 2px; }
         .strip-cell:nth-child(4) { border-left-width: 0; }
@@ -232,6 +251,8 @@
         .cl-now { grid-area: now; }
         .cl-total { grid-area: total; display: flex; justify-content: flex-end; }
         .cl-ctl { grid-area: ctl; }
+        ul .cl-from [data-cell="place"] { white-space: normal; }
+        ul .cl-from [data-cell="place"] > span + span { display: inline-block; max-width: 100%; vertical-align: bottom; }
         .cl-seen > span:not([hidden])::before { content: "handshake "; } /* no head says it here */
         .cl-heads { grid-template-areas: "name"; grid-template-columns: 1fr; padding-block: 0; }
         .cl-heads > :not(.cl-name) { display: none; }

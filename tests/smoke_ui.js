@@ -681,6 +681,7 @@ function check(label, condition, detail) {
 
     // The longest things a card holds stay inside its box, on both sides of each layout's edge.
     const spills = {};
+    const rows = {}; // a client with a long name and place
     const places = {}; // the egress's place in full on a desktop, its check in the tip
     for (const width of [390, 719, 720, 744, 900, 1099, 1100]) {
         await page.setViewport({ width, height: 1000 });
@@ -693,12 +694,22 @@ function check(label, condition, detail) {
                 egress_probe: { external_ip: '198.51.100.161', external_ip_geo: 'United States / Scottsdale, Arizona', external_ip_geo_country_code: 'US', service_name: 'ident.me', checked_at: Date.now() / 1000 - 3000 },
             }));
             document.getElementById('serversList').innerHTML = long.map((server) => window.ServerUi.serverCardHtml({
-                server, escapeHtml: (v) => amneziaApp.escapeHtml(v), renderServerClients: () => '',
+                server, escapeHtml: (v) => amneziaApp.escapeHtml(v), renderServerClients: () => window.ServerUi.renderServerClientsHtml({
+                    server, clients: [{ id: 'long', name: 'Grandma living room tablet', client_ip: '10.10.100.107' }],
+                    traffic: { long: { endpoint: '203.0.113.212:61544', geo: 'United States / Winston-Salem, North Carolina', geo_country_code: 'US', latest_handshake_seconds: 3599, sent_bytes: 1006.94 * GiB, received_bytes: 771.7 * GiB } },
+                    escapeHtml: (v) => amneziaApp.escapeHtml(v), isClientActiveFromTraffic: () => false,
+                }),
                 verdictOf: (x) => amneziaApp.serverVerdict(x), footOf: () => '',
             })).join('');
             const over = [...document.querySelectorAll('.card-side')].map((box) => Math.ceil(
                 Math.max(...[...box.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right)) - box.getBoundingClientRect().right));
             return over.length ? Math.max(...over) : null;
+        });
+        rows[width] = await page.evaluate(() => {
+            const row = document.querySelector('li[data-client-id="long"]');
+            const cut = (el) => el.scrollWidth > el.clientWidth;
+            return { height: row.offsetHeight, name: cut(row.querySelector('.name-link')), place: cut(row.querySelector('[data-cell="place"]').lastElementChild),
+                over: Math.ceil(row.querySelector('.cl-total').getBoundingClientRect().right - row.getBoundingClientRect().right) };
         });
         places[width] = await page.evaluate(() => {
             const city = document.querySelector('.card-city');
@@ -712,6 +723,8 @@ function check(label, condition, detail) {
     await wait(400);
     check('the egress shows a long place in full; how long ago it was checked, where there is room',
         Object.entries(places).every(([w, p]) => p.place && p.age === (Number(w) >= 720)), places);
+    check('a client\'s long place shows in full at every width, its long name too in the table\'s 44 px',
+        rows[1100].height === 44 && !rows[1100].name && Object.values(rows).every((r) => !r.place && r.over <= 0), rows);
     check('Egress and Total stay inside their box at every layout\'s edge', Object.values(spills).every((v) => v !== null && v <= 0), spills);
     check('a name, which may be cut, has the whole of it in its tip', await page.evaluate(() =>
         [...document.querySelectorAll('.name-link')].length > 0
