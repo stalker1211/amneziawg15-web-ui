@@ -64,6 +64,26 @@ class FormUi {
         return this.formSection('Status', this.formSwitch('d-state', title, `${description} Applies at once.`, on, false, attrs));
     }
 
+    // A short form (Add client, New server): the fields to fill in, a line saying what the
+    // rest will be (ctx.restLine, kept current by syncRestLine), and the rest folded. It
+    // opens by itself when the server's check finds an error in it (runDrawerCheck).
+    /** @this {AmneziaApp} */
+    shortForm(first, rest) {
+        return `
+            ${first}
+            <p id="restLine" class="text-xs text-gray-700 dark:text-[#bac5d4]"></p>
+            <details id="advanced" class="help text-sm text-gray-900 dark:text-[#e5e7eb]">
+                <summary class="font-medium">Advanced</summary>
+                <div class="mt-4 flex flex-col gap-6">${rest}</div>
+            </details>`;
+    }
+
+    /** @this {AmneziaApp} */
+    syncRestLine() {
+        const line = document.getElementById('restLine');
+        if (line && this.drawerCtx?.restLine) line.innerHTML = this.drawerCtx.restLine();
+    }
+
     /** @this {AmneziaApp} */
     formCallout(html) {
         return `<p class="rounded-lg border px-3 py-2 text-xs callout-amber">${html}</p>`;
@@ -105,13 +125,18 @@ class FormUi {
     }
 
     /** @this {AmneziaApp} */
-    transportFieldsHtml(protocol, t) {
-        const num = (k) => this.formField(`t-${k}`, k, t[k] ?? '', { type: 'number', mono: true, attrs: 'min="0" inputmode="numeric"' });
+    protocolFieldHtml(protocol) {
         return `
             <div>
                 <label class="label" for="t-protocol">Protocol</label>
                 <select id="t-protocol" class="field">${window.Protocols.optionsHtml(protocol)}</select>
-            </div>
+            </div>`;
+    }
+
+    /** @this {AmneziaApp} */
+    transportFieldsHtml(protocol, t) {
+        const num = (k) => this.formField(`t-${k}`, k, t[k] ?? '', { type: 'number', mono: true, attrs: 'min="0" inputmode="numeric"' });
+        return `
             <div id="t-Description"></div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${num('S1')}${num('S2')}${num('S3')}${num('S4')}</div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -324,7 +349,9 @@ class FormUi {
     // --- checking as you type -----------------------------------------------------
     // ctx: { collect(), validateBody(), submit(), and optionally snapshot (null for an
     //        edit form), saveLabel, localErrors(), onResult(result), mount(), serverId,
-    //        onStateChange() (syncDrawerState: the server was started or stopped) }
+    //        onStateChange() (syncDrawerState: the server was started or stopped), and for a
+    //        shortForm restLine() (HTML) and shownErrors() (how many of the server's errors
+    //        are about the fields outside Advanced) }
     /** @this {AmneziaApp} */
     openFormDrawer({ title, sub, body, primaryLabel, left = '', ctx }) {
         this.drawerCtx = ctx;
@@ -353,9 +380,12 @@ class FormUi {
             if (e.target.tagName === 'TEXTAREA') this.autosizeTextarea(e.target, 200);
             if (e.target.id === 'c-copyFrom') this.fillClientFromCopy(e.target.value);
             if (e.type === 'change' && e.target.id === 'c-iProfile') this.onSignatureProfileChange(e.target.value);
-            // Typing marks the transport fields as the user's own; values filled in by
-            // the generator fire no input event.
-            if (e.type === 'input' && e.target.id.startsWith('t-')) ctx.transportEdited = true;
+            // Typing marks the transport values as the user's own; values filled in by the
+            // generator fire no input event. Picking a protocol is not typing (a select
+            // fires input before change), nor is a switch.
+            if (e.type === 'input' && e.target.id.startsWith('t-') && e.target.id !== 't-protocol' && e.target.type !== 'checkbox') {
+                ctx.transportEdited = true;
+            }
             if (e.type === 'change' && e.target.id === 't-protocol') {
                 this.toggleProtocolFields(e.target.value, 't-');
                 ctx.onProtocolChange?.();
@@ -364,12 +394,19 @@ class FormUi {
         };
         body.addEventListener('input', onEdit);
         body.addEventListener('change', onEdit);
+        // A folded textarea has no height to measure: size it when its section opens
+        // (toggle does not bubble, hence the capture).
+        body.addEventListener('toggle', (e) => {
+            const box = /** @type {HTMLDetailsElement} */ (e.target);
+            if (box.open) box.querySelectorAll('textarea').forEach((el) => this.autosizeTextarea(el, 200));
+        }, true);
     }
 
     /** @this {AmneziaApp} */
     scheduleDrawerCheck() {
         const box = document.getElementById('checks');
         if (box) box.innerHTML = '<p class="text-sm text-gray-600 dark:text-[#98a6ba]">Checking…</p>';
+        this.syncRestLine();
         clearTimeout(this.drawerCheckTimer);
         this.drawerCheckTimer = setTimeout(() => this.runDrawerCheck(), 280);
     }
@@ -386,14 +423,19 @@ class FormUi {
     async runDrawerCheck() {
         const ctx = this.drawerCtx;
         if (!ctx) return null;
+        this.syncRestLine();
         const seq = ++this.drawerCheckSeq;
         let result;
+        let folded = 0; // errors in the fields under Advanced
         try {
             result = await this.postJson('/api/validate', ctx.validateBody());
+            folded = (result.errors || []).length - (ctx.shownErrors?.() || 0);
         } catch (error) {
             result = { errors: [`Could not check the form: ${error.message}`], warnings: [] };
         }
         if (ctx !== this.drawerCtx || seq !== this.drawerCheckSeq) return null;
+        const advanced = /** @type {HTMLDetailsElement | null} */ (document.getElementById('advanced'));
+        if (advanced && folded > 0) advanced.open = true;
         result.errors = [...(ctx.localErrors?.() || []), ...(result.errors || [])];
         result.warnings = result.warnings || [];
 
@@ -491,16 +533,39 @@ class FormUi {
             const { protocol: _protocol, ...rest } = this.collectTransportForm();
             return rest;
         };
+        const on = (id) => !!this.control(id)?.checked;
+        // What the folded fields will make, as they stand; the MTU, an endpoint host and
+        // the switches that start off only when they were touched.
+        const restLine = () => {
+            const b = basics();
+            const mono = (v) => `<span class="font-mono">${this.escapeHtml(v)}</span>`;
+            const { RandomTrailers, DisableCookies, ...values } = transportParams();
+            const parameters = !Object.values(values).some((v) => v !== null && v !== '') ? 'no obfuscation parameters'
+                : this.drawerCtx?.transportEdited ? 'your own parameters' : 'new random parameters';
+            const parts = [
+                `UDP ${mono(b.port)}`, `subnet ${mono(b.subnet)}`,
+                String(b.mtu) !== String(mtu) && `MTU ${mono(b.mtu)}`,
+                `DNS ${mono(b.dns)}`,
+                b.endpoint_host && `endpoint host ${mono(b.endpoint_host)}`,
+                `NAT ${on('f-nat') ? 'on' : 'off'}`, `LAN ${on('f-lan') ? 'blocked' : 'allowed'}`,
+                on('f-analyzer') && 'connection analyzer on',
+                parameters, RandomTrailers && 'random trailers', DisableCookies && 'cookies disabled',
+            ];
+            return `${parts.filter(Boolean).join(', ')}. ${on('f-autostart') ? 'It starts right away.' : 'It stays stopped until you start it.'}`;
+        };
 
         this.openFormDrawer({
             title: 'New server',
             sub: newest
                 ? `MTU, DNS, NAT and LAN blocking copied from <span class="text-purple-700 dark:text-[#c084fc]">${this.escapeHtml(newest.name)}</span>; clients are added afterwards.`
                 : 'Creates an interface and its config; clients are added afterwards.',
-            body: `
+            body: this.shortForm(`
+                <div class="flex flex-col gap-3">
+                    ${this.formField('f-name', 'Name', '', { placeholder: 'e.g. Home NL' })}
+                    ${this.protocolFieldHtml(protocol)}
+                </div>`, `
                 ${this.formSection('Server', `
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        ${this.formField('f-name', 'Name', '', { cls: 'sm:col-span-2', placeholder: 'e.g. Home NL' })}
                         ${this.formField('f-port', 'Port (UDP)', port, { type: 'number', mono: true })}
                         ${this.formField('f-subnet', 'Subnet', `10.10.${third}.0/24`, { mono: true })}
                         ${this.formField('f-mtu', 'MTU', mtu, { type: 'number', mono: true, hint: '1280-1440; 1420 suits most links, 1280 the most restrictive ones.' })}
@@ -516,12 +581,14 @@ class FormUi {
                         ${this.formSwitch('f-analyzer', 'Connection analyzer (experimental)', 'Detects clients that cannot connect: wrong config or blocked. Uses some CPU.', false)}
                     </div>`)}
                 ${this.formSection('Protocol and transport', this.transportFieldsHtml(protocol, transport),
-                    '<button type="button" class="btn btn-secondary btn-sm" data-action="randomize">Randomize</button>')}`,
+                    '<button type="button" class="btn btn-secondary btn-sm" data-action="randomize">Randomize</button>')}`),
             primaryLabel: 'Create server',
             ctx: {
                 mount: () => this.toggleProtocolFields(protocol, 't-'),
                 // A new protocol gets a fresh set, unless the fields were typed in.
                 onProtocolChange: () => { if (!this.drawerCtx?.transportEdited) this.generateRandomParams(); },
+                restLine,
+                shownErrors: () => (basics().name ? 0 : 1), // "A server name is required"
                 collect: () => ({ ...basics(), ...this.collectTransportForm() }),
                 validateBody: () => ({
                     server: { ...basics(), protocol: this.collectTransportForm().protocol, transport_params: transportParams() },
@@ -531,10 +598,10 @@ class FormUi {
                         ...basics(),
                         protocol: this.collectTransportForm().protocol,
                         transport_params: transportParams(),
-                        auto_start: !!this.control('f-autostart')?.checked,
-                        enable_nat: !!this.control('f-nat')?.checked,
-                        block_lan_cidrs: !!this.control('f-lan')?.checked,
-                        connection_analyzer: !!this.control('f-analyzer')?.checked,
+                        auto_start: on('f-autostart'),
+                        enable_nat: on('f-nat'),
+                        block_lan_cidrs: on('f-lan'),
+                        connection_analyzer: on('f-analyzer'),
                     };
                     const server = await this.postJson('/api/servers', payload);
                     window.Ui.closeDrawer();
@@ -739,6 +806,7 @@ class FormUi {
                     <p class="hint">NAT and LAN are applied to iptables immediately while the server is running.</p>`)}
                 ${this.formSection('Protocol and transport', `
                     <div id="impact">${this.formCallout(this.escapeHtml(defaultImpact))}</div>
+                    ${this.protocolFieldHtml(info.protocol)}
                     ${this.transportFieldsHtml(info.protocol, info.transport_params || {})}`,
                     '<button type="button" class="btn btn-secondary btn-sm" data-action="randomize">Randomize</button>')}`,
             primaryLabel: 'No changes',
@@ -759,12 +827,37 @@ class FormUi {
         const clients = server.clients || [];
         const defaults = server.client_defaults || {};
         const name = () => (this.control('c-name')?.value || '').trim();
+        // What the folded fields will save, as they stand. Like add_wireguard_client: an
+        // empty junk or AWG 3.x field takes the source's value, or the server's default.
+        const restLine = () => {
+            const source = clients.find((c) => c.id === this.control('c-copyFrom')?.value);
+            const base = { ...defaults, ...(source?.client_params || {}) };
+            const typed = this.collectClientForm();
+            const saved = { ...base, ...typed };
+            Object.keys(typed).forEach((k) => {
+                if (typed[k] === '' && !AmneziaApp.I_PARAM_KEYS.includes(k)) saved[k] = base[k] ?? '';
+            });
+            const ips = this.allowedIps();
+            const all = ips.split(',').some((v) => v.trim() === '0.0.0.0/0');
+            const mono = `<span class="font-mono">${safe(ips)}</span>`;
+            const routes = all ? `all traffic through the VPN (${mono})` : ips ? `only ${mono} through the VPN` : 'nothing through the VPN';
+            const timed = window.Protocols.supportsAwg3(server.protocol) && AmneziaApp.AWG3_CLIENT_PARAM_KEYS.some((k) => saved[k]);
+            const params = [
+                String(saved.Jc) === '0' ? 'no junk packets' : `${safe(saved.Jc)} junk packets of ${safe(saved.Jmin)}–${safe(saved.Jmax)} bytes`,
+                AmneziaApp.I_PARAM_KEYS.some((k) => saved[k]) ? 'signature packets set' : 'no signature packets',
+                ...(timed ? ['AWG 3.x timing and padding set'] : []),
+            ].join(', ');
+            const touched = Object.keys(typed).some((k) => String(saved[k] ?? '') !== String(base[k] ?? ''));
+            if (touched || ips !== '0.0.0.0/0') return `The rest, as set under Advanced: ${routes}, ${params}.`;
+            // A copy takes the parameters, not where the other device's traffic goes.
+            return source ? `The rest: ${routes}; copied from ${safe(source.name)}: ${params}.`
+                : `The rest follows ${safe(server.name)}'s defaults: ${routes}, ${params}.`;
+        };
 
         this.openFormDrawer({
             title: 'Add client',
             sub: `to <span class="text-purple-700 dark:text-[#c084fc]">${safe(server.name)}</span>`,
-            body: `
-                ${this.formSection('Client', `
+            body: this.shortForm(this.formSection('Client', `
                     ${this.formField('c-name', 'Name', '', { placeholder: 'e.g. Phone' })}
                     <div>
                         <label class="label" for="c-copyFrom">Start from</label>
@@ -772,12 +865,13 @@ class FormUi {
                             <option value="">Server defaults</option>
                             ${clients.map((c) => `<option value="${safe(c.id)}">Copy ${safe(c.name)} (${safe(c.client_ip)})</option>`).join('')}
                         </select>
-                    </div>`)}
+                    </div>`), `
                 ${this.formSection('Routing', this.allowedIpsFieldHtml('0.0.0.0/0'))}
-                ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, defaults))}`,
+                ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, defaults))}`),
             primaryLabel: 'Create client',
             ctx: {
                 serverId,
+                restLine,
                 collect: () => ({ name: name(), allowed_ips: this.allowedIps(), ...this.collectClientForm() }),
                 localErrors: () => (name() ? [] : ['Enter a client name.']),
                 validateBody: () => ({ server_id: serverId, client_params: this.collectClientForm(), allowed_ips: this.allowedIps() }),
@@ -790,7 +884,9 @@ class FormUi {
                     });
                     window.Ui.closeDrawer();
                     this.showTempMessage(`${data.client?.name || name()} added with ${data.client?.client_ip || 'a new address'}`, 'success');
-                    this.loadServers();
+                    // Its QR next, which counts as handing the config out.
+                    await this.loadServers();
+                    if (data.client?.id) await this.showClientQRCode(serverId, data.client.id);
                 },
             },
         });

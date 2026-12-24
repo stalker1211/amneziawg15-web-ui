@@ -710,6 +710,91 @@ function check(label, condition, detail) {
         return fits && cell.querySelector(`[data-name="${client.id}"]`)?.textContent === client.name;
     }));
 
+    // The short forms (2.12): the name and one choice, a line saying what the rest will be,
+    // the rest folded until the server finds an error in it. Real input: a select fires
+    // input before change, which once counted as typing over the parameters.
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const shortForm = () => page.evaluate(() => ({
+        line: document.getElementById('restLine').textContent,
+        open: /** @type {HTMLDetailsElement} */ (document.getElementById('advanced')).open,
+        shown: [...document.querySelectorAll('#drawerBody input, #drawerBody select, #drawerBody textarea')]
+            .filter((el) => el.checkVisibility()).map((el) => el.id).join(),
+    }));
+    const setField = (id, value) => page.evaluate((i, v) => {
+        const el = document.getElementById(i);
+        if (el.type === 'checkbox') el.checked = v; else el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, id, value);
+    const host = await page.evaluate(() => {
+        const server = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).length);
+        const { id, name } = server.clients[0];
+        return { id: server.id, name: server.name, client: { id, name } };
+    });
+
+    await page.evaluate((s) => amneziaApp.addClient(s), host.id);
+    await wait(700);
+    const addForm = await shortForm();
+    check('Add client shows Name and Start from, with a line for the rest', !addForm.open && addForm.shown === 'c-name,c-copyFrom'
+        && addForm.line.startsWith(`The rest follows ${host.name}'s defaults: all traffic through the VPN (0.0.0.0/0), `), addForm);
+    await page.select('#c-copyFrom', host.client.id);
+    const copied = await shortForm();
+    await setField('c-Jc', '3');
+    await setField('c-allowed_ips', '192.168.1.0/24');
+    const typed = await shortForm();
+    check('its line follows Start from and what is typed under Advanced', copied.line.includes(`copied from ${host.client.name}: `)
+        && typed.line.startsWith('The rest, as set under Advanced: only 192.168.1.0/24 through the VPN, 3 junk packets of '), { copied, typed });
+    await wait(900);
+    const fine = await shortForm();
+    await setField('c-Jmin', '900');
+    await wait(900);
+    const refused = await shortForm();
+    check('Advanced opens by itself on an error in it, not for a missing name', !fine.open && refused.open, { fine: fine.open, refused: refused.open });
+    await page.evaluate(() => window.Ui.closeDrawer());
+
+    await page.evaluate((s) => amneziaApp.addClient(s), host.id);
+    await wait(500);
+    await page.type('#c-name', 'Smoke QR');
+    await wait(900);
+    await page.click('#drawerPrimary');
+    await page.waitForSelector('#qrModal canvas, #qrModal img', { timeout: 8000 }).catch(() => null);
+    await wait(700);
+    const created = await page.evaluate(async (s) => {
+        const title = document.getElementById('dialogTitle')?.textContent;
+        const drawer = window.Ui.isDrawerOpen();
+        window.Ui.closeDialog();
+        await amneziaApp.loadServers();
+        const client = amneziaApp.lastServers.find((x) => x.id === s).clients.find((c) => c.name === 'Smoke QR');
+        if (client) await amneziaApp.postJson(`/api/servers/${s}/clients/${client.id}`, {}, 'DELETE');
+        await amneziaApp.loadServers();
+        return { title, drawer, issued: !!client?.config_issued_at };
+    }, host.id);
+    check('Create client ends at its QR, which counts as handing it out', created.title === 'Smoke QR' && !created.drawer && created.issued, created);
+
+    await page.evaluate(() => amneziaApp.openCreateServerModal());
+    await wait(800);
+    const newForm = await shortForm();
+    check('New server shows Name and Protocol, with a line for the rest', !newForm.open && newForm.shown === 'f-name,t-protocol'
+        && /^UDP \d+, subnet [\d./]+, DNS .+, NAT (on|off), LAN (blocked|allowed), new random parameters\. It starts right away\.$/.test(newForm.line), newForm);
+    await page.select('#t-protocol', 'AWG 3.1');
+    await wait(900);
+    const picked = await page.evaluate(() => ['S3', 'S4', 'HeaderProtectionKey'].every((k) => document.getElementById(`t-${k}`).value !== ''));
+    const drawn = await shortForm();
+    check('picking a protocol draws its parameters', picked && !drawn.open && drawn.line === newForm.line, { picked, drawn });
+    await setField('t-DisableCookies', true);
+    await setField('f-autostart', false);
+    await setField('f-endpoint_host', 'vpn.example.com');
+    const switched = await shortForm();
+    await setField('t-H1', '5');
+    const own = await shortForm();
+    check('its line follows the switches, the endpoint host and typed parameters',
+        /endpoint host vpn\.example\.com, .*new random parameters, cookies disabled\. It stays stopped until you start it\.$/.test(switched.line)
+        && own.line.includes(', your own parameters, '), { switched, own });
+    await setField('f-port', await page.evaluate(() => String(amneziaApp.lastServers[0].port)));
+    await wait(900);
+    check('a port already taken opens its Advanced', (await shortForm()).open);
+    await page.evaluate(() => window.Ui.closeDrawer());
+
     // AllowedIPs edits arm Save without a warning; an endpoint host counts every
     // client config it changes, without the restart a transport change needs.
     check('AllowedIPs edit arms Save, no warning', await page.evaluate(async () => {
