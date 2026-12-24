@@ -1105,7 +1105,7 @@ class AmneziaApp {
         const now = document.querySelector(`[data-band-now="${server.id}"]`);
         if (now) now.innerHTML = window.ServerUi.bandNowHtml(server.traffic || {});
         const total = document.querySelector(`[data-total="${server.id}"]`);
-        if (total) total.innerHTML = window.ServerUi.totalHtml(server.totals);
+        if (total) total.innerHTML = window.ServerUi.totalHtml(server.totals, server.egress_probe);
     }
 
     // Every chart on the page: the bands, the sparklines and the strip.

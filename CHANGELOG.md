@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Version 2.12.2 (2026-12-23)
+
+- **A roomier main page**, between 2.11 and 2.12: a server's facts are on their own line
+  under its name, a client's row is taller with larger text, and the page is a little
+  wider, so longer client names fit.
+- **Traffic and Egress are equally wide.** The place of the egress address shows in full;
+  how long ago it was checked is at the end of the Total line (not on a phone), and when
+  and through which service in the place's tip.
+
 ## Version 2.12.1 (2026-12-23)
 
 - **A client's config as a `vpn://` link**, to paste into AmneziaVPN: **Copy vpn:// link** in

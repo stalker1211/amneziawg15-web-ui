@@ -681,7 +681,8 @@ function check(label, condition, detail) {
 
     // The longest things a card holds stay inside its box, on both sides of each layout's edge.
     const spills = {};
-    for (const width of [390, 720, 744, 860, 861, 1099, 1100]) {
+    const places = {}; // the egress's place in full on a desktop, its check in the tip
+    for (const width of [390, 719, 720, 744, 900, 1099, 1100]) {
         await page.setViewport({ width, height: 1000 });
         await wait(150);
         spills[width] = await page.evaluate(() => {
@@ -689,7 +690,7 @@ function check(label, condition, detail) {
             const long = structuredClone(amneziaApp.lastServers).map((s) => ({
                 ...s,
                 totals: { since: Date.now() / 1000 - 3 * 86400, sent_bytes: 119.15 * GiB, received_bytes: 113.87 * GiB },
-                egress_probe: { external_ip: '198.51.100.161', external_ip_geo: 'Frankfurt am Main', external_ip_geo_country_code: 'DE', checked_at: Date.now() / 1000 - 3000 },
+                egress_probe: { external_ip: '198.51.100.161', external_ip_geo: 'United States / Scottsdale, Arizona', external_ip_geo_country_code: 'US', service_name: 'ident.me', checked_at: Date.now() / 1000 - 3000 },
             }));
             document.getElementById('serversList').innerHTML = long.map((server) => window.ServerUi.serverCardHtml({
                 server, escapeHtml: (v) => amneziaApp.escapeHtml(v), renderServerClients: () => '',
@@ -699,10 +700,18 @@ function check(label, condition, detail) {
                 Math.max(...[...box.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right)) - box.getBoundingClientRect().right));
             return over.length ? Math.max(...over) : null;
         });
+        places[width] = await page.evaluate(() => {
+            const city = document.querySelector('.card-city');
+            const age = document.querySelector('.card-checked');
+            return { place: city.scrollWidth <= city.clientWidth && /Arizona\. Checked .+ through ident\.me$/.test(city.title),
+                age: age.offsetWidth > 0 && /^IP checked 50 min ago$/.test(age.textContent) };
+        });
     }
     await page.evaluate(() => amneziaApp.loadServers());
     await page.setViewport({ width: 1280, height: 1000 });
     await wait(400);
+    check('the egress shows a long place in full; how long ago it was checked, where there is room',
+        Object.entries(places).every(([w, p]) => p.place && p.age === (Number(w) >= 720)), places);
     check('Egress and Total stay inside their box at every layout\'s edge', Object.values(spills).every((v) => v !== null && v <= 0), spills);
     check('a name, which may be cut, has the whole of it in its tip', await page.evaluate(() =>
         [...document.querySelectorAll('.name-link')].length > 0

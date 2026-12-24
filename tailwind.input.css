@@ -180,32 +180,33 @@
     .name-link { font-weight: 600; min-width: 0; text-align: left; }
     .name-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-    /* A server's card (ServerUi.serverCardHtml): its name, the facts beside it, its buttons. */
-    .card-head { display: flex; align-items: center; gap: 4px 16px; padding: 10px 12px 8px 18px; }
-    .card-name { display: flex; align-items: center; gap: 9px; min-width: 0; flex: none; max-width: 40%; }
-    .card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; flex: 1 1 0; min-width: 0; font-size: 13px; }
+    /* A server's card (ServerUi.serverCardHtml): its name and buttons, the facts under them. */
+    .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 14px 14px 12px 20px; }
+    .card-name { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 auto; }
+    .card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; order: 3; flex: 1 1 100%; min-width: 0; font-size: 13px; }
     .card-btns { display: flex; align-items: center; gap: 4px; flex: none; }
-    /* The graph, with the egress and the totals beside it. */
-    .card-band { display: grid; grid-template-columns: minmax(0, 1fr) 402px; gap: 8px; padding: 0 18px 12px; }
-    .card-graph { display: flex; align-items: center; gap: 12px; padding: 8px 12px; min-width: 0; }
-    .card-side { display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 4px 5px 4px 11px; min-width: 0; font-size: 12px; }
-    .card-line { display: flex; align-items: center; gap: 6px; min-height: 22px; white-space: nowrap; min-width: 0; }
+    /* The graph, and as wide beside it the egress and the totals. */
+    .card-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 20px 16px; }
+    .card-graph { display: flex; align-items: center; gap: 14px; padding: 10px 14px; min-width: 0; }
+    .card-side { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 7px 6px 14px; min-width: 0; font-size: 13px; }
+    .card-line { display: flex; align-items: center; gap: 7px; min-height: 24px; white-space: nowrap; min-width: 0; }
     .card-line > .section-title { width: 53px; flex: none; }
     .card-city { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .card-again { width: 22px; height: 22px; margin-left: auto; }
+    .card-checked { margin-left: auto; padding-right: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     /* The last alert; without one the card ends with its rows, whose tint then follows its corners. */
-    .card-foot { padding: 6px 18px; }
+    .card-foot { padding: 8px 20px; }
     .card-foot:empty { display: none; }
     .server-card > div:has(+ .card-foot:empty) { border-radius: 0 0 11px 11px; overflow: hidden; }
 
-    /* The Clients table (ServerUi.renderServerClientsHtml): the heads, then 34 px a client. */
+    /* The Clients table (ServerUi.renderServerClientsHtml): the heads, then 44 px a client. */
     .cl-row {
-        display: grid; grid-template-columns: 180px minmax(0, 1fr) 98px 132px 168px 80px; align-items: center; gap: 0 14px;
-        min-height: 34px; padding: 0 12px 0 18px; font-size: 12.5px; white-space: nowrap;
+        display: grid; grid-template-columns: minmax(180px, 3fr) minmax(0, 4fr) 100px 132px 176px 84px; align-items: center; gap: 0 14px;
+        min-height: 44px; padding: 0 14px 0 20px; font-size: 13.5px; white-space: nowrap;
     }
     ul > .cl-row:hover { background-image: linear-gradient(rgba(17, 24, 39, .035), rgba(17, 24, 39, .035)); }
     .dark ul > .cl-row:hover { background-image: linear-gradient(rgba(148, 163, 184, .07), rgba(148, 163, 184, .07)); }
-    .cl-heads { min-height: 28px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+    .cl-heads { min-height: 32px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
     .cl-count { margin-left: 6px; font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
     .cl-name, .cl-from, .cl-ctl { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .cl-heads .cl-name { gap: 0; }
@@ -220,13 +221,9 @@
     @media (max-width: 1099px) {
         .strip { row-gap: 2px; }
         .strip-cell:nth-child(4) { border-left-width: 0; }
-        .card-head { flex-wrap: wrap; }
-        .card-name { flex: 1 1 auto; max-width: none; }
-        .card-facts { order: 3; flex-basis: 100%; }
         .card-band { grid-template-columns: minmax(0, 1fr); }
-        .card-side { flex-direction: row; justify-content: space-between; gap: 16px; }
         .cl-row {
-            grid-template-columns: 180px minmax(0, 1fr) 132px 80px; padding-block: 4px 6px;
+            grid-template-columns: 180px minmax(0, 1fr) 132px 80px; padding-block: 7px 9px; font-size: 13px;
             grid-template-areas: "name from now ctl" "name seen total total";
         }
         .cl-name { grid-area: name; }
@@ -239,10 +236,6 @@
         .cl-heads { grid-template-areas: "name"; grid-template-columns: 1fr; padding-block: 0; }
         .cl-heads > :not(.cl-name) { display: none; }
     }
-    /* Too narrow for Egress and Total beside each other: a line each, as on a desktop. */
-    @media (max-width: 860px) {
-        .card-side { flex-direction: column; gap: 3px; }
-    }
     /* A phone: the name with its buttons, where from and when, now and the totals. */
     @media (max-width: 719px) {
         .strip { padding: 6px 10px; }
@@ -254,10 +247,11 @@
         .card-head { padding: 8px 8px 8px 14px; gap: 4px 8px; }
         .card-btns { gap: 1px; }
         .card-band { padding: 0 12px 12px; }
-        .card-side { gap: 2px; padding: 6px 8px 6px 12px; }
+        .card-side { gap: 2px; padding: 6px 8px 6px 12px; font-size: 12px; }
         .card-line { flex-wrap: wrap; gap: 0 7px; position: relative; padding: 2px 24px 2px 57px; min-height: 20px; }
         .card-line > .section-title { position: absolute; left: 0; top: 4px; }
         .card-again { position: absolute; right: 0; top: 0; }
+        .card-checked { display: none; }
         .card-foot { padding-inline: 14px; }
         .cl-row { display: flex; flex-wrap: wrap; padding: 5px 8px 8px 14px; gap: 1px 8px; font-size: 12px; }
         .cl-heads { padding-block: 0; }

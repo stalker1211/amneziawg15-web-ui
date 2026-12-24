@@ -204,9 +204,13 @@ class ServerUi {
         if (probe?.external_ip) {
             const via = probe.service_name || probe.service;
             const cc = String(probe.external_ip_geo_country_code || '').toUpperCase();
+            const place = probe.external_ip_geo || cc;
+            // When and through what: in the tip, so the place has the line's room; how long ago
+            // is at the end of the Total line.
+            const at = ServerUi.stamp(probe.checked_at);
+            const checked = at ? `Checked ${at}${via ? ` through ${via}` : ''}` : '';
             egress = `${ServerUi.placedAddr(probe.external_ip, safe, cc)}
-                <span class="card-city">${safe(probe.external_ip_geo || cc)}</span>
-                <span class="text-gray-600 dark:text-[#98a6ba]"${via ? ` title="Checked through ${safe(via)}"` : ''}>${safe(ServerUi.ago(probe.checked_at))}</span>`;
+                <span class="card-city" title="${safe([place, checked].filter(Boolean).join('. '))}">${safe(place || checked)}</span>`;
         } else if (probe) {
             egress = `<span class="text-red-700 dark:text-[#f87171]" title="${safe(probe.error || '')}">No external access</span>`;
         }
@@ -227,7 +231,7 @@ class ServerUi {
                 <div class="card-side well text-gray-700 dark:text-[#bac5d4]">
                     <div class="card-line"><span class="section-title">Egress</span>${egress}
                         <button type="button" class="icon-btn card-again" data-action="probe-egress" data-server="${id}" aria-label="Check egress IP again" title="Check egress IP again">${icon('refresh', 'w-3.5 h-3.5')}</button></div>
-                    <div class="card-line" data-total="${id}">${ServerUi.totalHtml(server.totals)}</div>
+                    <div class="card-line" data-total="${id}">${ServerUi.totalHtml(server.totals, probe)}</div>
                 </div>
             </div>` : '';
 
@@ -266,8 +270,9 @@ class ServerUi {
 
     // A server's totals since its interface came up (`totals`, the kernel's counters, so a
     // suspended or deleted client's share stays in them), on one line: "Total ↓ 19.15 GiB
-    // ↑ 3.87 GiB since 09:14"; the uptime on hover.
-    static totalHtml(totals) {
+    // ↑ 3.87 GiB since 09:14"; the uptime on hover. The line's end says how old the egress
+    // above it is, where there is room (.card-checked): redrawn at each tick, so it stays true.
+    static totalHtml(totals, probe = null) {
         const C = window.Charts.C;
         const t = totals || {};
         const started = Number(t.since);
@@ -283,7 +288,8 @@ class ServerUi {
             return `<span class="tabular-nums">${arrow} <strong class="font-semibold ${C.text}">${num}</strong> ${unit}</span>`;
         };
         return `<span class="section-title">Total</span>${part('↓', 'sent_bytes')}${part('↑', 'received_bytes')}`
-            + `<span class="text-gray-600 dark:text-[#98a6ba]" title="${title}">${since}</span>`;
+            + `<span class="text-gray-600 dark:text-[#98a6ba]" title="${title}">${since}</span>`
+            + (probe?.checked_at ? `<span class="card-checked text-gray-600 dark:text-[#98a6ba]">IP checked ${ServerUi.ago(probe.checked_at)}</span>` : '');
     }
 
     // "3 d 4 h", "2 h 10 min", "5 min": how long an interface has been up.
@@ -315,7 +321,7 @@ class ServerUi {
             <span class="cl-from">From</span><span class="cl-seen">Handshake</span><span class="cl-now" title="${ServerUi.SPARK_TITLE}">Now</span>
             <span class="cl-total" title="Downloaded and uploaded by the device">Total</span><span class="cl-ctl"></span></div>`;
         if (clients.length === 0) {
-            return `${head}<p class="px-[18px] pt-1 pb-3 text-[13px] text-gray-700 dark:text-[#bac5d4]">No clients yet. Add one with + Client.</p>`;
+            return `${head}<p class="px-3.5 md:px-5 pt-1 pb-3 text-[13px] text-gray-700 dark:text-[#bac5d4]">No clients yet. Add one with + Client.</p>`;
         }
         const rows = clients.map((client) => ServerUi.clientRowHtml({
             server, client, clientTraffic: traffic[client.id] || {}, spark: sparks[client.id], safe, isClientActiveFromTraffic,
@@ -414,7 +420,7 @@ class ServerUi {
         <li class="${cells.rowClass}" data-client-id="${cid}">
             <div class="cl-name ${dim}">
                 <span data-cell="dot" class="${cells.dotClass}" title="${cells.dotTitle}"></span>
-                <button type="button" class="name-link text-[13.5px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" title="${safe(client.name)}">${safe(client.name)}</button>
+                <button type="button" class="name-link text-[14px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" title="${safe(client.name)}">${safe(client.name)}</button>
                 <span class="text-xs ${ServerUi.addrClass(client.client_ip)}">${safe(client.client_ip)}</span>
             </div>
             <div class="cl-from text-gray-700 dark:text-[#bac5d4]"><span data-cell="place" class="min-w-0 truncate ${dim}">${cells.place}</span>${reimportPill}</div>
