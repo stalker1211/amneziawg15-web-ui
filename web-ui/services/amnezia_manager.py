@@ -366,6 +366,9 @@ class AmneziaManager:
             probe["error"] = str(e)
 
         with self._watch_lock:
+            # A scheduled check may end after a newer one (a NAT change's): the newer stays.
+            if ((server.get("egress_probe") or {}).get("checked_at") or 0) > probe["checked_at"]:
+                return probe
             new = probe["external_ip"]
             # The last IP seen, so a failed probe in between hides no change.
             old = self._egress_seen.get(server_id) or (server.get("egress_probe") or {}).get("external_ip")

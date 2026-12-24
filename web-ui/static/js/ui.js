@@ -224,14 +224,16 @@ const Ui = (() => {
     // --- inline rename (replaces prompt()) -----------------------------------------
     // Swaps `target` for a text field. Enter or leaving the field saves, Escape
     // cancels. onSave(newName) runs only for a real change and may return a promise;
-    // if it rejects, the old name comes back and the error is shown.
-    function startRename(target, { value, label, onSave, inputClass = 'text-base font-semibold' }) {
+    // if it rejects, the old name comes back and the error is shown. onKept runs when the
+    // name stays as it was (nothing changed, or the save failed).
+    function startRename(target, { value, label, onSave, onKept = () => {}, inputClass = 'text-base font-semibold' }) {
         if (!target || !target.isConnected) return;
         const input = document.createElement('input');
         input.type = 'text';
         input.value = value;
         input.className = `field h-8 w-48 sm:w-56 ${inputClass}`;
         input.setAttribute('aria-label', label || `New name for ${value}`);
+        input.dataset.rename = '';
         target.replaceWith(input);
         input.focus();
         input.select();
@@ -243,12 +245,13 @@ const Ui = (() => {
             const changed = save && name && name !== value;
             target.textContent = changed ? name : value;
             if (input.isConnected) input.replaceWith(target);
-            if (!changed) return;
+            if (!changed) { onKept(); return; }
             try {
                 await onSave(name);
             } catch (error) {
                 target.textContent = value;
                 toast(error?.message || String(error), 'error');
+                onKept();
             }
         };
         input.addEventListener('keydown', (e) => {

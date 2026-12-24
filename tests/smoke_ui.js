@@ -1100,6 +1100,49 @@ function check(label, condition, detail) {
         field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         return fits && cell.querySelector(`[data-name="${client.id}"]`)?.textContent === client.name;
     }));
+    // A render that comes by itself (a scheduled IP check) leaves an open field alone, saves
+    // nothing, and is made up for when the field closes.
+    const held = await page.evaluate(async () => {
+        const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
+        const client = server.clients[0];
+        const name = () => document.querySelector(`[data-name="${client.id}"]`);
+        const saved = [];
+        const real = amneziaApp.postJson;
+        amneziaApp.postJson = async (url) => { saved.push(url); return {}; };
+        const before = name();
+        amneziaApp.renameClient(server.id, client.id, before);
+        const field = /** @type {HTMLInputElement} */ (document.querySelector('[data-rename]'));
+        field.value = 'half a na';
+        await amneziaApp.loadServers();
+        const kept = field.isConnected && document.activeElement === field && field.value === 'half a na';
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        amneziaApp.postJson = real;
+        return { kept, saved: saved.length, drawn: name() !== before && name().textContent === client.name, waits: amneziaApp.renderWaits };
+    });
+    check('a render that comes by itself waits for an open rename field', held.kept && !held.saved && held.drawn && !held.waits, held);
+    // To re-import names only what a client config holds.
+    const reasons = await page.evaluate(() => {
+        const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
+        const client = server.clients[0];
+        const row = document.querySelector(`li[data-client-id="${client.id}"]`);
+        const was = { ring: amneziaApp.recentActivity, host: server.endpoint_host, at: client.config_issued_at };
+        const event = (seq, name, detail, of = {}) => ({ seq, ts: new Date().toISOString(), kind: 'change', event: name, detail, ...of });
+        const of = { server_id: server.id, server: server.name };
+        amneziaApp.recentActivity = [
+            event(3, 'public_ip.change', { old: '198.51.100.1', new: '198.51.100.2' }),
+            event(2, 'server.networking', { changes: [{ field: 'NAT', old: true, new: false }] }, of),
+            event(1, 'server.transport', { changes: [{ field: 'S1', old: 20, new: 30 }] }, of),
+        ];
+        client.config_issued_at = Date.now() / 1000 - 60;
+        const text = (host) => { server.endpoint_host = host; const el = document.createElement('div'); el.innerHTML = amneziaApp.reimportTip(row); return el.textContent; };
+        const out = { ip: text(null), host: text('vpn.example.com') };
+        amneziaApp.recentActivity = was.ring;
+        server.endpoint_host = was.host;
+        client.config_issued_at = was.at;
+        return out;
+    });
+    check('To re-import names what changed in the config, not NAT, nor the public IP beside an endpoint host',
+        /public IP/.test(reasons.ip) && /S1/.test(reasons.ip) && /S1/.test(reasons.host) && !/public IP/.test(reasons.host) && !/NAT/.test(reasons.ip + reasons.host), reasons);
 
     // The short forms (2.12): the name and one choice, a line saying what the rest will be,
     // the rest folded until the server finds an error in it. Real input: a select fires

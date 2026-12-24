@@ -194,15 +194,16 @@ class TipUi {
             : [`${tries} answered, none completed`]);
     }
 
-    // What changed is Activity's, while it still has it.
+    // What changed is Activity's, while it still has it: only what a client config holds, so
+    // not the server's networking, nor the public IP where clients dial an endpoint host.
     /** @this {AmneziaApp} */
     reimportTip(el) {
         const { server, client } = this.tipSubject(el);
         if (!client) return '';
         const issued = Number(client.config_issued_at);
         const changes = this.recentActivity.filter((e) => Date.parse(e.ts) / 1000 >= Math.floor(issued)
-            && (e.event === 'public_ip.change' || (e.event === 'client.params' && e.client_id === client.id)
-                || (/^server\.(transport|networking|endpoint)$/.test(e.event) && e.server_id === server.id)))
+            && ((e.event === 'public_ip.change' && !server.endpoint_host) || (e.event === 'client.params' && e.client_id === client.id)
+                || (/^server\.(transport|endpoint)$/.test(e.event) && e.server_id === server.id)))
             .map((e) => (e.event === 'public_ip.change' ? `public IP ${this.activityText(e)[3]}` : this.activityText(e)[3])).filter(Boolean);
         return this.tipHtml('<strong class="text-rose-800 dark:text-[#fda4af]">To re-import</strong>', [
             issued ? `Handed out ${window.ServerUi.stamp(issued)}` : '',

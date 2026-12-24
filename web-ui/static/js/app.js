@@ -44,6 +44,8 @@ class AmneziaApp {
         this.footHtml = {};
         // The stopped servers whose clients are shown (fold-clients).
         this.unfolded = new Set();
+        // A render that waits for an open rename field to close (renderServers).
+        this.renderWaits = false;
         // The last 24 h per server for the tips (tips.js dayOf): {at, data}, and who is asked.
         this.dayTraffic = new Map();
         this.dayPending = new Set();
@@ -654,6 +656,11 @@ class AmneziaApp {
             this.noteTrafficGeo(server.traffic);
         });
 
+        // A render nobody asked for (an IP check is done) must not take the field being
+        // typed in: it waits until the rename ends, whose save loads the servers again.
+        this.renderWaits = !!serversList.querySelector('[data-rename]');
+        if (this.renderWaits) return;
+
         // A full render replaces every button, so a ⋯ menu would stay anchored to a
         // detached one.
         window.Ui.closeMenu();
@@ -1161,12 +1168,17 @@ class AmneziaApp {
         this.loadServers();
     }
 
+    renderIfWaiting() {
+        if (this.renderWaits) this.renderServers(this.lastServers);
+    }
+
     // Inline rename: `target` is the element showing the name; it becomes a text field.
     renameServer(serverId, target) {
         const server = (this.lastServers || []).find(s => s.id === serverId);
         window.Ui.startRename(target, {
             value: server ? server.name : (target?.textContent || '').trim(),
             label: 'New server name',
+            onKept: () => this.renderIfWaiting(),
             onSave: async (name) => {
                 await this.postJson(`/api/servers/${serverId}/rename`, { name });
                 this.showTempMessage(`Renamed to ${name}`, 'success');
@@ -1180,6 +1192,7 @@ class AmneziaApp {
         window.Ui.startRename(target, {
             value: client ? client.name : (target?.textContent || '').trim(),
             label: 'New client name',
+            onKept: () => this.renderIfWaiting(),
             inputClass: 'text-sm font-medium',
             onSave: async (name) => {
                 await this.postJson(`/api/servers/${serverId}/clients/${clientId}/rename`, { name });

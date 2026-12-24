@@ -100,6 +100,20 @@ class IpCheckTests(unittest.TestCase):
         self.egress.side_effect = self.probed("198.51.100.23")
         self.assertEqual(self.tick(T0 + 6 * HOUR + 7), (0, 1))
 
+    def test_a_check_that_ends_after_a_newer_one_is_dropped(self):
+        del self.manager.probe_server_egress_ip  # the real one
+        newer = {"checked_at": T0 + 3, "external_ip": "198.51.100.77"}
+
+        def slow(source_ip, service):  # NAT changed meanwhile, and its own check is done
+            self.server["egress_probe"] = newer
+            return "198.51.100.23", service
+
+        self.now = T0 + 1
+        with mock.patch.object(self.manager.netinfo, "detect_public_ip_from_source", side_effect=slow):
+            self.manager.probe_server_egress_ip(self.server["id"])
+        self.assertIs(self.server["egress_probe"], newer)
+        self.assertNotIn("egress.change", [e["event"] for e in self.manager.activity.payload()["events"]])
+
     def test_a_new_public_ip_is_applied_and_recorded_and_the_page_told(self):
         self.public.return_value = "198.51.100.200"
         self.tick(T0 + 6 * HOUR)
