@@ -76,7 +76,6 @@
     .pill-ok { @apply bg-green-100 text-green-800 dark:bg-[#14532d] dark:text-[#86efac]; }
     .pill-warn { @apply bg-amber-100 text-amber-800 dark:bg-[#422006] dark:text-[#fde68a]; }
     .pill-bad { @apply bg-red-100 text-red-800 dark:bg-[#450a0a] dark:text-[#fecaca]; }
-    .pill-dim { @apply border border-gray-300 bg-[#f6f7f9] text-gray-600 dark:border-[#334155] dark:bg-[#1a2332] dark:text-[#98a6ba]; }
 
     /* A server's verdict, lan-dash's ✓ ⚠ ✗ (ServerUi.verdict): the mark before its name, in
        the card's foot and in the Attention box, in the verdict text colours; – faint for a
@@ -159,12 +158,7 @@
     .switch input:checked + .track { background: #22c55e; }
     .switch input:checked + .track::after { transform: translateX(1rem); }
     .switch input:focus-visible + .track { outline: 2px solid #7e22ce; outline-offset: 2px; }
-    .switch-sm { width: 1.875rem; height: 1rem; }
-    .switch-sm .track::after { width: .75rem; height: .75rem; }
-    .switch-sm input:checked + .track::after { transform: translateX(.875rem); }
-    .switch-amber .track { background: #fbbf24; }
     .dark .switch .track { background: #475569; }
-    .dark .switch-amber .track { background: #b45309; }
     .dark .switch input:checked + .track { background: #16a34a; }
     .dark .switch input:focus-visible + .track { outline-color: #c084fc; }
 

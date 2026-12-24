@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## Version 2.12 (unreleased)
+
+### A denser main page
+- **One line per thing.** A server's card is two rows and its clients a table with one line
+  each: name and address, where from, last handshake, traffic now, totals. On a tablet a
+  client takes two lines, on a phone three. The status strip and New server share a row.
+- **A name opens its settings.** Click a server's name for its settings and a client's for
+  its parameters; the ⋯ menus start with the same. The ⚙ on a card and the Edit button on a
+  row are gone.
+- **The switches moved into those drawers**, on top: Running for a server, Enabled for a
+  client. They act at once, without Save. Stopping a server now asks first and names who is
+  online.
+- **The foot of a card shows only when there was an alert**, and which service checked the
+  egress address is in that line's tip.
+
+### Shorter forms
+- **Add client asks for a name, New server for a name and a protocol.** A line says what the
+  rest will be and follows every change; the rest is under Advanced, which opens by itself
+  when something in it needs fixing.
+- **A new client's QR code opens right after Create client**, which counts as handing its
+  config out.
+
+### Fixes
+- Picking another protocol in New server draws a new set of parameters for it, as it was
+  meant to; the ones drawn for the first protocol used to stay.
+- A server whose restart fails (after a change to its settings, or from ⚙) is no longer
+  saved as stopped: the health check reports it as down, and the next boot starts it again.
+
 ## Version 2.11 (2026-12-23)
 
 ### A sign-in for dashboards

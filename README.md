@@ -65,8 +65,8 @@ may be missed or wrong.
 The pill opens the evidence: what the device sent against what the server expects,
 from where, since when. A verdict ends when the device connects.
 
-Off by default, per server: switch it on in the server's **⚙ → Networking →
-Connection analyzer**. The radar icon after the status pill shows whether it is on.
+Off by default, per server: click the server's name, then **Networking → Connection
+analyzer**. The radar icon at the end of the card's first row shows whether it is on.
 It reads only a failing device's handshake packets (a capture of at most 10 s), never
 the tunnel's traffic; idle, it costs about 0.2 % of a CPU core. It needs `CAP_NET_RAW`,
 which Docker grants by default. A device whose packets never reach the server looks
@@ -105,8 +105,8 @@ clients deleted since still count.
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
 recovery, health problems, egress changes, failed sign-ins. Open it from the header's
-clock button, or a server's ⋯ or the foot of its card (its last alert) for that server
-alone. The last ~1000 are kept in memory;
+clock button, or for one server alone from its ⋯, or from the foot of its card, which
+shows its last alert when there was one. The last ~1000 are kept in memory;
 each is also a JSON line in `docker logs` ([Logging](#-logging)).
 
 ## 📊 Obfuscation Parameters
