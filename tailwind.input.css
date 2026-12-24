@@ -87,9 +87,9 @@
     .pill-warn { @apply bg-amber-100 text-amber-800 dark:bg-[#422006] dark:text-[#fde68a]; }
     .pill-bad { @apply bg-red-100 text-red-800 dark:bg-[#450a0a] dark:text-[#fecaca]; }
 
-    /* A server's verdict, lan-dash's ✓ ⚠ ✗ (ServerUi.verdict): the mark before its name, in
-       the card's foot and in the Attention box, in the verdict text colours; – faint for a
-       stopped server with nothing to look at. */
+    /* A server's verdict, lan-dash's ✓ ⚠ ✗ (ServerUi.verdict): the mark before its name and in
+       the Attention box, in the verdict text colours; – faint for a stopped server with
+       nothing to look at. */
     .vmark { @apply inline-block flex-none w-4 text-center font-bold leading-none; }
     .vmark-ok { @apply text-green-700 dark:text-[#4ade80]; }
     .vmark-warn { @apply text-amber-700 dark:text-[#fbbf24]; }
@@ -172,6 +172,11 @@
     .tip .tx td:first-child { padding-right: 6px; }
     .tip .tx td:last-child { padding-right: 0; white-space: normal; }
     .tip .tx td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* The handshake's symbol before its words, darker than the row's on the tip's light ground. */
+    .tip-hs { display: inline-block; margin-right: 5px; vertical-align: -2.5px; }
+    .tip-hs[data-level="fresh"] { @apply text-green-700 dark:text-[#4ade80]; }
+    .tip-hs[data-level="late"] { @apply text-amber-700 dark:text-[#fbbf24]; }
+    .tip-hs[data-level="old"] { @apply text-gray-500 dark:text-[#98a6ba]; }
     .tip .sw { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; position: relative; top: -1px; }
 
     /* On/off switch: a real checkbox over a drawn track. */
@@ -234,6 +239,8 @@
     .card-foot:empty { display: none; }
     .foot-last, .foot-alert { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .foot-last { flex: 1 1 0; }
+    /* An event's badge there and in its tip: Activity's, smaller. */
+    .event-badge { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9999px; vertical-align: middle; }
     .foot-alert { @apply border-l border-gray-300 dark:border-[#475569]; flex: 0 1 auto; max-width: 46%; padding-left: 12px; }
     .server-card > div:has(+ .card-foot:empty) { border-radius: 0 0 11px 11px; overflow: hidden; }
 

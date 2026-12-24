@@ -157,6 +157,9 @@ class ServerUi {
         off: 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]',
     };
 
+    // The traffic's arrows in the charts' colours; the number beside one stays ink.
+    static ARROW = { '↓': '<span class="arrow-down">↓</span>', '↑': '<span class="arrow-up">↑</span>' };
+
     // The card's own classes: a warning's or a failure's border, else the plain one.
     static cardClass(level) {
         const border = level === 'warn' ? 'card-warn' : level === 'bad' ? 'card-bad' : 'border-gray-400 dark:border-[#334155]';
@@ -289,7 +292,7 @@ class ServerUi {
         const title = known ? `Up ${ServerUi.uptime(Date.now() / 1000 - started)}` : 'Since the server started';
         const part = (arrow, key) => {
             const [num, unit] = ServerUi.bytes(t[key]).split(' ');
-            return `<span class="tabular-nums"><span class="${arrow === '↓' ? 'arrow-down' : 'arrow-up'}">${arrow}</span> <strong class="font-semibold ${C.text}">${num}</strong> ${unit}</span>`;
+            return `<span class="tabular-nums">${ServerUi.ARROW[arrow]} <strong class="font-semibold ${C.text}">${num}</strong> ${unit}</span>`;
         };
         return `<span class="section-title">Total</span>${part('↓', 'sent_bytes')}${part('↑', 'received_bytes')}`
             + `<span class="card-since text-gray-600 dark:text-[#98a6ba]" title="${title}">${since}</span>`;
@@ -365,12 +368,14 @@ class ServerUi {
             pill: 'pill-bad hover:bg-red-200 dark:hover:bg-[#5c1a1a]',
             row: 'bg-red-50 dark:bg-[#2a1c24]',
             title: 'Old config',
+            tip: 'tip-bad',
         },
         maybe_blocked: {
             label: 'Maybe blocked',
             pill: 'bg-orange-100 text-orange-800 hover:bg-orange-200 dark:bg-[#431407] dark:text-[#fdba74] dark:hover:bg-[#5c1d0a]',
             row: 'bg-orange-50 dark:bg-[#29221e]',
             title: 'Maybe blocked',
+            tip: 'text-orange-800 dark:text-[#fdba74]',
         },
     };
 

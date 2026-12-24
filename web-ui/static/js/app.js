@@ -813,7 +813,7 @@ class AmneziaApp {
         if (this.recentActivity.length && event.seq <= this.recentActivity[0].seq) return;
         this.recentActivity.unshift(event);
         if (this.recentActivity.length > 1000) this.recentActivity.length = 1000;
-        if (window.ModalUi.FOOT_EVENTS[event.event]) this.refreshVerdicts();
+        if (window.ModalUi.FOOT_EVENTS.has(event.event)) this.refreshVerdicts();
     }
 
     // The lines /status reports now, as the ring tells them: a health.problem with no
@@ -843,22 +843,16 @@ class AmneziaApp {
     serverFootHtml(serverId) {
         const events = this.recentActivity.filter((e) => e.server_id === serverId);
         if (!events.length) return '';
-        const alert = events.find((e) => window.ModalUi.FOOT_EVENTS[e.event]);
-        return this.footPartHtml(events[0], 'foot-last', true)
+        const alert = events.find((e) => window.ModalUi.FOOT_EVENTS.has(e.event));
+        return this.footPartHtml(events[0], 'foot-last')
             + (alert && alert !== events[0] ? this.footPartHtml(alert, 'foot-alert') : '');
     }
 
-    // One event on that line: its mark, the time (the day too when not today), its words.
-    footPartHtml(e, cls, full = false) {
-        const S = window.ServerUi;
-        const { level, icon, words, detail } = this.cardEventText(e);
-        const mark = level ? `<span class="${S.VMARK[level]}">${S.GLYPH[level]}</span>`
-            : `<span class="${e.event === 'client.online' ? 'text-green-700 dark:text-[#4ade80]' : 'text-gray-600 dark:text-[#98a6ba]'}">${window.Ui.icon(icon, 'w-3 h-3')}</span>`;
-        const at = new Date(e.ts);
-        const when = at.toDateString() === new Date().toDateString()
-            ? window.ModalUi.clock(at).slice(0, 5) : S.stamp(at.getTime() / 1000);
-        return `<span class="${cls}">${mark}<span class="flex-none tabular-nums text-gray-600 dark:text-[#98a6ba]">${when}</span>`
-            + `<span class="min-w-0 truncate">${words}${full && detail ? `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${detail}</span>` : ''}</span></span>`;
+    // One event on that line, as Activity says it (activityLine).
+    footPartHtml(e, cls) {
+        const { badge, when, words } = this.activityLine(e);
+        return `<span class="${cls}">${badge}<span class="flex-none tabular-nums text-gray-600 dark:text-[#98a6ba]">${when}</span>`
+            + `<span class="min-w-0 truncate">${words}</span></span>`;
     }
 
     // A card's verdict (its border and mark) and foot, in place: telemetry may bring a

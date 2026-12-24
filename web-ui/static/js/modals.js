@@ -5,20 +5,17 @@
 // Methods of AmneziaApp, installed onto its prototype at the bottom of this file
 // (like forms.js), so `this` is the app. Every interpolated value is escaped.
 class ModalUi {
-    // The Activity dialog's filters: an event's `kind` and its label.
-    // The events a card's foot shows (AmneziaApp.serverFootHtml), lan-dash's alerts and
-    // clears, with their verdict.
-    static FOOT_EVENTS = {
-        'client.old_config': 'bad', 'client.maybe_blocked': 'warn', 'client.recovered': 'ok',
-        'health.problem': 'bad', 'health.clear': 'ok', 'egress.change': 'warn',
-    };
+    // The alerts and clears: a card's foot keeps the last one in sight (AmneziaApp.serverFootHtml).
+    static FOOT_EVENTS = new Set(['client.old_config', 'client.maybe_blocked', 'client.recovered',
+        'health.problem', 'health.clear', 'egress.change']);
 
     // Health also lists the alerts the contract calls *session*: a client's old config or
     // maybe blocked, and its recovery.
     static isOfKind(e, kind) {
-        return e.kind === kind || (kind === 'health' && e.event in ModalUi.FOOT_EVENTS);
+        return e.kind === kind || (kind === 'health' && ModalUi.FOOT_EVENTS.has(e.event));
     }
 
+    // The Activity dialog's filters: an event's `kind` and its label.
     static ACTIVITY_KINDS = [['all', 'All'], ['change', 'Changes'], ['session', 'Sessions'], ['health', 'Health'], ['auth', 'Sign-ins']];
 
     // The code box every view uses: a well, following the theme like the rest of the page.
@@ -607,6 +604,7 @@ class ModalUi {
             .map((r) => ({ name: r.client.name, d: r.down[i] || 0, u: r.up[i] || 0 }))
             .filter((r) => r.d + r.u > 0.0005)
             .sort((a, b) => b.d + b.u - (a.d + a.u));
+        const arrow = window.ServerUi.ARROW;
         // In the page tooltip's look (.tip): the time its head, the values bold.
         tip.innerHTML = `
             <div class="tip min-w-[12.5rem]">
@@ -616,7 +614,7 @@ class ModalUi {
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.uKey}"></span><strong class="font-semibold tabular-nums">${rate(uv || 0)}</strong><span class="opacity-70">upload</span></div>`}
                 ${!sel && per.length ? `<div class="my-1.5 border-t border-current opacity-20"></div>
                 <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
-                    ${per.map((r) => `<span class="truncate">${safe(r.name)}</span><strong class="text-right font-semibold">↓ ${rateNum(r.d)}</strong><strong class="text-right font-semibold">↑ ${rateNum(r.u)}</strong>`).join('')}
+                    ${per.map((r) => `<span class="truncate">${safe(r.name)}</span><strong class="text-right font-semibold">${arrow['↓']} ${rateNum(r.d)}</strong><strong class="text-right font-semibold">${arrow['↑']} ${rateNum(r.u)}</strong>`).join('')}
                 </div>` : ''}
             </div>`;
         dotDown.hidden = dotUp.hidden = noData;
@@ -796,9 +794,8 @@ class ModalUi {
 
     // [icon, badge tone, title, detail] for one event; every value escaped. Traffic is
     // flipped to the device's side as everywhere on the page: ↓ is what the server sent.
-    // `onCard`: without the server's name and where a client is.
     /** @this {AmneziaApp} */
-    activityText(e, onCard = false) {
+    activityText(e) {
         const safe = (v) => this.escapeHtml(v ?? '');
         const d = e.detail || {};
         const tones = {
@@ -814,7 +811,7 @@ class ModalUi {
         const client = e.client ? `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client)}</span>` : 'a client';
         const mono = (v) => `<span class="font-mono">${safe(v)}</span>`;
         const muted = (v) => `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${safe(v)}</span>`;
-        const onServer = e.server && !onCard ? muted(e.server) : '';
+        const onServer = e.server ? muted(e.server) : '';
         const value = (v) => {
             if (v === true) return 'on';
             if (v === false) return 'off';
@@ -827,7 +824,7 @@ class ModalUi {
             ? `${safe(c.field)} ${mono(value(c.old))} → ${mono(value(c.new))}` : safe(c.field)).join(' · ');
         const duration = (s) => (s < 60 ? `${Math.max(0, Math.round(s))} s` : window.ServerUi.uptime(s));
         const bytes = window.ServerUi.bytes;
-        const where = d.endpoint && !onCard ? `${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}${d.country ? ` ${safe(d.country)}` : ''}` : '';
+        const where = d.endpoint ? `${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}${d.country ? ` ${safe(d.country)}` : ''}` : '';
         const from = where ? `from ${where} · ` : '';
         const count = (n, noun) => `${Number(n) || 0} ${noun}${Number(n) === 1 ? '' : 's'}`;
         const table = {
@@ -872,36 +869,18 @@ class ModalUi {
         return [icon, tone, title, detail];
     }
 
-    // An event as a card's last line says it: `level` for one of FOOT_EVENTS (else null) and
-    // `icon`, the words and a detail, without the server's name (the card is its own); every
-    // value escaped.
+    // An event for a card's last line and its tip: what its row in Activity shows, word for
+    // word, on one line, its badge smaller; the time with the day when it is not today's.
     /** @this {AmneziaApp} */
-    cardEventText(e) {
-        const safe = (v) => this.escapeHtml(v ?? '');
-        const d = e.detail || {};
-        const [icon, , title, detail = ''] = this.activityText(e, true);
-        const client = `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client || 'a client')}</span>`;
-        const ip = (v) => (typeof v === 'string' && v ? window.ServerUi.addr(v, safe) : 'none');
-        const name = `${e.server}: `;
-        const problem = safe(String(d.problem ?? '').startsWith(name) ? d.problem.slice(name.length) : d.problem);
-        const own = {
-            'server.create': 'Server created',
-            'server.start': 'Server started',
-            'server.stop': 'Server stopped',
-            'server.rename': 'Server renamed',
-            'server.transport': 'Transport parameters changed',
-            'server.networking': 'Networking changed',
-            'server.endpoint': 'Endpoint host changed',
-            'client.old_config': `${client} is trying with an old config`,
-            'client.maybe_blocked': `${client} may be blocked`,
-            'client.recovered': `${client} connects again`,
-            'health.problem': problem,
-            'health.clear': `cleared: ${problem}`,
-            'egress.change': `egress ${ip(d.old)} → ${ip(d.new)}`,
-        }[e.event];
-        const said = e.kind === 'health'; // its words are the whole of it
-        const place = e.event === 'client.online' && d.endpoint ? `from ${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}` : '';
-        return { level: ModalUi.FOOT_EVENTS[e.event] || null, icon, words: own || title, detail: said ? '' : place || detail };
+    activityLine(e) {
+        const [icon, tone, title, detail] = this.activityText(e);
+        const at = new Date(e.ts);
+        const day = at.toDateString() === new Date().toDateString() ? '' : `${at.getDate()} ${window.ServerUi.MONTHS[at.getMonth()]} `;
+        return {
+            badge: `<span class="event-badge ${tone}">${window.Ui.icon(icon, 'w-2.5 h-2.5')}</span>`,
+            when: `${day}${ModalUi.clock(at)}`,
+            words: `${title}${detail ? `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${detail}</span>` : ''}`,
+        };
     }
 
     // The server's .conf as the panel generated it. It holds the server's private key.

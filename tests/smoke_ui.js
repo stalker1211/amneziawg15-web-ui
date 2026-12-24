@@ -793,8 +793,38 @@ function check(label, condition, detail) {
         return out;
     });
     check('a card\'s last line: the newest event, the last alert beside it, once when they are one, nothing without',
-        /<b>phone<\/b> came online · from .*198\.51\.100\.7:5000$/.test(line.both.last) && /\d\d:\d\d\s?the daemon has 1 peer, the panel 2$/.test(line.both.alert)
+        /<b>phone<\/b> came online · .* · from .*198\.51\.100\.7:5000 NL$/.test(line.both.last) && /Health check failing · .*: the daemon has 1 peer, the panel 2$/.test(line.both.alert)
             && /the daemon has 1 peer/.test(line.one.last) && line.one.alert === null && line.none.last === null && !line.none.tall, line);
+
+    // The card's last line and its tip repeat Activity: the same time, words and icon, for every
+    // event of the server the log has.
+    const said = await page.evaluate(() => {
+        const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.replace(/\s+/g, ' ').trim(); };
+        const icon = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.querySelector('svg').innerHTML; };
+        const differ = [];
+        let events = 0;
+        for (const s of amneziaApp.lastServers) {
+            const own = amneziaApp.recentActivity.filter((e) => e.server_id === s.id);
+            const el = document.createElement('div');
+            el.innerHTML = amneziaApp.eventsTip({ dataset: { foot: s.id } });
+            const tipRows = [...el.querySelectorAll('tr')];
+            own.forEach((e, i) => {
+                events += 1;
+                const row = document.createElement('ol');
+                row.innerHTML = amneziaApp.activityRowHtml(e, new Date(e.ts));
+                const [title, detail = ''] = [...row.querySelectorAll('p')].map((p) => text(p.innerHTML));
+                const clock = row.querySelector('time').textContent;
+                const line = amneziaApp.footPartHtml(e, 'foot-last');
+                const words = detail ? `${title} · ${detail}` : title;
+                if (!text(line).endsWith(`${clock}${words}`) || icon(line) !== icon(row.innerHTML)) differ.push(text(line));
+                if (i >= 7) return;
+                const cells = [...tipRows[i].cells].map((td) => text(td.innerHTML));
+                if (!cells[1].endsWith(clock) || cells[2] !== words || icon(tipRows[i].innerHTML) !== icon(row.innerHTML)) differ.push(cells.join('|'));
+            });
+        }
+        return { events, differ };
+    });
+    check('a card\'s last line and its tip say each event as Activity does', said.differ.length === 0, said);
 
     // The last handshake's symbol: joined and green to 180 s, joined and yellow to 300, apart after.
     const seen = await page.evaluate(() => {
@@ -889,10 +919,25 @@ function check(label, condition, detail) {
             clients: document.querySelector('[data-tip="clients"]'), traffic: document.querySelector('[data-tip="traffic"]'), events: card.querySelector('.card-foot') })) {
             out.others[key] = el && el.getClientRects().length ? await show(el) : 'not here';
         }
+        // Their colours: the arrows, the handshake's symbol as in the row.
+        const { ServerUi } = window;
+        const el = document.createElement('div');
+        el.className = 'tip';
+        document.body.append(el);
+        const colour = (sel, prop) => { const hit = el.querySelector(sel); return hit ? getComputedStyle(hit)[prop] : ''; };
+        const hs = row.querySelector('[data-tip="handshake"]');
+        el.innerHTML = amneziaApp.handshakeTip(hs);
+        out.symbol = !!el.querySelector('.tip-hs svg') && el.querySelector('.tip-hs').dataset.level === ServerUi.handshakeLevel(server.traffic[online.id].latest_handshake_seconds);
+        el.innerHTML = amneziaApp.trafficTip();
+        out.arrows = new Set(['.arrow-down', '.arrow-up', 'td:nth-child(2)'].map((sel) => colour(sel, 'color'))).size;
+        out.numbers = el.querySelectorAll('td.num').length;
+        el.remove();
         amneziaApp.getJson = real;
         document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 2, clientY: 2 }));
         return out;
     });
+    check('the tips\' colours: ↓ and ↑ their own, the handshake\'s symbol',
+        tips.skipped || (tips.symbol && tips.arrows === 3 && tips.numbers >= 2), tips);
     check('the tips: a client\'s and a server\'s with the last 24 hours, asked for once; every other with its head',
         tips.skipped || (tips.client?.head.startsWith(tips.clientName) && tips.client.graph === 2 && / in 24 h| since /.test(tips.client.text)
             && tips.server?.head.startsWith(tips.serverName) && tips.server.graph === 1 && tips.asked === 1
