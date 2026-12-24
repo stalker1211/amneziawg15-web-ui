@@ -251,7 +251,7 @@ class ServerUi {
                 <div class="card-name">
                     <span data-mark="${id}" data-tip="server" data-server="${id}" class="${mark.className}" title="${safe(mark.title)}">${mark.text}</span>
                     <h3 class="min-w-0 flex"><button type="button" class="name-link text-[15px] text-gray-900 dark:text-[#f1f5f9] truncate"
-                        data-action="server-settings" data-server="${id}" data-name="${id}" data-tip="server" title="${safe(server.name)}">${safe(server.name)}</button></h3>
+                        data-action="server-settings" data-server="${id}" data-name="${id}" data-tip="server" data-tap="settings" title="${safe(server.name)}">${safe(server.name)}</button></h3>
                     <span class="flex-none inline-flex items-center gap-1.5 text-[13px] text-gray-700 dark:text-[#bac5d4]"><span class="w-2 h-2 rounded-full flex-none ${dot}"></span>${running ? 'Running' : 'Stopped'}</span>
                 </div>
                 <p class="card-facts text-gray-700 dark:text-[#bac5d4] ${dim}">${facts}</p>
@@ -263,7 +263,7 @@ class ServerUi {
                 </div>
             </div>${band}
             <div id="clients-${id}" class="border-t border-gray-300 dark:border-[#334155] ${dim}">${renderServerClients(server.id, server.clients || [])}</div>
-            <button type="button" data-action="server-activity" data-server="${id}" data-foot="${id}" data-tip="events" title="Last events"
+            <button type="button" data-action="server-activity" data-server="${id}" data-foot="${id}" data-tip="events" data-tap="Activity" title="Last events"
                 class="card-foot w-full flex items-center gap-1.5 rounded-b-xl border-t border-gray-300 dark:border-[#334155] text-left text-xs text-gray-700 dark:text-[#bac5d4] hover:bg-gray-100 dark:hover:bg-[#273449]">${foot}</button>
         </article>`;
     }
@@ -398,7 +398,7 @@ class ServerUi {
             verdict: diagnosis ? verdict : '',
             diagnosis: diagnosis
                 ? `<button type="button" class="pill flex-none ${diagnosis.pill}" data-action="client-diagnosis"
-                       data-server="${safe(server.id)}" data-client="${safe(client.id)}" data-tip="diagnosis" title="${diagnosis.title}">${window.Ui.icon('alert', 'w-3 h-3')}${diagnosis.label}</button>`
+                       data-server="${safe(server.id)}" data-client="${safe(client.id)}" data-tip="diagnosis" data-tap="evidence" title="${diagnosis.title}">${window.Ui.icon('alert', 'w-3 h-3')}${diagnosis.label}</button>`
                 : '',
             dotClass: `w-2 h-2 rounded-full flex-none ${suspended ? 'bg-amber-500'
                 : on ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]'}`,
@@ -453,14 +453,14 @@ class ServerUi {
         const reimportPill = client.config_outdated
             ? `<button type="button" class="pill flex-none bg-rose-100 text-rose-800 hover:bg-rose-200 dark:bg-[#4c0519] dark:text-[#fda4af] dark:hover:bg-[#6b0f2a]"
                    data-action="client-qr" data-server="${sid}" data-client="${cid}" aria-label="Re-import"
-                   data-tip="reimport" title="To re-import">${icon('refresh', 'w-3 h-3')}<span class="pill-word">Re-import</span></button>`
+                   data-tip="reimport" data-tap="QR code" title="To re-import">${icon('refresh', 'w-3 h-3')}<span class="pill-word">Re-import</span></button>`
             : '';
 
         return `
         <li class="${cells.rowClass}" data-client-id="${cid}">
             <div class="cl-name ${dim}">
                 <span data-cell="dot" data-tip="client" class="${cells.dotClass}" title="${cells.dotTitle}"></span>
-                <button type="button" class="name-link text-[14px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" data-tip="client" title="${safe(client.name)}">${safe(client.name)}</button>
+                <button type="button" class="name-link text-[14px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" data-tip="client" data-tap="settings" title="${safe(client.name)}">${safe(client.name)}</button>
                 <span class="text-xs ${ServerUi.addrClass(client.client_ip)}">${safe(client.client_ip)}</span>
             </div>
             <div class="cl-from text-gray-700 dark:text-[#bac5d4]"><span data-cell="place" class="min-w-0 truncate ${dim}">${cells.place}</span>${reimportPill}</div>

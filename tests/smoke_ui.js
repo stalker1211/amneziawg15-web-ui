@@ -943,6 +943,104 @@ function check(label, condition, detail) {
             && tips.server?.head.startsWith(tips.serverName) && tips.server.graph === 1 && tips.asked === 1
             && Object.values(tips.others).every((t) => t === 'not here' || (t?.head && !/undefined|NaN|null/.test(t.text)))), tips);
 
+    {
+        // A finger, on a page of its own at an iPad's size: a name, a verdict's pill and a card's
+        // last line show their tip on the first tap, which says what the second does; any other
+        // control acts at once, and so do a mouse and a keyboard.
+        const pad = await browser.newPage();
+        await pad.authenticate({ username: USER, password: PASS });
+        pad.on('pageerror', (e) => pageErrors.push(e.message));
+        await pad.setViewport({ width: 820, height: 1180, hasTouch: true });
+        await pad.goto(BASE + '/', { waitUntil: 'load', timeout: 60000 });
+        await pad.waitForFunction(() => document.querySelector('.card-foot .foot-last') && document.querySelector('li[data-client-id]'), { timeout: 15000 });
+        const spot = (selector) => pad.evaluate((sel) => {
+            const el = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length);
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: r.left + Math.min(r.width / 2, 30), y: r.top + r.height / 2 };
+        }, selector);
+        const seenAfter = async (act) => {
+            await act();
+            await wait(350);
+            return pad.evaluate(() => {
+                const tip = document.getElementById('tip');
+                const open = (id) => !document.getElementById(id).hidden;
+                return { tip: tip.hidden ? '' : tip.querySelector('.tip-head').textContent.trim(), next: tip.hidden ? '' : tip.querySelector('.tip-next')?.textContent || '',
+                    open: [open('drawerRoot') && 'drawer', open('dialogRoot') && 'dialog', open('menu') && 'menu'].filter(Boolean).join() };
+            });
+        };
+        const shut = async () => {
+            await pad.evaluate(() => { window.Ui.closeDrawer(); window.Ui.closeDialog(false); window.Ui.closeMenu(); });
+            await wait(350);
+        };
+        const tapAt = (at) => pad.touchscreen.tap(at.x, at.y);
+        const twice = {};
+        for (const [key, selector, next, opens] of [
+            ['server', 'h3 .name-link', 'settings', 'drawer'], ['client', 'li .name-link', 'settings', 'drawer'],
+            ['diagnosis', '[data-action="client-diagnosis"][data-tip]', 'evidence', 'dialog'], ['reimport', '[data-tip="reimport"]', 'QR code', 'dialog'],
+            ['line', '.card-foot', 'Activity', 'dialog'], ['address in the line', '.card-foot [data-tip="addr"]', 'Activity', 'dialog']]) {
+            await wait(400); // the scroll of the one before is over
+            const at = await spot(selector);
+            if (!at) { twice[key] = 'not here'; continue; }
+            await wait(100);
+            const first = await seenAfter(() => tapAt(at));
+            const second = await seenAfter(() => tapAt(at));
+            twice[key] = first.tip && first.next === `tap again: ${next}` && !first.open && !second.tip && second.open === opens ? 'ok' : { first, second };
+            await shut();
+        }
+        check('a touch: a name, a pill and the last line show their tip first, then act; an address in the line is the line\'s',
+            Object.values(twice).every((v) => v === 'ok' || v === 'not here') && [twice.server, twice.client, twice.line].every((v) => v === 'ok'), twice);
+
+        const once = {};
+        const name = 'li .name-link';
+        const qr = await spot('li [data-action="client-qr"].btn');
+        await wait(100);
+        once.qr = (await seenAfter(() => tapAt(qr))).open === 'dialog';
+        await shut();
+        const dots = await spot('li [data-action="client-menu"]');
+        await wait(100);
+        once.menu = (await seenAfter(() => tapAt(dots))).open === 'menu';
+        const beside = await pad.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.left + 10, y: r.top + r.height / 2 }; }, name);
+        const overMenu = await seenAfter(() => tapAt(beside)); // the menu goes, the tip shows
+        once.menuGoes = !overMenu.open && !!overMenu.next;
+        const away2 = await seenAfter(() => pad.touchscreen.tap(4, 600));
+        once.elsewhere = !away2.tip && !away2.open;
+        await pad.evaluate(() => { window.__probed = 0; amneziaApp.probeServerEgressIp = () => { window.__probed += 1; }; });
+        const again = await spot('[data-action="probe-egress"]');
+        await wait(100);
+        const probed = await seenAfter(() => tapAt(again));
+        once.refresh = !probed.tip && await pad.evaluate(() => window.__probed === 1);
+        // A finger that scrolls from a name neither opens it nor leaves a tip.
+        const from = await spot(name);
+        await wait(100);
+        const dragged = await seenAfter(async () => {
+            const finger = await pad.touchscreen.touchStart(from.x, from.y);
+            for (let i = 1; i <= 6; i += 1) { await finger.move(from.x, from.y - i * 25); await wait(16); }
+            await finger.end();
+        });
+        once.scroll = !dragged.tip && !dragged.open;
+        await wait(400);
+        // After a touch, a mouse's click and Enter still act at once, and a mouse's tip has no hint.
+        const at = await spot(name);
+        await wait(100);
+        await tapAt(at);
+        await pad.mouse.move(at.x + 3, at.y);
+        await wait(600);
+        const rested = await seenAfter(() => pad.mouse.move(at.x + 4, at.y));
+        once.mouseTip = !!rested.tip && !rested.next;
+        once.mouse = (await seenAfter(() => pad.mouse.click(at.x + 4, at.y))).open === 'drawer';
+        await shut();
+        const foot = await spot('.card-foot');
+        await wait(100);
+        await tapAt(foot);
+        await pad.focus(name);
+        once.keyboard = (await seenAfter(() => pad.keyboard.press('Enter'))).open === 'drawer';
+        await shut();
+        check('a touch: QR, ⋯ and ↻ act at once, a scroll from a name does nothing; a mouse and Enter act at once', Object.values(once).every(Boolean), once);
+        await pad.close();
+    }
+
     // A stopped server: a Start button, its clients folded until their line is pressed.
     const stopped = await page.evaluate(() => {
         const was = amneziaApp.lastServers;

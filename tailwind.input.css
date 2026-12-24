@@ -162,6 +162,9 @@
     .tip-warn { @apply text-amber-700 dark:text-[#fbbf24]; }
     .tip-bad { @apply text-red-700 dark:text-[#f87171]; }
     .tip-head > .sw { margin-right: 6px; }
+    /* What a second tap does; a quick one must not zoom the page. */
+    .tip-next { @apply mt-1 text-gray-600 dark:text-[#98a6ba]; }
+    [data-tap] { touch-action: manipulation; }
     /* The last 24 hours; its height kept while they load, so the tip does not jump. */
     .tip-day { width: 220px; margin-top: 6px; }
     .tip-narrow { max-width: 220px; overflow-wrap: anywhere; } /* a client's and a server's: a long name, place or IPv6 wraps */

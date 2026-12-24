@@ -266,7 +266,9 @@ const Ui = (() => {
     // shows the focused element's title over it (under it at the top of the window).
     // A touch (no hover on a phone or an iPad; lan-dash's rule): the first tap on a piece
     // of information with a title shows its tip over it; a tap on it again, a tap elsewhere
-    // or a scroll hides it. A control (a button, a switch, a field) acts at once, no tip.
+    // or a scroll hides it. A control (a button, a switch, a field) acts at once, no tip; one
+    // with data-tap (a name, a verdict's pill, a card's last line) shows its tip first, whose
+    // last line says what a second tap does (data-tap's words), and acts on that one.
     // An element naming a tip in data-tip (registerTip; tips.js) shows that tip's HTML; its
     // title stays the plain words. A plain title gets the same look: its first line the bold
     // head, each "\n" a line.
@@ -281,6 +283,9 @@ const Ui = (() => {
     let aside = []; // its ancestors whose titles wait meanwhile
     /** @type {HTMLElement | null} */
     let quiet = null; // pressed with the mouse: no tip for it until the pointer leaves it
+    let touching = false; // the last press was a finger's (or a pencil's), not a mouse's
+    /** @type {HTMLElement | null} */
+    let tapShown = null; // the element whose tip a tap had shown when that press began
     let returning = false; // focus going back to the control that opened a view
     let tipTimer = 0;
     let tipCheck = 0;
@@ -310,6 +315,7 @@ const Ui = (() => {
         const [head, ...lines] = text.split('\n').map(esc);
         tipBox().innerHTML = tipFns[el.dataset?.tip || '']?.(el)
             || `<div class="tip-head"><strong>${head}</strong></div>${lines.map((line) => `<div class="tip-line">${line}</div>`).join('')}`;
+        if (heldBy === 'tap' && el.dataset?.tap) tipBox().insertAdjacentHTML('beforeend', `<div class="tip-next">tap again: ${esc(el.dataset.tap)}</div>`);
     }
 
     // The nearest element with a title, from the one under the pointer (an SVG's
@@ -426,18 +432,32 @@ const Ui = (() => {
     // the pointer leaves it. A tap on information shows its tip instead (above).
     document.addEventListener('pointerdown', (e) => {
         const target = /** @type {HTMLElement} */ (e.target);
-        if (e.pointerType === 'mouse') {
+        touching = e.pointerType !== 'mouse';
+        tapShown = heldBy === 'tap' && !tipBox().hidden ? held : null;
+        if (!touching) {
             hideTip();
             quiet = titleOf(target);
             return;
         }
         const el = target.closest?.(TAP_CONTROL) ? null : titleOf(target);
-        const again = el && el === held && heldBy === 'tap' && !tipBox().hidden;
+        const again = el && el === tapShown;
         untitle();
         if (!el || again || menuOpen()) return;
         hold(el, 'tap');
         showFocusTip();
     }, { passive: true });
+    // The first tap on a control with data-tap: its tip instead of its action. At the click, so
+    // a scroll that starts on one does neither. A mouse's click and a keyboard's (detail 0) act.
+    window.addEventListener('click', (e) => {
+        if (!touching || e.detail === 0) return;
+        const el = /** @type {HTMLElement | null} */ (/** @type {Element} */ (e.target).closest?.('[data-tap]'));
+        if (!el || el === tapShown) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeMenu();
+        hold(el, 'tap');
+        showFocusTip();
+    }, true);
     document.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget) untitle(); });
     document.addEventListener('focusin', (e) => {
         const el = /** @type {HTMLElement} */ (e.target);
