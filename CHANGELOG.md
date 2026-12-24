@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## Version 2.13.2 (2026-12-24)
+
+### Touch
+- **On an iPad or a phone, a tap shows the tip first.** A server's or client's name, the
+  Old config, Maybe blocked and Re-import pills and a card's last line show their tip on the
+  first tap, which says what a second one does ("tap again: settings"). Buttons, icons,
+  switches and ↻ still act at once, and so do a mouse and a keyboard.
+- **A form opens without the cursor in a field**, so an iPad shows its keyboard bar only once
+  you tap one. Tab goes to the first control.
+
+### Tips
+- **Colour where it means something**: ↓ and ↑ as in the graphs, a warning's and a failure's
+  words, and the handshake's own symbol in its tip.
+- **To re-import** lists only changes that are in the client's config. It also named NAT and
+  LAN changes, and a new public IP where clients dial an endpoint host.
+
+### The main page
+- **A card's last line and its tip repeat Activity**: the same icon, words and time.
+
+### Fixes
+- A slow scheduled egress check no longer replaces the result of a newer one, such as the one
+  after a NAT change.
+- A scheduled IP check no longer redraws the page over a name being edited.
+
 ## Version 2.13.1 (2026-12-24)
 
 ### The main page

@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.13.1**
+Current version: **2.13.2**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -48,6 +48,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
 - Panel settings (sign-in, log levels, GeoIP and its provider, IP checks) in **⚙**; any can be pinned by a variable
 - Every Internet address: its flag, place and owner on hover or tap
+- On a touch screen, a first tap on a name, a warning or a card's last line explains it, a second opens it
 - No CDN, dark theme, phone width
 
 ## 🩺 Connection analyzer (experimental)
