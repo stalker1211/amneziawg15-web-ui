@@ -39,6 +39,7 @@ from core.settings import Access, Settings
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
 from routes.system import register_system_routes, render_page
+from services.activity import utc_stamp
 from services.amnezia_manager import AmneziaManager
 from services.history import TrafficHistory
 from services.netinfo import NetInfo
@@ -115,6 +116,9 @@ class DemoNetInfo(NetInfo):
         if source_ip not in self.egress:
             raise RuntimeError(f"no route to the internet from {source_ip}")
         return self.egress[source_ip], service
+
+
+LATE = "MacBook"  # online with a late handshake (its symbol is yellow)
 
 
 class DemoManager(AmneziaManager):
@@ -209,7 +213,8 @@ class DemoManager(AmneziaManager):
                 peer = self.peers.get(client["client_public_key"])
                 if peer and now - peer["handshake_at"] < 300:  # online: keep it chatty, each at its own pace
                     spread = sum(map(ord, client["client_public_key"])) % 97
-                    peer["handshake_at"] = now - ((int(now) + spread) % 110 + 1)
+                    late = client["name"] == LATE  # idle: its last session is over, not yet offline
+                    peer["handshake_at"] = now - (185 + int(now) % 100 if late else (int(now) + spread) % 110 + 1)
                     # The invented day (DAYS) goes on live, each device at its own rate over
                     # the time since the last reading, so the charts carry on from the seeded
                     # history; a keepalive trickle in its quiet hours. tx is the device's download.
@@ -217,7 +222,7 @@ class DemoManager(AmneziaManager):
                     peer["read_at"] = now
                     day = DAYS.get(client["name"])
                     rng = self._live_rngs.setdefault(client["name"], random.Random(client["name"] + "/live"))
-                    state, down, up = day(_hour(now), rng, elapsed / 60, 0) if day else OFFLINE
+                    state, down, up = day(_hour(now), rng, elapsed / 60, 0) if day and not late else OFFLINE
                     if state != "o":
                         down, up = 0.004, 0.002
                     peer["tx"] += int(down * 1e6 / 8 * elapsed)
@@ -380,6 +385,43 @@ def seed_activity(manager, home, travel, clients):
     record("auth", "auth.fail", detail={"address": "198.51.100.200", "user": "root", "count": 1})
     record("change", "settings.save", detail={"changes": [{"field": "log_level", "old": "INFO", "new": "WARNING"}]})
     record("change", "access.change", detail={"user_changed": False})
+    online = {"iPhone": 12, "MacBook": 65, "Pixel": 42, "Grandma living room tablet": 190}  # minutes
+    for name in online:
+        endpoint = manager.peers[clients[name]["client_public_key"]]["endpoint"]
+        country = manager.netinfo.lookup_geoip(manager.endpoint_ip(endpoint))[1]
+        record("session", "client.online", server=travel if name == "Pixel" else home, client=clients[name],
+               detail={"endpoint": endpoint, "country": country})  # fmt: skip
+    redate(manager, online)
+    clients["MacBook"]["config_issued_at"] = time.time() - 920 * 60  # just before its Jc was edited
+
+
+def redate(manager, online):
+    """The seeded events, all recorded at start, over the last days (minutes ago), and the
+    sessions of who is online from the same times."""
+    ages = {
+        **{("client.online", name): ago for name, ago in online.items()},
+        ("client.maybe_blocked", "Tablet"): 24, ("egress.change", "Home NL"): 214, ("health.clear", "Travel 443"): 296,
+        ("health.problem", "Travel 443"): 299, ("server.start", "Travel 443"): 300, ("client.old_config", "Galaxy"): 369,
+        ("client.recovered", "Pixel"): 400, ("access.change", None): 640, ("settings.save", None): 642,
+        ("auth.fail", None): 700, ("client.params", "MacBook"): 905, ("client.suspend", "Router"): 1510,
+        ("client.offline", "iPad"): 4441, ("server.start", "Home NL"): 4560,
+    }  # fmt: skip
+    activity, now = manager.activity, time.time()
+    with activity._lock:
+        dated = {}  # one of a kind: the live loop may have seen the clients come online meanwhile
+        for i, item in enumerate(reversed(activity._ring)):
+            ago = ages.get((item["event"], item["client"] or item["server"]), 5000 + 90 * i)
+            key = (item["event"], item["client_id"] or item["server_id"], str(item["detail"].get("address")))
+            dated.setdefault(key, (ago, item))
+        activity._ring.clear()
+        for seq, (ago, item) in enumerate(sorted(dated.values(), key=lambda x: -x[0]), 1):
+            activity._ring.append({**item, "seq": seq, "ts": utc_stamp(now - ago * 60)})
+        activity._seq = len(activity._ring)
+    manager.sessions._clients = {
+        client["id"]: {"rx": None, "tx": None, "session": {"since": now - online[client["name"]] * 60, "last_at": now,
+                                                           "received": 0, "sent": 0} if client["name"] in online else None}
+        for server in manager.config["servers"] for client in server["clients"]
+    }  # fmt: skip
 
 
 # --- an invented day of traffic, for the history ---------------------------------------

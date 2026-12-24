@@ -39,6 +39,7 @@ ALLOWED_UNPAIRED = THEME_NEUTRAL
 
 # The components in tailwind.input.css follow the same rule, per CSS rule: white text
 # on the purple and red buttons reads the same in both themes.
+SERVER_UI = WEB_UI / "static" / "js" / "server-ui.js"
 COMPONENT_CSS = WEB_UI.parent / "tailwind.input.css"
 COMPONENT_UNPAIRED = {"text-white"}
 
@@ -95,6 +96,9 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         app = (WEB_UI / "static" / "js" / "app.js").read_text(encoding="utf-8")
         handled = set(re.findall(r"^\s+'([a-z-]+)': \(", app, re.MULTILINE))
         used = {a for path in MARKUP for a in re.findall(r'data-action="([a-z-]+)"', path.read_text(encoding="utf-8"))}
+        # A card's line draws its buttons from a list.
+        line = re.search(r"static LINE_ACTIONS = \[(.*?)\n    \];", SERVER_UI.read_text(encoding="utf-8"), re.DOTALL)[1]
+        used |= set(re.findall(r"\['([a-z-]+)'", line))
         self.assertTrue(used)
         self.assertEqual(sorted(used - handled), [])
         self.assertEqual(sorted(handled - used), [])

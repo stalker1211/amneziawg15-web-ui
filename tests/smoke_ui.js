@@ -160,6 +160,12 @@ function check(label, condition, detail) {
         return !!el && getComputedStyle(el).display !== 'none';
     }, id);
 
+    // A stopped server's clients are folded (2.13): shown here, so their rows are checked too.
+    await page.evaluate(() => {
+        amneziaApp.lastServers.filter((s) => s.status === 'stopped').forEach((s) => amneziaApp.unfolded.add(s.id));
+        amneziaApp.renderServers(amneziaApp.lastServers);
+    });
+
     for (const theme of ['light', 'dark']) {
         console.log(`\n[${theme}]`);
         await page.evaluate((t) => document.body.classList.toggle('dark', t === 'dark'), theme);
@@ -167,7 +173,7 @@ function check(label, condition, detail) {
         // Traffic (step 13): a band on running cards, a sparkline on online rows, the
         // dialog from the band and from ⋯, its ranges, readout, highlight and pin.
         check('a traffic band on running cards only, with a chart', await page.evaluate(() => amneziaApp.lastServers.every((s) => {
-            const band = document.querySelector(`article[data-server-id="${s.id}"] [data-action="server-traffic"]`);
+            const band = document.querySelector(`article[data-server-id="${s.id}"] .card-graph`);
             return s.status === 'running' ? !!band?.querySelector('[data-band-plot] svg path') : !band;
         })));
         // Beside it, the interface's totals since it came up (2.6): a size and a start time.
@@ -225,14 +231,13 @@ function check(label, condition, detail) {
             out.cleared = document.getElementById('trafficTip').hidden;
             window.Ui.closeDialog();
             out.closed = amneziaApp.trafficView === null;
-            amneziaApp.openServerMenu(server.id, document.querySelector(`[data-action="server-menu"][data-server="${server.id}"]`));
-            [...document.querySelectorAll('#menu button')].find((b) => /Traffic/.test(b.textContent))?.click();
+            document.querySelector(`.card-act[data-action="server-traffic"][data-server="${server.id}"]`).click();
             await wait(700);
-            out.fromMenu = amneziaApp.trafficView?.serverId === server.id && !!document.querySelector('#trafficPlot svg');
+            out.fromIcon = amneziaApp.trafficView?.serverId === server.id && !!document.querySelector('#trafficPlot svg');
             window.Ui.closeDialog();
             return out;
         });
-        check('the Traffic dialog: from the band, every range, the readout, highlight, pin and from ⋯',
+        check('the Traffic dialog: from the band, every range, the readout, highlight, pin and from the card\'s icon',
             Object.values(dialog).every((v) => (typeof v === 'object' ? Object.values(v).every(Boolean) : v)), dialog);
 
         // Why a client cannot connect (2.8): rows loaded with a verdict show its pill (the
@@ -367,7 +372,8 @@ function check(label, condition, detail) {
             for (const [kind] of window.ModalUi.ACTIVITY_KINDS.slice(1)) {
                 const button = document.querySelector(`#dialog [data-activity-kind="${kind}"]`);
                 button.click();
-                const want = ring.filter((e) => e.kind === kind).map((e) => e.seq);
+                const alerts = ['client.old_config', 'client.maybe_blocked', 'client.recovered']; // Health's too
+                const want = ring.filter((e) => e.kind === kind || (kind === 'health' && alerts.includes(e.event))).map((e) => e.seq);
                 // A kind may have no events here (the release checker's ring has no health).
                 kinds[kind] = JSON.stringify(seqsShown()) === JSON.stringify(want)
                     && button.getAttribute('aria-checked') === 'true';
@@ -397,11 +403,10 @@ function check(label, condition, detail) {
             out.closed = amneziaApp.activityView === null;
 
             ring = (await amneziaApp.getJson('/api/activity')).events;
-            amneziaApp.openServerMenu(server.id, document.querySelector(`[data-action="server-menu"][data-server="${server.id}"]`));
-            [...document.querySelectorAll('#menu button')].find((b) => /Activity/.test(b.textContent))?.click();
+            document.querySelector(`.card-act[data-action="server-activity"][data-server="${server.id}"]`).click();
             await wait(700);
             const mine = ring.filter((e) => e.server_id === server.id).map((e) => e.seq);
-            out.fromMenu = document.getElementById('activityServer').value === server.id && mine.length > 0
+            out.fromIcon = document.getElementById('activityServer').value === server.id && mine.length > 0
                 && JSON.stringify(seqsShown()) === JSON.stringify(mine);
             const select = document.getElementById('activityServer');
             select.value = '';
@@ -537,8 +542,22 @@ function check(label, condition, detail) {
                 amneziaApp.copyText = async (text) => { copied = text; };
                 document.querySelector('#qrModal [data-qr="copy-link"]')?.click();
                 amneziaApp.copyText = real;
-                return { shown, copied, clean };
+                // Show opens each text under its row, and Hide folds it again.
+                const folds = ['config', 'link'].every((what) => {
+                    const show = /** @type {HTMLElement} */ (document.querySelector(`#qrModal [data-qr="show-${what}"]`));
+                    const text = document.getElementById(what === 'config' ? 'configText' : 'vpnLinkText');
+                    const seen = [text.offsetHeight > 0];
+                    show.click();
+                    seen.push(text.offsetHeight > 0 && show.getAttribute('aria-expanded') === 'true');
+                    show.click();
+                    return !seen[0] && seen[1] && text.offsetHeight === 0;
+                });
+                // The buttons stand in columns: one left edge per kind.
+                const columns = ['show', 'copy', 'download'].every((act) =>
+                    new Set([...document.querySelectorAll(`#qrModal .give-${act}`)].map((b) => Math.round(b.getBoundingClientRect().left))).size === 1);
+                return { shown, copied, clean, folds, columns, config: document.getElementById('configText').textContent };
             }, id, clientId);
+            check(`${protocol} the QR dialog's rows: the buttons in columns, each text shown and folded`, link.folds && link.columns && link.config === link.clean);
             check(`${protocol} vpn:// link decodes to the clean config`, /^vpn:\/\/[\w-]+$/.test(link.shown)
                 && link.copied === link.shown
                 && Buffer.from(link.shown.slice(6), 'base64url').toString('utf8') === link.clean);
@@ -682,8 +701,8 @@ function check(label, condition, detail) {
     // The longest things a card holds stay inside its box, on both sides of each layout's edge.
     const spills = {};
     const rows = {}; // a client with a long name and place
-    const places = {}; // the egress's place in full on a desktop, its check in the tip
-    for (const width of [390, 719, 720, 744, 900, 1099, 1100]) {
+    const places = {}; // the egress's place in full
+    for (const width of [390, 719, 720, 744, 900, 999, 1000, 1069, 1129, 1130, 1280]) {
         await page.setViewport({ width, height: 1000 });
         await wait(150);
         spills[width] = await page.evaluate(() => {
@@ -713,31 +732,193 @@ function check(label, condition, detail) {
         });
         places[width] = await page.evaluate(() => {
             const city = document.querySelector('.card-city');
-            const age = document.querySelector('.card-checked');
-            return { place: city.scrollWidth <= city.clientWidth && /Arizona\. Checked .+ through ident\.me$/.test(city.title),
-                age: age.offsetWidth > 0 && /^IP checked 50 min ago$/.test(age.textContent) };
+            return city.scrollWidth <= city.clientWidth && city.title === 'United States / Scottsdale, Arizona';
         });
     }
     await page.evaluate(() => amneziaApp.loadServers());
     await page.setViewport({ width: 1280, height: 1000 });
     await wait(400);
-    check('the egress shows a long place in full; how long ago it was checked, where there is room',
-        Object.entries(places).every(([w, p]) => p.place && p.age === (Number(w) >= 720)), places);
-    check('a client\'s long place shows in full at every width, its long name too in the table\'s 44 px',
-        rows[1100].height === 44 && !rows[1100].name && Object.values(rows).every((r) => !r.place && r.over <= 0), rows);
+    check('the egress shows a long place in full at every width', Object.values(places).every(Boolean), places);
+    check('a client\'s long place shows in full, its long name too on a desktop; the table\'s rows are 44 px from 1000 px',
+        [1000, 1069, 1130, 1280].every((w) => rows[w].height === 44) && rows[999].height > 44 && !rows[1130].name
+            && Object.entries(rows).every(([w, r]) => r.over <= 0 && (!r.place || (Number(w) >= 1000 && Number(w) < 1130))), rows);
+    // The table at its narrowest: a row to re-import keeps its address, the pill its icon.
+    await page.setViewport({ width: 1000, height: 1000 });
+    const tight = await page.evaluate(() => {
+        const server = { id: 's', status: 'running' };
+        const list = document.getElementById('serversList');
+        list.innerHTML = `<article class="${window.ServerUi.cardClass('ok')}">${window.ServerUi.renderServerClientsHtml({ server, clients: [{ id: 'c', name: 'MacBook', client_ip: '10.10.0.3', config_outdated: true }],
+            traffic: { c: { endpoint: '203.0.113.188:61022', geo: 'Berlin', geo_country_code: 'DE', latest_handshake_seconds: 30, active: true } },
+            escapeHtml: (v) => amneziaApp.escapeHtml(v), isClientActiveFromTraffic: () => true })}</article>`;
+        const place = list.querySelector('[data-cell="place"]');
+        const pill = list.querySelector('.cl-from [data-action="client-qr"]');
+        return { whole: place.scrollWidth <= place.clientWidth, icon: pill.querySelector('svg').getClientRects().length > 0, word: pill.querySelector('.pill-word').offsetWidth, name: pill.getAttribute('aria-label') };
+    });
+    check('at 1000 px a row to re-import shows its whole address, the pill its icon', tight.whole && tight.icon && !tight.word && tight.name === 'Re-import', tight);
+    await page.evaluate(() => amneziaApp.loadServers());
+    await page.setViewport({ width: 1280, height: 1000 });
+    await wait(400);
     check('Egress and Total stay inside their box at every layout\'s edge', Object.values(spills).every((v) => v !== null && v <= 0), spills);
     check('a name, which may be cut, has the whole of it in its tip', await page.evaluate(() =>
         [...document.querySelectorAll('.name-link')].length > 0
         && [...document.querySelectorAll('.name-link')].every((el) => (el.title || el.dataset.titleText) === el.textContent)));
 
-    // The main page (2.12): no switch on it, a foot only where there was an alert, and a
-    // name opens the drawer its ⋯ menu's first item opens.
-    check('no switch on the page, and a foot only with an alert', await page.evaluate(() =>
+    // The main page: no switch on it, a last line only where there was an event, and a name
+    // opens the drawer the card's Settings (a client's ⋯ menu) opens.
+    check('no switch on the page, and a last line only with an event', await page.evaluate(() =>
         !document.querySelector('#serversList input')
         && amneziaApp.lastServers.every((s) => {
             const foot = document.querySelector(`[data-foot="${s.id}"]`);
             return (foot.offsetHeight > 0) === !!amneziaApp.serverFootHtml(s.id);
         })));
+    // Since 2.13 the last line is the newest event of any kind and, beside it, the last alert
+    // when that is older; a client's comings and goings never push the alert off.
+    const line = await page.evaluate(() => {
+        const server = amneziaApp.lastServers[0];
+        const was = amneziaApp.recentActivity;
+        const at = (min) => new Date(Date.now() - min * 60000).toISOString();
+        const of = { server_id: server.id, server: server.name, client_id: 'x', client: '<b>phone</b>' };
+        const event = (seq, min, kind, name, detail) => ({ seq, ts: at(min), kind, event: name, detail, ...of });
+        const online = event(9, 1, 'session', 'client.online', { endpoint: '198.51.100.7:5000', country: 'NL' });
+        const alert = event(8, 5, 'health', 'health.problem', { problem: `${server.name}: the daemon has 1 peer, the panel 2` });
+        const seen = (events) => {
+            amneziaApp.recentActivity = events;
+            amneziaApp.patchServerHead(server);
+            const foot = document.querySelector(`[data-foot="${server.id}"]`);
+            return { last: foot.querySelector('.foot-last')?.textContent.replace(/\s+/g, ' ') ?? null, alert: foot.querySelector('.foot-alert')?.textContent.replace(/\s+/g, ' ') ?? null, tall: foot.offsetHeight > 0 };
+        };
+        const out = { both: seen([online, alert]), one: seen([alert]), none: seen([]) };
+        amneziaApp.recentActivity = was;
+        amneziaApp.refreshVerdicts();
+        return out;
+    });
+    check('a card\'s last line: the newest event, the last alert beside it, once when they are one, nothing without',
+        /<b>phone<\/b> came online · from .*198\.51\.100\.7:5000$/.test(line.both.last) && /\d\d:\d\d\s?the daemon has 1 peer, the panel 2$/.test(line.both.alert)
+            && /the daemon has 1 peer/.test(line.one.last) && line.one.alert === null && line.none.last === null && !line.none.tall, line);
+
+    // The last handshake's symbol: joined and green to 180 s, joined and yellow to 300, apart after.
+    const seen = await page.evaluate(() => {
+        const cells = (seconds, since) => window.ServerUi.liveCells({ server: { id: 's', status: 'running' }, client: { id: 'c' }, safe: (v) => v,
+            clientTraffic: { endpoint: '198.51.100.7:5000', latest_handshake_seconds: seconds, online_since: since }, isClientActiveFromTraffic: () => seconds !== null && seconds <= 300 });
+        const now = Date.now() / 1000;
+        return [[0, null], [180, now - 3900], [181, now - 3900], [300, now - 3900], [301, null], [null, null]].map(([s, since]) => {
+            const c = cells(s, since);
+            return `${c.level}/${c.online}/${(window.ServerUi.handshakeIcon(c.level).match(/M8 12h8/) || [''])[0] && 'joined'}`;
+        });
+    });
+    check('Last seen: how long a client is online, and its handshake fresh, late or old', seen.join(' ') === ['fresh/just online/joined',
+        'fresh/online 1 h 5 min/joined', 'late/online 1 h 5 min/joined', 'late/online 1 h 5 min/joined', 'old//', '//'].join(' '), seen);
+
+    // A card's actions are icons on its line; on a phone they are in ⋯, before Rename and Delete.
+    const places2 = {};
+    for (const width of [390, 744, 1280]) {
+        await page.setViewport({ width, height: 1000 });
+        await wait(200);
+        places2[width] = await page.evaluate(() => {
+            const card = document.querySelector('article[data-server-id]');
+            const shown = [...card.querySelectorAll('.card-act')].filter((b) => b.offsetParent).length;
+            card.querySelector('[data-action="server-menu"]').click();
+            const menu = [...document.querySelectorAll('#menu button')].map((b) => b.textContent).join();
+            window.Ui.closeMenu();
+            const strip = new Set([...document.querySelectorAll('.strip-cell')].map((c) => Math.round(c.getBoundingClientRect().top)));
+            const band = card.querySelector('.card-band');
+            return { shown, menu, stripRows: strip.size, side: !band || band.children[0].offsetTop === band.children[1].offsetTop };
+        });
+    }
+    const all = 'Settings,Traffic,Activity,AWG Logs,Full config,Rename,Delete server';
+    check('the card\'s icons on its line, in ⋯ on a phone; the strip in one row and the two boxes side by side from a tablet up',
+        places2[390].shown === 0 && places2[390].menu === all && places2[390].stripRows === 2
+            && [744, 1280].every((w) => places2[w].shown === 5 && places2[w].menu === 'Rename,Delete server' && places2[w].stripRows === 1 && places2[w].side), places2);
+
+    // Each IP's ↻ in the colour of its last check (2.13), the egress's and the public one's.
+    const checks = await page.evaluate(() => {
+        const level = window.ServerUi.ipCheckLevel;
+        const now = 1e6;
+        const rule = [[now, true, 3600], [now - 4200, true, 3600], [now - 4201, true, 3600], [now - 9e5, true, 0], [now, false, 3600], [null, false, 3600]]
+            .map(([at, ok, every]) => level(at, ok, every, now)).join();
+        const { ipCheckSeconds, publicIpCheck } = amneziaApp;
+        const server = amneziaApp.lastServers.find((s) => s.status === 'running');
+        const egress = document.querySelector(`[data-tip="egress"][data-server="${server.id}"]`);
+        const publicIp = document.getElementById('refreshIpBtn');
+        [egress, publicIp].forEach((b) => { b.style.transition = 'none'; }); // its colour, not one on the way
+        const seen = [];
+        const probe = server.egress_probe;
+        amneziaApp.ipCheckSeconds = 3600;
+        [[60, true], [9000, true], [60, false]].forEach(([age, ok]) => {
+            const at = Date.now() / 1000 - age;
+            server.egress_probe = { checked_at: at, external_ip: ok ? '198.51.100.7' : null, error: ok ? null : 'timed out' };
+            amneziaApp.publicIpCheck = { at, ok };
+            amneziaApp.patchIpChecks();
+            seen.push(`${egress.dataset.level}/${publicIp.dataset.level}/${getComputedStyle(egress).color === getComputedStyle(publicIp).color}`);
+        });
+        const colours = new Set(['ok', 'late', 'bad', 'never', ''].map((l) => { egress.dataset.level = l; return getComputedStyle(egress).color; })).size;
+        server.egress_probe = probe;
+        Object.assign(amneziaApp, { ipCheckSeconds, publicIpCheck });
+        amneziaApp.patchIpChecks();
+        return { rule, seen: seen.join(' '), colours, text: /IP checked/.test(document.getElementById('serversList').textContent) };
+    });
+    check('each IP\'s ↻ says how its last check went, in five looks, and no line on the card does',
+        checks.rule === 'ok,ok,late,,bad,never' && checks.seen === 'ok/ok/true late/late/true bad/bad/true' && checks.colours === 5 && !checks.text, checks);
+
+    // Every tip of the page: a bold head first, nothing undefined; a client's and a server's
+    // with the last 24 hours, asked once.
+    const tips = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const tip = document.getElementById('tip');
+        const real = amneziaApp.getJson;
+        let asked = 0;
+        amneziaApp.dayTraffic.clear();
+        amneziaApp.getJson = (url) => { if (/range=24h/.test(url)) asked += 1; return real.call(amneziaApp, url); };
+        const show = async (el, ms = 420) => {
+            el.scrollIntoView({ block: 'center' });
+            await wait(60);
+            el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 300, clientY: 400 }));
+            await wait(ms);
+            return tip.hidden ? null : { head: tip.querySelector('.tip-head')?.textContent.trim() || '', text: tip.innerText, graph: tip.querySelectorAll('.tip-day svg').length };
+        };
+        const server = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).some((c) => (s.traffic || {})[c.id]?.endpoint));
+        if (!server) return { skipped: true };
+        const card = document.querySelector(`article[data-server-id="${server.id}"]`);
+        const online = server.clients.find((c) => (server.traffic || {})[c.id]?.active) || server.clients.find((c) => server.traffic[c.id]?.endpoint);
+        const name = card.querySelector(`[data-name="${online.id}"]`);
+        const out = { client: await show(name, 1100), clientName: online.name, server: await show(card.querySelector('h3 .name-link')), serverName: server.name, asked: 0, others: {} };
+        out.asked = asked;
+        const row = name.closest('li');
+        for (const [key, el] of Object.entries({ handshake: row.querySelector('[data-tip="handshake"]'), egress: card.querySelector('[data-tip="egress"]'),
+            publicIp: document.getElementById('refreshIpBtn'), address: row.querySelector('[data-tip="addr"]'), servers: document.querySelector('[data-tip="servers"]'),
+            clients: document.querySelector('[data-tip="clients"]'), traffic: document.querySelector('[data-tip="traffic"]'), events: card.querySelector('.card-foot') })) {
+            out.others[key] = el && el.getClientRects().length ? await show(el) : 'not here';
+        }
+        amneziaApp.getJson = real;
+        document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: 2, clientY: 2 }));
+        return out;
+    });
+    check('the tips: a client\'s and a server\'s with the last 24 hours, asked for once; every other with its head',
+        tips.skipped || (tips.client?.head.startsWith(tips.clientName) && tips.client.graph === 2 && / in 24 h| since /.test(tips.client.text)
+            && tips.server?.head.startsWith(tips.serverName) && tips.server.graph === 1 && tips.asked === 1
+            && Object.values(tips.others).every((t) => t === 'not here' || (t?.head && !/undefined|NaN|null/.test(t.text)))), tips);
+
+    // A stopped server: a Start button, its clients folded until their line is pressed.
+    const stopped = await page.evaluate(() => {
+        const was = amneziaApp.lastServers;
+        const server = { ...structuredClone(was.find((s) => (s.clients || []).length)), status: 'stopped', traffic: {} };
+        amneziaApp.lastServers = [server];
+        amneziaApp.renderServers(amneziaApp.lastServers);
+        const fold = () => document.querySelector('[data-action="fold-clients"]');
+        const state = () => `${document.querySelectorAll('#serversList li').length}/${fold().getAttribute('aria-expanded')}/${fold().textContent.trim().slice(-4)}`;
+        const out = { start: !!document.querySelector('[data-action="start-server"]'), closed: state() };
+        fold().click();
+        out.open = state();
+        out.focus = document.activeElement === fold();
+        fold().click();
+        out.again = state();
+        out.want = server.clients.length;
+        amneziaApp.lastServers = was;
+        amneziaApp.renderServers(was);
+        return out;
+    });
+    check('a stopped server: Start on its card, its clients folded, shown and folded again', stopped.start && stopped.focus
+        && stopped.closed === '0/false/Show' && stopped.open === `${stopped.want}/true/Hide` && stopped.again === '0/false/Show', stopped);
     const names = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
@@ -756,12 +937,12 @@ function check(label, condition, detail) {
         };
         return {
             server: [await opened(() => document.querySelector(`h3 [data-name="${server.id}"]`).click()),
-                await opened(byMenu(`[data-action="server-menu"][data-server="${server.id}"]`, 'Settings')), `${server.name} settings / toggle-server`],
+                await opened(() => document.querySelector(`.card-act[data-action="server-settings"][data-server="${server.id}"]`).click()), `${server.name} settings / toggle-server`],
             client: [await opened(() => document.querySelector(`[data-name="${client.id}"]`).click()),
-                await opened(byMenu(`[data-action="client-menu"][data-client="${client.id}"]`, 'Edit')), `${client.name} / toggle-client`],
+                await opened(byMenu(`[data-action="client-menu"][data-client="${client.id}"]`, 'Settings')), `${client.name} / toggle-client`],
         };
     });
-    check('a name opens the drawer its ⋯ menu opens first: a server\'s settings, a client\'s parameters',
+    check('a name opens the drawer the card\'s icon or the client\'s ⋯ opens: settings, parameters',
         Object.values(names).every((seen) => seen.every((v) => v === seen[2])), names);
     // Rename swaps the name's button for a field, which fits its column.
     check('Rename from ⋯: a field in the name\'s place, inside its column; Escape puts the name back', await page.evaluate(() => {
@@ -1130,6 +1311,60 @@ function check(label, condition, detail) {
     });
     check('GeoIP: the line under the provider, and Test refusing an http URL and asking the typed one',
         /answered in|gave no place/.test(geoipTest), geoipTest);
+    // With the lookups off, the provider's field and Test are too; on again, they are back
+    // and the form has nothing to save.
+    const lookups = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await amneziaApp.openSettings();
+        await wait(500);
+        const box = document.getElementById('s-geoip');
+        const field = document.getElementById('s-geoip_provider');
+        const button = document.querySelector('#drawerBody [data-action="geoip-test"]');
+        const list = document.getElementById('s-ip_check');
+        const state = () => `${field.disabled}/${button.disabled}/${list.disabled}`;
+        const seen = { pinned: box.disabled || !box.checked || field.disabled, on: state() };
+        if (!seen.pinned) {
+            box.click();
+            seen.off = state();
+            await wait(900);
+            box.click();
+            seen.again = state();
+            await wait(900);
+            seen.save = document.getElementById('drawerPrimary').disabled;
+        }
+        window.Ui.closeDrawer();
+        await wait(300);
+        return seen;
+    });
+    check('⚙ with the GeoIP lookups off the provider and Test are off too, the IP checks not', lookups.pinned
+        || (lookups.on === 'false/false/false' && lookups.off === 'true/true/false' && lookups.again === lookups.on && lookups.save), lookups);
+
+    // How often the IPs are checked (2.13): one list, saved, and the page follows it.
+    const ipCheck = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const choose = async (value) => {
+            await amneziaApp.openSettings();
+            await wait(500);
+            const list = document.getElementById('s-ip_check');
+            const seen = { was: list.value, options: [...list.options].map((o) => o.value).join(), pinned: list.disabled };
+            if (value && !list.disabled) {
+                list.value = value;
+                list.dispatchEvent(new Event('change', { bubbles: true }));
+                await wait(900);
+                document.getElementById('drawerPrimary').click();
+                await wait(900);
+            }
+            window.Ui.closeDrawer();
+            await wait(200);
+            return seen;
+        };
+        const first = await choose('1h');
+        const hour = amneziaApp.ipCheckSeconds;
+        const second = await choose(first.was);
+        return { ...first, hour, kept: second.was, back: (await amneziaApp.getJson('/api/settings')).values.ip_check };
+    });
+    check('⚙ how often the IPs are checked: one list, saved, and the page follows', ipCheck.options === 'off,15m,30m,1h,6h,12h,1d'
+        && (ipCheck.pinned || (ipCheck.hour === 3600 && ipCheck.kept === '1h' && ipCheck.back === ipCheck.was)), ipCheck);
     // With NGINX_PASSWORD set (the container command in CLAUDE.md) there is nothing to
     // type into: the field must be read-only instead.
     const passwordPinned = await page.evaluate(async () => (await amneziaApp.getJson('/api/settings')).access.password_source === 'env');

@@ -71,3 +71,8 @@ class Sessions:
             current[client_id] = {"rx": rx, "tx": tx, "session": session}
         self._clients = current
         return changes
+
+    def since(self, client_id):
+        """When the client's session began (its first tick online), or None while offline."""
+        session = ((self._clients or {}).get(client_id) or {}).get("session")
+        return session["since"] if session else None

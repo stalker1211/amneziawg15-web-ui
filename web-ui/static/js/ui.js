@@ -37,9 +37,12 @@ const Ui = (() => {
         alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
         userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>',
         lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+        eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
         key: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
         history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
         power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+        joined: '<circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/><path d="M8 12h8"/>',
+        apart: '<circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/>',
         globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
     };
     const icon = (name, cls = 'w-4 h-4') =>
@@ -264,8 +267,9 @@ const Ui = (() => {
     // A touch (no hover on a phone or an iPad; lan-dash's rule): the first tap on a piece
     // of information with a title shows its tip over it; a tap on it again, a tap elsewhere
     // or a scroll hides it. A control (a button, a switch, a field) acts at once, no tip.
-    // An element naming a tip in data-tip (registerTip) shows that tip's HTML, a list as a
-    // table; its title stays the plain words.
+    // An element naming a tip in data-tip (registerTip; tips.js) shows that tip's HTML; its
+    // title stays the plain words. A plain title gets the same look: its first line the bold
+    // head, each "\n" a line.
     const TIP_DELAY = 350;
     const TAP_CONTROL = 'a, button, input, select, textarea, label, summary, [role="button"], [data-action]';
     /** @type {Record<string, (el: HTMLElement) => string>} */
@@ -301,10 +305,11 @@ const Ui = (() => {
         tipFns[name] = fn;
     }
 
-    // The tip's content: its registered builder's HTML, else the title as text.
+    // The tip's content: its registered builder's HTML, else the title.
     function fillTip(/** @type {HTMLElement} */ el, text) {
-        const html = tipFns[el.dataset?.tip || '']?.(el) || '';
-        if (html) tipBox().innerHTML = html; else tipBox().textContent = text;
+        const [head, ...lines] = text.split('\n').map(esc);
+        tipBox().innerHTML = tipFns[el.dataset?.tip || '']?.(el)
+            || `<div class="tip-head"><strong>${head}</strong></div>${lines.map((line) => `<div class="tip-line">${line}</div>`).join('')}`;
     }
 
     // The nearest element with a title, from the one under the pointer (an SVG's

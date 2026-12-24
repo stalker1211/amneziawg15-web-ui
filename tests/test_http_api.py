@@ -461,7 +461,7 @@ CLIENT_KEYS = {
 # and since 2.5 its rates over the last tick (bit/s), so the page never differences them.
 TRAFFIC_KEYS = {
     "received_bytes", "sent_bytes", "received_bps", "sent_bps", "endpoint", "geo", "geo_country_code", "geo_owner",
-    "latest_handshake_at", "latest_handshake_seconds", "active", "diagnosis",
+    "latest_handshake_at", "latest_handshake_seconds", "active", "online_since", "diagnosis",
 }  # fmt: skip
 # Stored for the probe (2.8) and never sent: the replaced HeaderProtectionKeys, and when
 # the parameters last changed (a diagnosis carries that as `params_changed_at`).
@@ -575,6 +575,7 @@ SUMMARY_SERVER_KEYS = {
     "public_ip_geo", "public_ip_geo_country_code", "server_ip", "should_run", "status", "subnet", "totals", "traffic",
 }  # fmt: skip
 SUMMARY_CLIENT_KEYS = {"id", "name", "client_ip", "status", "suspended", "config_outdated"}
+SUMMARY_TRAFFIC_KEYS = TRAFFIC_KEYS - {"online_since"}
 SUMMARY_PROBE_KEYS = {"external_ip", "external_ip_geo", "external_ip_geo_country_code", "checked_at"}
 SUMMARY_DIAGNOSIS_KEYS = {
     "verdict", "since", "last_attempt", "attempts", "endpoint", "country", "mismatch", "last_handshake", "params_changed_at",
@@ -639,7 +640,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(set(server["egress_probe"]), SUMMARY_PROBE_KEYS)
         self.assertEqual(server["totals"], self.totals)
         entry = server["traffic"][self.cid]
-        self.assertEqual(set(entry), TRAFFIC_KEYS)
+        self.assertEqual(set(entry), SUMMARY_TRAFFIC_KEYS)
         self.assertEqual(set(entry["diagnosis"]), SUMMARY_DIAGNOSIS_KEYS)
         self.assertEqual(entry["diagnosis"], {k: v for k, v in self.diagnosis.items() if k not in ("device", "server")})
 

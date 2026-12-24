@@ -210,6 +210,9 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
             "public_ip_geo": public_ip_geo,
             "public_ip_geo_country_code": public_ip_geo_country_code,
             "public_ip_geo_owner": netinfo.geoip_owner(amnezia_manager.public_ip),
+            # The page colours each IP's ↻ by its last check and how often there is one.
+            "public_ip_check": amnezia_manager.public_ip_check,
+            "ip_check_seconds": amnezia_manager.ip_check_seconds,
             "total_servers": len(amnezia_manager.config["servers"]),
             "total_clients": len(amnezia_manager.get_client_configs()),
             "active_servers": len(
@@ -319,16 +322,10 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
         A POST, since it writes. When detection fails nothing is written: the old
         fallback address would have gone into every client config.
         """
-        new_ip = amnezia_manager.detect_public_ip()
+        new_ip = amnezia_manager.refresh_public_ip()
         if not new_ip:
             return jsonify({"error": "Could not detect the public IP; nothing was changed"}), 502
-        amnezia_manager.public_ip = new_ip
         public_ip_geo, public_ip_geo_country_code = amnezia_manager.netinfo.lookup_geoip(new_ip)
-
-        for server in amnezia_manager.config["servers"]:
-            server["public_ip"] = new_ip
-
-        amnezia_manager.save_config()
         return jsonify(
             {
                 "public_ip": new_ip,

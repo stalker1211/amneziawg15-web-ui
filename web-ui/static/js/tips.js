@@ -1,0 +1,325 @@
+// The page's tips (Ui.registerTip): what the page has no room for, on a rest of the mouse,
+// a keyboard focus, or a tap on a piece of information.
+//
+// One format: a head, the thing's name bold and its state; then short lines; a list as
+// rows. A tip adds the bigger picture and never repeats only what is beside it. A plain
+// `title` gets the same look from ui.js, each "\n" a line.
+//
+// Installed onto AmneziaApp's prototype, like forms.js and modals.js: `this` is the app.
+
+class TipUi {
+    static DAY_KEPT_MS = 5 * 60 * 1000;
+    static DAY_WIDTH = 220;
+
+    // `head` and every line and cell already escaped.
+    tipHtml(head, lines = [], extra = '') {
+        return `<div class="tip-head">${head}</div>${lines.filter(Boolean).map((line) => `<div class="tip-line">${line}</div>`).join('')}${extra}`;
+    }
+
+    // [level, ...cells] rows under a head, each with its level's swatch. A rate's cell
+    // ("↓ 4.1") is right-aligned.
+    /** @this {AmneziaApp} */
+    tipTable(head, rows) {
+        const S = window.ServerUi;
+        const cells = (list) => list.map((c) => `<td${/^[↓↑]/.test(c) ? ' class="num"' : ''}>${c}</td>`).join('');
+        return this.tipHtml(head, [], rows.length ? `<table class="tx"><tbody>${rows.map(([level, ...rest]) =>
+            `<tr><td><span class="sw ${S.SWATCH[level]}"></span></td>${cells(rest)}</tr>`).join('')}</tbody></table>` : '');
+    }
+
+    // The server and the client an element of a card belongs to.
+    /** @this {AmneziaApp} */
+    tipSubject(el) {
+        const server = (this.lastServers || []).find((s) => s.id === el.closest('[data-server-id]')?.dataset.serverId) || null;
+        const client = (server?.clients || []).find((c) => c.id === el.closest('[data-client-id]')?.dataset.clientId) || null;
+        return { server, client, traffic: (client && (server.traffic || {})[client.id]) || {} };
+    }
+
+    /** @this {AmneziaApp} */
+    registerTips() {
+        const tips = {
+            server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip,
+            events: this.eventsTip, egress: this.egressTip, 'public-ip': this.publicIpTip,
+            diagnosis: this.diagnosisTip, reimport: this.reimportTip, addr: this.addressTip,
+            servers: this.serversTip, clients: this.clientsTip, traffic: this.trafficTip,
+        };
+        Object.entries(tips).forEach(([name, tip]) => window.Ui.registerTip(name, (el) => tip.call(this, el)));
+    }
+
+    // --- a server and a client: its state, how much, and the last 24 hours -----------------
+
+    /** @this {AmneziaApp} */
+    serverTip(el) {
+        const S = window.ServerUi;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const { server } = this.tipSubject(el);
+        if (!server) return '';
+        const running = server.status === 'running';
+        const clients = server.clients || [];
+        const online = clients.filter((c) => S.isOnline(server, c, (server.traffic || {})[c.id], (t) => this.isClientActiveFromTraffic(t))).length;
+        const since = Number(server.totals?.since);
+        const up = since > 0 ? `up ${S.uptime(Date.now() / 1000 - since)}` : 'running';
+        const day = this.dayPart(server, clients.map((c) => c.id));
+        const verdict = this.serverVerdict(server);
+        return `<div class="tip-narrow">${this.tipHtml(`<span class="sw ${S.SWATCH[running ? 'ok' : 'off']}"></span><strong>${safe(server.name)}</strong> · ${running ? up : 'stopped'}`, [
+            `${safe(server.protocol)} · ${running ? `${online} of ${clients.length} online` : `${clients.length} client${clients.length === 1 ? '' : 's'}`}`,
+            day.line,
+            ...verdict.items.map((i) => `<span class="${i.level === 'bad' ? 'tip-bad' : 'tip-warn'}">${i.own ? '' : `${safe(i.name)}: `}${safe(i.words)}</span>`),
+        ], day.graph)}</div>`;
+    }
+
+    /** @this {AmneziaApp} */
+    clientTip(el) {
+        const S = window.ServerUi;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const { server, client, traffic } = this.tipSubject(el);
+        if (!client) return '';
+        const on = S.isOnline(server, client, traffic, (t) => this.isClientActiveFromTraffic(t));
+        const ip = traffic.endpoint ? S.hostOf(traffic.endpoint) : '';
+        const seen = ip ? S.since(traffic.latest_handshake_seconds) : '';
+        const state = client.suspended ? 'suspended' : on ? S.onlineFor(traffic.online_since) : seen ? `last seen ${seen}` : 'not connected';
+        const day = this.dayPart(server, [client.id], true);
+        return `<div class="tip-narrow">${this.tipHtml(`<span class="sw ${S.SWATCH[client.suspended ? 'warn' : on ? 'ok' : 'off']}"></span><strong>${safe(client.name)}</strong> · ${state}`, [
+            ip ? `${S.flagHtml(traffic.geo_country_code)}<span class="${S.addrClass(ip)}">${safe(ip)}</span>${traffic.geo ? ` · ${safe(traffic.geo)}` : ''}` : '',
+            safe(traffic.geo_owner),
+            day.line,
+        ], day.graph)}</div>`;
+    }
+
+    // The last 24 hours of `ids` on a server: the line with their totals and the graph
+    // (download above, upload below; `presence`: a strip of when the client was online).
+    // The page holds the last hour only, so the first tip asks for the day (dayOf) and is
+    // drawn again when it is here.
+    /** @this {AmneziaApp} */
+    dayPart(server, ids, presence = false) {
+        const { buckets, sumSeries, mirrored, maxOf, presenceSvg, hhmm } = window.Charts;
+        const S = window.ServerUi;
+        const day = this.dayOf(server.id);
+        if (!day) return { line: 'loading the last 24 h…', graph: '<div class="tip-day"></div>' };
+        const own = ids.filter((id) => day.data?.clients[id]);
+        const first = day.data?.t.find((_, i) => own.some((id) => /[os-]/.test(day.data.clients[id].state[i] || '')));
+        if (!own.length || !first) return { line: '', graph: '' };
+        const { data } = day;
+        const t1 = data.now;
+        const whole = first - (t1 - 86400) < 1800;
+        const t0 = whole ? t1 - 86400 : first;
+        const total = (key) => own.reduce((a, id) => a + (data.totals[id]?.[key] || 0), 0);
+        const from = whole ? '24 h ago' : `since ${t1 - t0 < 72000 ? hhmm(t0) : S.stamp(t0)}`;
+        if (!total('down') && !total('up') && !own.some((id) => data.clients[id].state.includes('o'))) {
+            return { line: `no traffic ${whole ? 'in the last 24 h' : from}`, graph: '' };
+        }
+        const w = TipUi.DAY_WIDTH;
+        const series = (key) => buckets(data.t, sumSeries(own.map((id) => data.clients[id][key]), data.t.length), t0, t1, 120);
+        const down = series('down');
+        const up = series('up');
+        const strip = presence ? presenceSvg({ t: data.t, states: data.clients[own[0]].state, t0, t1, step: data.step, w, h: 5 }) : '';
+        return {
+            line: `↓ ${S.bytes(total('down'))} ↑ ${S.bytes(total('up'))} ${whole ? 'in 24 h' : from}`,
+            graph: `<div class="tip-day">${mirrored({ w, h: 36, down, up, dTop: Math.max(maxOf(down), 0.5), uTop: Math.max(maxOf(up), 0.5) }).svg}${strip}`
+                + `<div class="tip-axis"><span>${from}</span><span>now</span></div></div>`,
+        };
+    }
+
+    // A server's last 24 h ({data}, null data when the panel had none), or null while it is
+    // on its way; asked at most every 5 minutes.
+    /** @this {AmneziaApp} */
+    dayOf(serverId) {
+        const kept = this.dayTraffic.get(serverId);
+        if ((!kept || Date.now() - kept.at > TipUi.DAY_KEPT_MS) && !this.dayPending.has(serverId)) this.loadDay(serverId);
+        return kept || null;
+    }
+
+    /** @this {AmneziaApp} */
+    async loadDay(serverId) {
+        this.dayPending.add(serverId);
+        let data = null;
+        try {
+            data = window.Charts.fromApi(await this.getJson(`/api/servers/${serverId}/traffic?range=24h`));
+        } catch (error) {
+            console.error('Error loading the last 24 hours:', error);
+        }
+        this.dayPending.delete(serverId);
+        this.dayTraffic.set(serverId, { at: Date.now(), data });
+        window.Ui.refreshTip();
+    }
+
+    // --- a client's cells ------------------------------------------------------------------
+
+    static HANDSHAKE = {
+        fresh: 'Fresh: renewed about every 2 min',
+        late: 'Late: over 3 min, its session is over',
+        old: 'Old: over 5 min, offline',
+    };
+
+    /** @this {AmneziaApp} */
+    handshakeTip(el) {
+        const { traffic } = this.tipSubject(el);
+        const at = Number(traffic.latest_handshake_at);
+        if (!at) return '';
+        const when = this.tipTime(at, true);
+        return this.tipHtml(`<strong>Last handshake</strong> ${when}`, [TipUi.HANDSHAKE[window.ServerUi.handshakeLevel(traffic.latest_handshake_seconds)]]);
+    }
+
+    /** @this {AmneziaApp} */
+    sparkTip(el) {
+        const { server, client } = this.tipSubject(el);
+        const spark = client && this.sparks(server)[client.id];
+        if (!spark) return '';
+        const { maxOf, isNum, rateNum } = window.Charts;
+        const line = (arrow, series) => {
+            const known = series.filter(isNum);
+            const mean = known.reduce((a, v) => a + v, 0) / Math.max(1, known.length);
+            return `${arrow} peak ${rateNum(maxOf(series))} · average ${rateNum(mean)} Mbit/s`;
+        };
+        return this.tipHtml('<strong>Last hour</strong>', [line('↓', spark.down), line('↑', spark.up)]);
+    }
+
+    /** @this {AmneziaApp} */
+    diagnosisTip(el) {
+        const { traffic } = this.tipSubject(el);
+        const d = traffic.diagnosis;
+        const kind = window.ServerUi.DIAGNOSES[d?.verdict];
+        if (!kind) return '';
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const t = window.ModalUi.diagnosisText(d);
+        const tries = `${t.attempts} handshake${t.attempts === 1 ? '' : 's'}`;
+        return this.tipHtml(`<strong>${kind.label}</strong> since ${safe(t.since)}`, d.verdict === 'old_config'
+            ? [d.mismatch?.length ? `${d.mismatch.map(safe).join(', ')} differ${d.mismatch.length === 1 ? 's' : ''}` : '', `${tries} captured`]
+            : [`${tries} answered, none completed`]);
+    }
+
+    // What changed is Activity's, while it still has it.
+    /** @this {AmneziaApp} */
+    reimportTip(el) {
+        const { server, client } = this.tipSubject(el);
+        if (!client) return '';
+        const issued = Number(client.config_issued_at);
+        const changes = this.recentActivity.filter((e) => Date.parse(e.ts) / 1000 >= Math.floor(issued)
+            && (e.event === 'public_ip.change' || (e.event === 'client.params' && e.client_id === client.id)
+                || (/^server\.(transport|networking|endpoint)$/.test(e.event) && e.server_id === server.id)))
+            .map((e) => (e.event === 'public_ip.change' ? `public IP ${this.activityText(e, true)[3]}` : this.activityText(e, true)[3])).filter(Boolean);
+        return this.tipHtml('<strong>To re-import</strong>', [
+            issued ? `Handed out ${window.ServerUi.stamp(issued)}` : '',
+            changes.length ? `Changed: ${changes.slice(0, 3).join(' · ')}${changes.length > 3 ? ' …' : ''}` : '',
+        ]);
+    }
+
+    // --- the last events, the IPs ----------------------------------------------------------
+
+    // "11:05", with the day when it is not today's; `seconds` too for a handshake.
+    tipTime(at, seconds = false) {
+        const d = new Date(at * 1000);
+        const clock = window.ModalUi.clock(d);
+        if (d.toDateString() !== new Date().toDateString()) return window.ServerUi.stamp(at);
+        return seconds ? clock : clock.slice(0, 5);
+    }
+
+    // The newest seven, and the last alert when it is older than those.
+    /** @this {AmneziaApp} */
+    eventsTip(el) {
+        const all = this.recentActivity.filter((e) => e.server_id === el.dataset.foot);
+        const alerts = window.ModalUi.FOOT_EVENTS;
+        const rows = all.slice(0, 7);
+        const alert = all.find((e) => alerts[e.event]);
+        if (alert && !rows.includes(alert)) rows.push(alert);
+        return this.tipTable('<strong>Last events</strong>', rows.map((e) => {
+            const { level, words, detail } = this.cardEventText(e);
+            return [level || (e.event === 'client.online' ? 'ok' : 'off'), `<span class="tabular-nums">${this.tipTime(Date.parse(e.ts) / 1000)}</span>`, words, detail];
+        }));
+    }
+
+    // An IP's ↻: when it was checked and through what, whose it is, what it was before, and
+    // when it is checked next. `change` is the Activity event that names the one before.
+    /** @this {AmneziaApp} */
+    ipCheckTip(name, { at, ok, service = '', error = '', ip = '', change = null }) {
+        const S = window.ServerUi;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const every = this.ipCheckSeconds;
+        const next = Number(at) + (ok ? every : Math.min(every, 600)) - Date.now() / 1000;
+        const owner = ok ? this.geo.get(S.hostOf(ip))?.owner : '';
+        return this.tipHtml(`<strong>${name}</strong> ${!at ? 'never checked' : ok ? `checked ${this.tipTime(at)}` : `check failed ${this.tipTime(at)}`}`, [
+            ok ? [owner, service && `asked ${service}`].filter(Boolean).map(safe).join(' · ') : safe(error),
+            change?.detail?.old ? `Was ${S.addr(change.detail.old, safe)} until ${this.tipTime(Date.parse(change.ts) / 1000)}` : '',
+            !every ? 'Not checked by itself: ⚙, Privacy' : !at ? '' : next > 60 ? `Next check in ${S.uptime(next)}` : 'Next check any moment',
+        ]);
+    }
+
+    /** @this {AmneziaApp} */
+    egressTip(el) {
+        const { server } = this.tipSubject(el);
+        if (!server) return '';
+        const probe = server.egress_probe || {};
+        return this.ipCheckTip('Egress IP', {
+            at: probe.checked_at, ok: !!probe.external_ip, service: probe.service_name || probe.service, error: probe.error, ip: probe.external_ip,
+            change: this.recentActivity.find((e) => e.event === 'egress.change' && e.server_id === server.id),
+        });
+    }
+
+    /** @this {AmneziaApp} */
+    publicIpTip() {
+        const check = this.publicIpCheck;
+        return this.ipCheckTip('Public IP', {
+            at: check?.at, ok: !!check?.ok, error: 'No service answered', ip: this.currentPublicIp,
+            change: this.recentActivity.find((e) => e.event === 'public_ip.change'),
+        });
+    }
+
+    // Every Internet IP's (ServerUi.addr), the same wherever it shows: flag and address, its
+    // place, who holds it. An address no payload placed is asked once (lookupGeo).
+    /** @this {AmneziaApp} */
+    addressTip(el) {
+        const S = window.ServerUi;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const ip = el.dataset.addr;
+        const geo = this.geo.get(ip);
+        if (!geo) this.lookupGeo(ip);
+        return this.tipHtml(`<span class="whitespace-nowrap">${S.flagHtml(geo?.cc)}<span class="${S.addrClass(ip)}">${safe(ip)}</span></span>`,
+            !geo ? ['looking up…'] : geo.place || geo.owner ? [safe(geo.place), safe(geo.owner)] : ['no place known']);
+    }
+
+    // --- the strip --------------------------------------------------------------------------
+
+    /** @this {AmneziaApp} */
+    serversTip() {
+        const S = window.ServerUi;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        return this.tipTable('<strong>Servers</strong>', (this.lastServers || []).map((s) => {
+            const clients = s.clients || [];
+            const online = clients.filter((c) => S.isOnline(s, c, (s.traffic || {})[c.id], (t) => this.isClientActiveFromTraffic(t))).length;
+            return s.status === 'running'
+                ? ['ok', safe(s.name), `running · ${online} of ${clients.length} online`]
+                : ['off', safe(s.name), `stopped · ${clients.length} client${clients.length === 1 ? '' : 's'}`];
+        }));
+    }
+
+    /** @this {AmneziaApp} */
+    clientsTip() {
+        const S = window.ServerUi;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const rows = [];
+        (this.lastServers || []).forEach((s) => (s.clients || []).forEach((c) => {
+            const t = (s.traffic || {})[c.id] || {};
+            if (!S.isOnline(s, c, t, (x) => this.isClientActiveFromTraffic(x))) return;
+            const cc = String(t.geo_country_code || '').toUpperCase();
+            rows.push(['ok', safe(c.name), safe(s.name), t.endpoint ? `${S.flagHtml(cc)}${S.addr(t.endpoint, safe)}` : '']);
+        }));
+        return this.tipTable(`<strong>${rows.length ? 'Clients online' : 'No client online'}</strong>`, rows);
+    }
+
+    /** @this {AmneziaApp} */
+    trafficTip() {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const rate = (s, key) => window.Charts.rateNum(Object.values(s.traffic || {})
+            .reduce((a, t) => a + (Number(t?.[key]) || 0), 0) / 1e6);
+        return this.tipTable('<strong>Traffic now</strong> Mbit/s', (this.lastServers || []).filter((s) => s.status === 'running')
+            .map((s) => ['ok', safe(s.name), `↓ ${rate(s, 'sent_bps')}`, `↑ ${rate(s, 'received_bps')}`]));
+    }
+}
+
+// Install onto AmneziaApp, so `this` is the app in every method.
+Object.getOwnPropertyNames(TipUi.prototype)
+    .filter((name) => name !== 'constructor')
+    .forEach((name) => {
+        AmneziaApp.prototype[name] = TipUi.prototype[name];
+    });
+
+window.TipUi = TipUi;

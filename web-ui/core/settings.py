@@ -104,10 +104,24 @@ def _geoip_provider(raw):
     return text.rstrip("/")
 
 
+# How often the public IP and each running server's egress are checked by themselves:
+# the setting's values and their seconds (0: only at a start, a NAT/LAN change and ↻).
+IP_CHECK_SECONDS = {"off": 0, "15m": 900, "30m": 1800, "1h": 3600, "6h": 21600, "12h": 43200, "1d": 86400}
+
+
+def _ip_check(raw):
+    text = str(raw).strip().lower()
+    value = {"0": "off", "24h": "1d", "60m": "1h"}.get(text, text)
+    if value not in IP_CHECK_SECONDS:
+        raise ValueError(f"IP checks: one of {', '.join(IP_CHECK_SECONDS)}, got {raw!r}")
+    return value
+
+
 # key: (environment variable, parser, built-in default)
 FIELDS = {
     "geoip": ("ENABLE_GEOIP", _flag, True),
     "geoip_provider": ("GEOIP_PROVIDER", _geoip_provider, ""),
+    "ip_check": ("IP_CHECK", _ip_check, "6h"),
     "awg_log_level": ("AWG_LOG_LEVEL", _daemon_level, "error"),
     "log_level": ("LOG_LEVEL", _panel_level, "INFO"),
     # Docker's default bridge: the panel's behaviour before this was a setting (2.7.2).

@@ -108,6 +108,18 @@ class SessionTests(unittest.TestCase):
         (offline,) = self.tick(T0 + 7, [])
         self.assertEqual((offline["client"], offline["event"]), ("phone", "client.offline"))
 
+    def test_the_page_learns_since_when_a_client_is_online(self):
+        phone = self.phone
+        since = lambda: self.manager.get_traffic_for_server(self.server["id"])[phone["id"]]["online_since"]
+        self.tick(T0, [self.peer(phone, T0 - 900, rx=1, tx=1)])
+        self.assertIsNone(since())
+        with mock.patch.object(self.manager.netinfo, "lookup_geoip", return_value=(None, None)):
+            self.tick(T0 + 7, [self.peer(phone, T0 + 6, rx=2, tx=2)])
+        self.tick(T0 + 120, [self.peer(phone, T0 + 118, rx=3, tx=3)])
+        self.assertEqual(since(), T0 + 7)
+        self.tick(T0 + 500, [self.peer(phone, T0 + 118, rx=3, tx=3)])
+        self.assertIsNone(since())
+
 
 class ThresholdTests(unittest.TestCase):
     """Online is a handshake within 300 s, for every protocol: an AWG 3.x client's long

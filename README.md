@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.12.3**
+Current version: **2.13.1**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -37,15 +37,16 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Configs as QR code, `.conf`, `vpn://` import link or text
 - AWG 1.5, 2.0, 3.0, 3.1; random parameters per server
 - I1–I5 packets shaped like QUIC or DNS
-- Live traffic per client; graphs for 1 h, 6 h, 24 h; server totals
+- Live traffic per client; graphs for 1 h, 6 h, 24 h; server totals; a day at a glance in a client's or server's tip
 - Re-import marks for outdated configs
 - Old config / Maybe blocked: why a device can't connect (experimental)
-- What needs a look at the top; a verdict (✓ ⚠ ✗) and the last alert on each server
+- What needs a look at the top; a verdict (✓ ⚠ ✗), the last event and the last alert on each server
+- The public IP and each server's egress checked on a schedule; a new public IP goes into the configs by itself
 - Activity log, also in `docker logs`
 - Docker health check on drift
 - A read-only sign-in for dashboards: one JSON summary, no keys
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
-- Panel settings (sign-in, log levels, GeoIP and its provider) in **⚙**; any can be pinned by a variable
+- Panel settings (sign-in, log levels, GeoIP and its provider, IP checks) in **⚙**; any can be pinned by a variable
 - Every Internet address: its flag, place and owner on hover or tap
 - No CDN, dark theme, phone width
 
@@ -66,7 +67,7 @@ The pill opens the evidence: what the device sent against what the server expect
 from where, since when. A verdict ends when the device connects.
 
 Off by default, per server: click the server's name, then **Networking → Connection
-analyzer**. The radar icon at the end of the card's first row shows whether it is on.
+analyzer**. The radar icon at the end of the server's facts shows whether it is on.
 It reads only a failing device's handshake packets (a capture of at most 10 s), never
 the tunnel's traffic; idle, it costs about 0.2 % of a CPU core. It needs `CAP_NET_RAW`,
 which Docker grants by default. A device whose packets never reach the server looks
@@ -104,9 +105,9 @@ clients deleted since still count.
 
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
-recovery, health problems, egress changes, failed sign-ins. Open it from the header's
-clock button, or for one server alone from its ⋯, or from the foot of its card, which
-shows its last alert when there was one. The last ~1000 are kept in memory;
+recovery, health problems, egress and public IP changes, failed sign-ins. Open it from the
+header's clock button, or for one server alone from the clock on its card or from the card's
+last line, which shows its newest event and its last alert. The last ~1000 are kept in memory;
 each is also a JSON line in `docker logs` ([Logging](#-logging)).
 
 ## 📊 Obfuscation Parameters
@@ -174,9 +175,9 @@ DNS, but a DPI that decrypts QUIC Initials finds them broken. A note says when t
 server's port is not the protocol's usual one (UDP 443, 53). For other shapes the
 drawer links to [AmneziaWG Architect](https://architect.vai-rice.space).
 
-Long I1–I5 can make a config too large for one QR code; then use **Download .conf** or
-**Copy vpn:// link** in the QR dialog, a link to paste into AmneziaVPN. The browser allows
-the copy buttons only over HTTPS or on localhost; otherwise open **Import link** there and
+Long I1–I5 can make a config too large for one QR code; then use **Config → Download** or
+**vpn:// link → Copy** in the QR dialog, a link to paste into AmneziaVPN. The browser allows
+the copy buttons only over HTTPS or on localhost; otherwise press **Show** there and
 copy the text by hand. The link is encoded, not encrypted: like the `.conf` and the QR
 code, it holds the client's private key.
 
@@ -198,6 +199,7 @@ An invalid value is logged and ignored.
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers. ⚙ → Privacy can test it and shows how it has answered |
+| `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server. A new public IP goes into the client configs at once |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |
 | `TRUSTED_PROXIES` | `172.17.0.0/16` | Reverse proxies whose `X-Forwarded-For` names the client (IPs or CIDRs, comma-separated; empty trusts none) |
@@ -255,7 +257,7 @@ Both levels are in **⚙ → Logging**.
 every handshake and "Received message with unknown type" (a client with outdated
 parameters, or a scanner). Read when a server starts, so the drawer offers to restart
 the running ones. `AWG_LOG_LEVEL` (`verbose` = `debug`, `silent` = `off`); the file is
-`AWG_LOG_FILE`. Shown per server in **⋯ → AWG Logs**.
+`AWG_LOG_FILE`. Shown per server by the **AWG Logs** icon on its card.
 
 **Web UI**: `ERROR`/`WARNING`/`INFO` (default)/`DEBUG`, applied at once. `LOG_LEVEL`.
 
@@ -293,7 +295,7 @@ Docker keeps a container's output unbounded unless told otherwise (about a hundr
 lines a day besides the events); `--log-opt max-size=10m --log-opt max-file=3` caps it.
 
 **Activity events**: one JSON line each, `"src": "awg-webui"`, with a `level`: `error`
-for `health.problem`; `warning` for `auth.fail`, `egress.change`, `client.old_config`
+for `health.problem`; `warning` for `auth.fail`, `egress.change`, `public_ip.change`, `client.old_config`
 and `client.maybe_blocked` (so a Loki alert can catch a device that cannot connect);
 `info` for the rest.
 
@@ -388,7 +390,7 @@ API with your cached credential.
 | POST | `/api/servers/<id>/networking` | NAT / LAN-block / `connection_analyzer`; a NAT or LAN change reapplies iptables and, on a running server, re-checks the egress |
 | POST | `/api/servers/<id>/rename` | `{"name": "..."}` |
 | POST | `/api/servers/<id>/endpoint-host` | `{"endpoint_host": "vpn.example.com"}`: what client configs dial (empty: the detected IP) |
-| POST | `/api/servers/<id>/egress-ip` | probe the server's outbound IP (also done by itself after a start or a networking change) |
+| POST | `/api/servers/<id>/egress-ip` | probe the server's outbound IP (also done by itself after a start or a networking change, and on the `IP_CHECK` schedule) |
 | POST | `/api/servers/<id>/clients` | add (`name`, optional `client_params`, `copy_from_client_id`, `allowed_ips`) |
 | DELETE | `/api/servers/<id>/clients/<cid>` | delete client |
 | GET | `/api/servers/<id>/clients/<cid>/config` | download client `.conf` |
@@ -402,7 +404,7 @@ API with your cached credential.
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
 | POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; saves nothing |
 | POST | `/api/validate` | dry-run a form: `{"server": {...}}`, `{"server_id", "protocol", "transport_params", "endpoint_host"}` or `{"server_id", "client_params", "allowed_ips"}` → `{"errors", "warnings"}` (a transport change also gets the re-import counts) |
-| GET | `/api/system/status` | health, counts, public IP, supported protocols |
+| GET | `/api/system/status` | health, counts, public IP and its last check, supported protocols |
 | GET | `/api/system/awg-log` | tail the daemon log (`?interface=&lines=`) |
 | POST | `/api/system/refresh-ip` | re-detect the public IP (`502`, nothing changed, when detection fails) |
 | GET | `/api/system/iptables-test` | a server's firewall rules as they are now (`?server_id=`); every server's under **⚙ → About → Firewall rules** |
@@ -438,7 +440,7 @@ web-ui/
 docker logs -f amnezia-web-ui
 docker logs amnezia-web-ui 2>&1 | grep -E ' (ERROR|WARNING) |\[(error|warn)\]| (error|warning) [0-9]{3} '
 
-# The AWG daemon's log (also ⋯ → AWG Logs)
+# The AWG daemon's log (also the AWG Logs icon on a card)
 docker exec amnezia-web-ui tail -f /var/log/amnezia/amneziawg-go.log
 
 # Backup: config plus every generated .conf

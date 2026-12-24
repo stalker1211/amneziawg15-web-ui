@@ -31,6 +31,7 @@ RING_SIZE = 1000
 LEVELS = {
     "health.problem": "error",
     "egress.change": "warning",
+    "public_ip.change": "warning",
     "auth.fail": "warning",
     # services/probe.py: a device that cannot connect, so a Grafana alert on Loki sees it.
     "client.old_config": "warning",

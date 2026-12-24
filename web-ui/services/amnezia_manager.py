@@ -40,6 +40,7 @@ from typing import Any, ClassVar
 from core import nginx_conf
 from core.helpers import is_valid_ip, sanitize_config_value, to_bool
 from core.logging_setup import get_logger
+from core.settings import IP_CHECK_SECONDS
 
 from services import activity, authlog, generator, signatures
 from services.history import TrafficHistory
@@ -121,6 +122,10 @@ class AmneziaManager:
     # AWG 3.x too: the server keeps WireGuard's timers and rekeys every 120 s itself.
     ACTIVE_WITHIN_SECONDS = 5 * 60
 
+    # A failed IP check (check_ips_later) is tried again after this, or sooner where the
+    # checks are more frequent.
+    IP_CHECK_RETRY_SECONDS = 10 * 60
+
     # awg-quick runs amneziawg-go through this wrapper when the daemon logs, so its
     # output lands in AWG_LOG_FILE (scripts/amneziawg-go-logged.sh).
     LOGGED_DAEMON = "/usr/local/bin/amneziawg-go-logged"
@@ -165,6 +170,11 @@ class AmneziaManager:
         self._health = []
         self._health_at = None  # when /status last checked; None before the first check
         self._egress_seen = {}
+        # The scheduled IP checks (check_ips_later): how often (0: off; apply_settings), one
+        # round at a time, and the servers a start is about to probe anyway.
+        self.ip_check_seconds = 0
+        self._ip_checking = threading.Lock()
+        self._egress_pending = set()
         # Old config / Maybe blocked (services/probe.py), ticked by the monitor after the
         # sessions; its events are *session* ones. Late-bound, like netinfo below.
         self.probe = Probe(
@@ -212,7 +222,12 @@ class AmneziaManager:
         # Saved at once, so a public IP change before the next save is still caught.
         if self.backfill_config_fingerprints():
             self.save_config()
-        self.public_ip = self.detect_public_ip() or self.last_known_public_ip()
+        detected = self.detect_public_ip()
+        self.public_ip = detected or self.last_known_public_ip()
+        # The last check of it: when, and whether an answer came (the page's ↻).
+        self.public_ip_check = {"at": int(time.time()), "ok": bool(detected)}
+        if detected and self.ip_check_seconds:
+            self._take_public_ip(detected)
 
         # The last `awg show all dump`, parsed (read_telemetry), and what the loop has
         # recorded from it (services/history.py). Memory only: the monitor never writes
@@ -236,6 +251,29 @@ class AmneziaManager:
         """The host's public IPv4 address, or None (services/netinfo.py). A method of its
         own, so the tests' managers can answer it without the network."""
         return self.netinfo.detect_public_ip()
+
+    def refresh_public_ip(self):
+        """Detect the public IP again and give it to every server (their clients' Endpoint).
+        Returns it, or None when detection failed: then nothing changes, or the old
+        fallback address would go into every client config."""
+        new_ip = self.detect_public_ip()
+        self.public_ip_check = {"at": int(time.time()), "ok": bool(new_ip)}
+        if new_ip:
+            self._take_public_ip(new_ip)
+        return new_ip
+
+    def _take_public_ip(self, new_ip):
+        """Use `new_ip` from now on, and record a change (the old one: what the configs held)."""
+        stale = [s for s in self.config["servers"] if s.get("public_ip") != new_ip]
+        old = next((s["public_ip"] for s in stale if is_valid_ip(s.get("public_ip"))), None) or self.public_ip
+        self.public_ip = new_ip
+        if stale:
+            for server in stale:
+                server["public_ip"] = new_ip
+            self.save_config()
+        if old and old != new_ip:
+            detail = {"old": old, "new": new_ip, "label": self.netinfo.lookup_geoip(new_ip)[0]}
+            self.activity.record("health", "public_ip.change", detail=detail)
 
     def last_known_public_ip(self):
         """The address the servers were last given, for a boot without internet."""
@@ -361,8 +399,8 @@ class AmneziaManager:
             return {"checked_at": self._health_at, "problems": list(self._health)}
 
     def apply_settings(self):
-        """Take GeoIP (on or off, and its provider) and the daemon's log level from the
-        settings, and give nginx its part (the request lines by log_level, the trusted
+        """Take GeoIP (on or off, and its provider), the daemon's log level and how often
+        the IPs are checked from the settings, and give nginx its part (the request lines by log_level, the trusted
         proxies): rewritten and reloaded only when it differs from what start.sh or the
         last save wrote."""
         if self.settings is None:
@@ -371,6 +409,7 @@ class AmneziaManager:
         self.netinfo.enable_geoip = values["geoip"]
         self.netinfo.set_geoip_provider(values["geoip_provider"])
         self.awg_log_level = values["awg_log_level"]
+        self.ip_check_seconds = IP_CHECK_SECONDS[values["ip_check"]]
         if self.nginx_include_path:
             nginx_conf.write(values, self.nginx_include_path, self.run_command)
 
@@ -1997,18 +2036,60 @@ PersistentKeepalive = 25
         probed only on request, so the card kept showing an old exit."""
 
         def probe_later():
-            self.sleep(delay_seconds)  # the interface and its iptables rules settle
-            if self.get_server_status(server_id) != "running":
-                return
-            self.probe_server_egress_ip(server_id)
+            try:
+                self.sleep(delay_seconds)  # the interface and its iptables rules settle
+                if self.get_server_status(server_id) != "running":
+                    return
+                self.probe_server_egress_ip(server_id)
+            finally:
+                self._egress_pending.discard(server_id)
             self.events.publish("server_status", {"server_id": server_id, "status": "running"})
 
+        self._egress_pending.add(server_id)
         self.start_background_task(probe_later)
+
+    def ip_checks_due(self, now):
+        """(whether the public IP is due a check, the running servers whose egress is): the
+        last check older than the setting's interval, or a failed one than the retry's."""
+        every = self.ip_check_seconds
+        if not every:
+            return False, []
+
+        def due(at, ok):
+            return not at or now - at >= (every if ok else min(every, self.IP_CHECK_RETRY_SECONDS))
+
+        servers = []
+        for server in self.config["servers"]:
+            if server["interface"] not in self._telemetry["interfaces"] or server["id"] in self._egress_pending:
+                continue
+            probe = server.get("egress_probe") or {}
+            if due(probe.get("checked_at"), probe.get("external_ip")):
+                servers.append(server["id"])
+        return due(self.public_ip_check["at"], self.public_ip_check["ok"]), servers
+
+    def check_ips_later(self):
+        """Check the IPs that are due (ip_checks_due), off the monitor's thread, then prompt
+        the page. Called at each of its ticks; a round still running is left to finish."""
+        public, servers = self.ip_checks_due(time.time())
+        if not (public or servers) or not self._ip_checking.acquire(blocking=False):
+            return
+
+        def check():
+            try:
+                if public:
+                    self.refresh_public_ip()
+                for server_id in servers:
+                    self.probe_server_egress_ip(server_id)
+            finally:
+                self._ip_checking.release()
+            self.events.publish("ip_check", {"public": public, "servers": servers})
+
+        self.start_background_task(check)
 
     def start_traffic_monitoring(self):
         """Read telemetry every 7 s, record it in the history, and push each running
         server's to the page, with the tick's time; then the sessions, the probe's tick
-        (services/probe.py) and the failed sign-ins."""
+        (services/probe.py), the failed sign-ins and the IP checks that are due."""
 
         def monitor_traffic():
             while True:
@@ -2025,6 +2106,7 @@ PersistentKeepalive = 25
                     self.record_sessions()
                     self.probe.tick(at, self.config["servers"], self._telemetry)
                     self.record_auth_failures()
+                    self.check_ips_later()
                     self.sleep(7)
                 except Exception as e:
                     logger.error("Error in traffic monitoring: %s", e)
@@ -2181,6 +2263,8 @@ PersistentKeepalive = 25
                 "latest_handshake_at": info.get("handshake_at"),
                 "latest_handshake_seconds": seconds,
                 "active": self.is_online(seconds),
+                # None at the tick that first sees the client online: its session starts after.
+                "online_since": self.sessions.since(client.get("id")) if self.is_online(seconds) else None,
                 # Old config / Maybe blocked, or None (services/probe.py).
                 "diagnosis": self.probe.diagnosis(client.get("id")),
             }

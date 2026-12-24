@@ -13,6 +13,12 @@ class ModalUi {
         'health.problem': 'bad', 'health.clear': 'ok', 'egress.change': 'warn',
     };
 
+    // Health also lists the alerts the contract calls *session*: a client's old config or
+    // maybe blocked, and its recovery.
+    static isOfKind(e, kind) {
+        return e.kind === kind || (kind === 'health' && e.event in ModalUi.FOOT_EVENTS);
+    }
+
     static ACTIVITY_KINDS = [['all', 'All'], ['change', 'Changes'], ['session', 'Sessions'], ['health', 'Health'], ['auth', 'Sign-ins']];
 
     // The code box every view uses: a well, following the theme like the rest of the page.
@@ -60,6 +66,10 @@ class ModalUi {
                 <strong class="font-semibold">This replaces the config on the device.</strong>
                 The one handed out${issuedOn ? ` on ${safe(issuedOn)}` : ''} no longer matches. Scan or download it again.</p>`
             : '';
+        // A row per thing to hand out, its buttons in the same columns; Show opens its text under it.
+        const column = { show: 'give-show', copy: 'give-copy', download: 'give-download' }; // whole names, for Tailwind
+        const button = (act, glyph, word, what) => `<button type="button" class="btn btn-secondary btn-sm ${column[act]}" data-qr="${act}-${what}"
+            aria-label="${word} the ${{ config: 'config', link: 'vpn:// link', image: 'QR image' }[what]}"${act === 'show' ? ' aria-expanded="false"' : ''}>${icon(glyph, 'w-3.5 h-3.5')}<span class="give-word">${word}</span></button>`;
         const box = window.Ui.openDialog(`
             ${window.Ui.dialogHeader(safe(config.client_name || client.name), `${window.ServerUi.addr(client.client_ip, safe)} · ${safe(server.name)} · ${safe(server.protocol)}`)}
             <div id="qrModal" class="px-5 pb-5 flex flex-col items-center gap-4">
@@ -67,21 +77,14 @@ class ModalUi {
                 <div class="rounded-xl bg-white p-3 border border-gray-400 dark:border-[#475569]">
                     <div id="qrcode" class="flex items-center justify-center"></div>
                 </div>
-                <p class="text-xs text-center text-gray-700 dark:text-[#bac5d4]">Scan with the AmneziaVPN or AmneziaWG app. The code holds this client's private key.</p>
-                <div class="flex flex-wrap justify-center gap-2">
-                    <button type="button" class="btn btn-primary" data-qr="copy">${icon('copy')}Copy config</button>
-                    <button type="button" class="btn btn-secondary" data-qr="copy-link">${icon('copy')}Copy vpn:// link</button>
-                    <button type="button" class="btn btn-secondary" data-qr="download">${icon('download')}Download .conf</button>
-                    <button type="button" class="btn btn-ghost" data-qr="image">${icon('image')}QR image</button>
+                <p class="text-xs text-center text-gray-700 dark:text-[#bac5d4]">Scan with the AmneziaVPN or AmneziaWG app. The code, the config and the link hold this client's private key.</p>
+                <div class="give">
+                    <span class="give-what">Config</span>${button('show', 'eye', 'Show', 'config')}${button('copy', 'copy', 'Copy', 'config')}${button('download', 'download', 'Download', 'config')}
+                    <div class="give-text" hidden>${this.codeBoxHtml(config.clean_config, 'configText')}</div>
+                    <span class="give-what">vpn:// link <span class="block whitespace-nowrap text-xs font-normal text-gray-600 dark:text-[#98a6ba]">for AmneziaVPN</span></span>${button('show', 'eye', 'Show', 'link')}${button('copy', 'copy', 'Copy', 'link')}
+                    <div class="give-text" hidden>${this.codeBoxHtml(vpnLink, 'vpnLinkText', 'whitespace-pre-wrap break-all')}</div>
+                    <span class="give-what">QR image</span>${button('download', 'download', 'Download', 'image')}
                 </div>
-                <details class="help w-full text-sm text-gray-900 dark:text-[#e5e7eb]">
-                    <summary class="font-medium">Import link for AmneziaVPN (holds the private key)</summary>
-                    <div class="mt-2">${this.codeBoxHtml(vpnLink, 'vpnLinkText', 'whitespace-pre-wrap break-all')}</div>
-                </details>
-                <details class="help w-full text-sm text-gray-900 dark:text-[#e5e7eb]">
-                    <summary class="font-medium">Config text</summary>
-                    <div class="mt-2">${this.codeBoxHtml(config.clean_config, 'configText')}</div>
-                </details>
             </div>`, { size: 'max-w-md' });
 
         // The QR carries the clean config (no comments): smaller, so it scans more
@@ -89,10 +92,19 @@ class ModalUi {
         const size = Math.max(200, Math.min(320, window.innerWidth - 112));
         this.generateQrIntoContainer(box.querySelector('#qrcode'), config.clean_config, size);
         const fileBase = String(config.client_name || client.name || 'client').replace(/[^A-Za-z0-9._-]+/g, '_');
-        box.querySelector('[data-qr="copy"]').addEventListener('click', () => this.copyText(config.clean_config, 'Config'));
+        box.querySelector('[data-qr="copy-config"]').addEventListener('click', () => this.copyText(config.clean_config, 'Config'));
         box.querySelector('[data-qr="copy-link"]').addEventListener('click', () => this.copyText(vpnLink, 'Import link'));
-        box.querySelector('[data-qr="download"]').addEventListener('click', () => this.downloadClientConfig(serverId, clientId));
-        box.querySelector('[data-qr="image"]').addEventListener('click', () => {
+        box.querySelector('[data-qr="download-config"]').addEventListener('click', () => this.downloadClientConfig(serverId, clientId));
+        [['show-config', 'configText'], ['show-link', 'vpnLinkText']].forEach(([act, id]) => {
+            const show = box.querySelector(`[data-qr="${act}"]`);
+            show.addEventListener('click', () => {
+                const text = box.querySelector(`#${id}`).parentElement;
+                text.hidden = !text.hidden;
+                show.setAttribute('aria-expanded', String(!text.hidden));
+                show.querySelector('.give-word').textContent = text.hidden ? 'Show' : 'Hide';
+            });
+        });
+        box.querySelector('[data-qr="download-image"]').addEventListener('click', () => {
             const canvas = box.querySelector('#qrcode canvas');
             if (!canvas) return;
             const link = document.createElement('a');
@@ -394,7 +406,7 @@ class ModalUi {
                     <span class="text-[11px] text-right ${C.text2}">in ${view.range.replace('h', ' h')}</span>
                 </div>
                 ${this.trafficRows(view).map(({ client }) => `
-                    <div class="${cols} gap-y-1 items-center -mx-2 px-2 py-1.5 rounded-md cursor-pointer" data-traffic-client="${safe(client.id)}" title="Show this client's share; click to keep it">
+                    <div class="${cols} gap-y-1 items-center -mx-2 px-2 py-1.5 rounded-md cursor-pointer" data-traffic-client="${safe(client.id)}" title="Show this client's share\nClick to keep it">
                         <span class="flex items-center gap-2 min-w-0"><span data-traffic-dot class="w-2 h-2 rounded-full flex-none"></span><span class="text-sm font-semibold text-sky-700 dark:text-[#60a5fa] truncate">${safe(client.name)}</span></span>
                         <span data-traffic-presence class="order-3 sm:order-none col-span-2 sm:col-span-1 h-3"></span>
                         <span data-traffic-total class="flex flex-col text-xs tabular-nums text-right whitespace-nowrap text-gray-700 dark:text-[#bac5d4]"></span>
@@ -595,10 +607,10 @@ class ModalUi {
             .map((r) => ({ name: r.client.name, d: r.down[i] || 0, u: r.up[i] || 0 }))
             .filter((r) => r.d + r.u > 0.0005)
             .sort((a, b) => b.d + b.u - (a.d + a.u));
-        // In the page tooltip's look (.tip): the time dimmed, the values bold.
+        // In the page tooltip's look (.tip): the time its head, the values bold.
         tip.innerHTML = `
             <div class="tip min-w-[12.5rem]">
-                <div class="mb-1 opacity-70">${hhmm(t[i])}${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
+                <div class="tip-head mb-1"><strong>${hhmm(t[i])}</strong>${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
                 ${noData ? '<div class="opacity-70">No data</div>' : `
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.dKey}"></span><strong class="font-semibold tabular-nums">${rate(dv || 0)}</strong><span class="opacity-70">download</span></div>
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.uKey}"></span><strong class="font-semibold tabular-nums">${rate(uv || 0)}</strong><span class="opacity-70">upload</span></div>`}
@@ -616,7 +628,7 @@ class ModalUi {
 
     // What the panel recorded since it started (GET /api/activity; DEVELOPMENT.md §3,
     // Activity events), newest first, filtered here by kind and server: from the
-    // header for all of it, from a server's ⋯ for that server. While open, each SSE
+    // header for all of it, from a server's card for that server. While open, each SSE
     // `activity` event is prepended (receiveActivity), and a stream that (re)opens loads
     // it again (loadActivity), since a restarted panel counts seq from 1 again.
     /** @this {AmneziaApp} */
@@ -703,12 +715,12 @@ class ModalUi {
         if (!list || this.activityView !== view) return;
         const safe = (v) => this.escapeHtml(v ?? '');
         const ofServer = view.serverId ? view.events.filter((e) => e.server_id === view.serverId) : view.events;
-        const shown = view.kind === 'all' ? ofServer : ofServer.filter((e) => e.kind === view.kind);
+        const shown = view.kind === 'all' ? ofServer : ofServer.filter((e) => ModalUi.isOfKind(e, view.kind));
 
         /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#dialog [data-activity-kind]')).forEach((button) => {
             const kind = button.dataset.activityKind;
             const on = kind === view.kind;
-            const count = kind === 'all' ? ofServer.length : ofServer.filter((e) => e.kind === kind).length;
+            const count = kind === 'all' ? ofServer.length : ofServer.filter((e) => ModalUi.isOfKind(e, kind)).length;
             const label = ModalUi.ACTIVITY_KINDS.find(([k]) => k === kind)[1];
             button.setAttribute('aria-checked', String(on)); // .seg draws it; the pressed one's count at full strength
             button.innerHTML = `${label}<span class="hidden sm:inline ml-1 tabular-nums${on ? '' : ' opacity-70'}">${count}</span>`;
@@ -784,8 +796,9 @@ class ModalUi {
 
     // [icon, badge tone, title, detail] for one event; every value escaped. Traffic is
     // flipped to the device's side as everywhere on the page: ↓ is what the server sent.
+    // `onCard`: without the server's name and where a client is.
     /** @this {AmneziaApp} */
-    activityText(e) {
+    activityText(e, onCard = false) {
         const safe = (v) => this.escapeHtml(v ?? '');
         const d = e.detail || {};
         const tones = {
@@ -801,7 +814,7 @@ class ModalUi {
         const client = e.client ? `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client)}</span>` : 'a client';
         const mono = (v) => `<span class="font-mono">${safe(v)}</span>`;
         const muted = (v) => `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${safe(v)}</span>`;
-        const onServer = e.server ? muted(e.server) : '';
+        const onServer = e.server && !onCard ? muted(e.server) : '';
         const value = (v) => {
             if (v === true) return 'on';
             if (v === false) return 'off';
@@ -814,7 +827,7 @@ class ModalUi {
             ? `${safe(c.field)} ${mono(value(c.old))} → ${mono(value(c.new))}` : safe(c.field)).join(' · ');
         const duration = (s) => (s < 60 ? `${Math.max(0, Math.round(s))} s` : window.ServerUi.uptime(s));
         const bytes = window.ServerUi.bytes;
-        const where = d.endpoint ? `${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}${d.country ? ` ${safe(d.country)}` : ''}` : '';
+        const where = d.endpoint && !onCard ? `${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}${d.country ? ` ${safe(d.country)}` : ''}` : '';
         const from = where ? `from ${where} · ` : '';
         const count = (n, noun) => `${Number(n) || 0} ${noun}${Number(n) === 1 ? '' : 's'}`;
         const table = {
@@ -848,6 +861,8 @@ class ModalUi {
                 `${safe(window.ServerUi.DIAGNOSES[d.verdict]?.label || d.verdict)} cleared after ${duration(Number(d.duration_s) || 0)}`],
             'health.problem': ['alert', tones.warn, 'Health check failing', safe(d.problem)],
             'health.clear': ['check', tones.good, 'Health problem cleared', safe(d.problem)],
+            'public_ip.change': ['globe', tones.net, 'Public IP changed',
+                `${ip(d.old)} → ${ip(d.new)}${d.label ? ` · ${safe(d.label)}` : ''}`],
             'egress.change': ['globe', tones.net, `Egress IP of ${server} changed`,
                 `${ip(d.old)} → ${ip(d.new)}${d.label ? ` · ${safe(d.label)}` : ''}`],
             'auth.fail': ['lock', tones.bad, `Failed sign-in${Number(d.count) > 1 ? `, ${Number(d.count)} times` : ''}`,
@@ -857,23 +872,36 @@ class ModalUi {
         return [icon, tone, title, detail];
     }
 
-    // A card's foot line: [verdict, words] for one of FOOT_EVENTS, without the server's
-    // name (the card is its own); every value escaped.
+    // An event as a card's last line says it: `level` for one of FOOT_EVENTS (else null) and
+    // `icon`, the words and a detail, without the server's name (the card is its own); every
+    // value escaped.
     /** @this {AmneziaApp} */
-    footEventText(e) {
+    cardEventText(e) {
         const safe = (v) => this.escapeHtml(v ?? '');
         const d = e.detail || {};
+        const [icon, , title, detail = ''] = this.activityText(e, true);
         const client = `<span class="font-semibold text-sky-700 dark:text-[#60a5fa]">${safe(e.client || 'a client')}</span>`;
         const ip = (v) => (typeof v === 'string' && v ? window.ServerUi.addr(v, safe) : 'none');
-        const words = {
+        const name = `${e.server}: `;
+        const problem = safe(String(d.problem ?? '').startsWith(name) ? d.problem.slice(name.length) : d.problem);
+        const own = {
+            'server.create': 'Server created',
+            'server.start': 'Server started',
+            'server.stop': 'Server stopped',
+            'server.rename': 'Server renamed',
+            'server.transport': 'Transport parameters changed',
+            'server.networking': 'Networking changed',
+            'server.endpoint': 'Endpoint host changed',
             'client.old_config': `${client} is trying with an old config`,
             'client.maybe_blocked': `${client} may be blocked`,
             'client.recovered': `${client} connects again`,
-            'health.problem': safe(d.problem),
-            'health.clear': `cleared: ${safe(d.problem)}`,
+            'health.problem': problem,
+            'health.clear': `cleared: ${problem}`,
             'egress.change': `egress ${ip(d.old)} → ${ip(d.new)}`,
-        }[e.event] || safe(e.event);
-        return [ModalUi.FOOT_EVENTS[e.event] || 'off', words];
+        }[e.event];
+        const said = e.kind === 'health'; // its words are the whole of it
+        const place = e.event === 'client.online' && d.endpoint ? `from ${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}` : '';
+        return { level: ModalUi.FOOT_EVENTS[e.event] || null, icon, words: own || title, detail: said ? '' : place || detail };
     }
 
     // The server's .conf as the panel generated it. It holds the server's private key.

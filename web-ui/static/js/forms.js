@@ -36,13 +36,25 @@ class FormUi {
     }
 
     /** @this {AmneziaApp} */
-    formSelect(id, label, options, selected, { hint = '', disabled = false } = {}) {
+    formSelect(id, label, options, selected, { hint = '', disabled = false, inline = false } = {}) {
         const safe = (v) => this.escapeHtml(v ?? '');
+        const list = `<select id="${id}" class="field${inline ? ' w-auto flex-none' : ''}" ${disabled ? 'disabled' : ''}>${options.map(([value, text]) =>
+            `<option value="${safe(value)}"${String(value) === String(selected) ? ' selected' : ''}>${safe(text)}</option>`).join('')}</select>`;
+        // `inline`: a row as a switch's (formSwitch), the list in the switch's place, the
+        // hint under both.
+        if (inline) {
+            return `
+            <div class="py-1.5">
+                <div class="flex items-center justify-between gap-3">
+                    <label class="text-sm font-medium text-gray-900 dark:text-[#e5e7eb]" for="${id}">${label}</label>${list}
+                </div>
+                ${hint ? `<p class="hint">${hint}</p>` : ''}
+            </div>`;
+        }
         return `
             <div>
                 <label class="label" for="${id}">${label}</label>
-                <select id="${id}" class="field" ${disabled ? 'disabled' : ''}>${options.map(([value, text]) =>
-                    `<option value="${safe(value)}"${String(value) === String(selected) ? ' selected' : ''}>${safe(text)}</option>`).join('')}</select>
+                ${list}
                 ${hint ? `<p class="hint">${hint}</p>` : ''}
             </div>`;
     }
@@ -994,7 +1006,7 @@ class FormUi {
         const pinned = (k) => data.sources[k] === 'env';
         const hint = (k, text = '') => (pinned(k) ? this.pinnedHint(data.env[k]) : text);
         const toggle = (k, title, text) => this.formSwitch(`s-${k}`, title, hint(k, text), values[k], pinned(k));
-        const choose = (k, label, options, text) => this.formSelect(`s-${k}`, label, options, values[k], { hint: hint(k, text), disabled: pinned(k) });
+        const choose = (k, label, options, text, inline = false) => this.formSelect(`s-${k}`, label, options, values[k], { hint: hint(k, text), disabled: pinned(k), inline });
         const userPinned = access.user_source === 'env';
         const passwordPinned = access.password_source === 'env';
         const row = (k, v) => `<dt class="text-gray-700 dark:text-[#bac5d4]">${k}</dt><dd class="font-mono text-xs text-gray-900 dark:text-[#e5e7eb] min-w-0 break-all">${safe(v || '—')}</dd>`;
@@ -1060,22 +1072,26 @@ class FormUi {
                     </div>`)}
                 ${this.formSection('Privacy', `
                     <div class="flex flex-col">
-                        ${toggle('geoip', 'Show where addresses are', 'Looks up country and city of endpoint, public and egress IPs at ipapi.co, or at the provider below.')}
+                        ${toggle('geoip', 'Show each IP\'s country, city and owner', 'Asked at ipapi.co, or at the GeoIP provider below. Off hides only these: the IPs still show and are still checked.')}
                     </div>
                     <div>
                         <label class="label" for="s-geoip_provider">GeoIP provider</label>
                         <div class="flex gap-2">
                             <input id="s-geoip_provider" type="text" class="field font-mono" value="${safe(values.geoip_provider)}" placeholder="ipapi.co"
-                                spellcheck="false" autocomplete="off" ${pinned('geoip_provider') ? 'disabled' : ''}>
-                            <button type="button" class="btn btn-secondary" data-action="geoip-test">Test</button>
+                                spellcheck="false" autocomplete="off" ${pinned('geoip_provider') || !values.geoip ? 'disabled' : ''}>
+                            <button type="button" class="btn btn-secondary" data-action="geoip-test"${values.geoip ? '' : ' disabled'}>Test</button>
                         </div>
                         <p class="hint">${hint('geoip_provider', 'Empty for ipapi.co, or an https base URL answering <span class="font-mono">&lt;url&gt;/&lt;ip&gt;/json/</span> '
                             + 'in ipapi.co\'s shape, so addresses stay on your network. When it fails, ipapi.co answers instead. '
                             + 'Test asks it, as typed, where this server\'s public IP is.')}</p>
                         <p id="s-geoip-status" class="mt-1 text-xs ${this.geoipToneClass(geoipStatus.tone)}"
-                            title="Counted in memory since the panel started or the provider changed">${safe(geoipStatus.text)}</p>
+                            title="Lookups\nCounted since the panel started or the provider changed">${safe(geoipStatus.text)}</p>
                         <p id="s-geoip-test" class="mt-1 text-xs" role="status" hidden></p>
-                    </div>`)}
+                    </div>
+                    ${choose('ip_check', 'Check public and egress IPs', [['off', 'Off'], ['15m', 'Every 15 minutes'], ['30m', 'Every 30 minutes'],
+                        ['1h', 'Every hour'], ['6h', 'Every 6 hours'], ['12h', 'Every 12 hours'], ['1d', 'Every day']],
+                        'Asks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server. '
+                            + 'A new public IP goes into the client configs at once. Off checks at a start and when you press ↻.', true)}`)}
                 ${this.formSection('About', `
                     <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
                         ${row('Panel', data.about.build_label)}${row('Daemon', data.about.daemon)}${row('Tools', data.about.tools)}
@@ -1089,6 +1105,12 @@ class FormUi {
                     </div>`)}`,
             primaryLabel: 'No changes',
             ctx,
+        });
+        // With the lookups off the provider is not asked: its field and Test follow the switch.
+        const geoip = this.control('s-geoip');
+        geoip.addEventListener('change', () => {
+            this.control('s-geoip_provider').disabled = !geoip.checked || pinned('geoip_provider');
+            /** @type {HTMLButtonElement} */ (document.querySelector('#drawerBody [data-action="geoip-test"]')).disabled = !geoip.checked;
         });
         this.checkIptables();
     }
@@ -1212,6 +1234,7 @@ class FormUi {
         const banner = document.getElementById('passwordBanner');
         if (banner) banner.hidden = !saved.access.password_is_default;
         this.renderAttention();
+        this.loadPublicIp(); // how often the IPs are checked colours their ↻
     }
 
     // The sign-in in its own dialog, from ⚙'s Change password or the Attention box: the

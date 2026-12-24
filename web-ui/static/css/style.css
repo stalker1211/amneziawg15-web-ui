@@ -31,12 +31,11 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
     position: fixed;
     z-index: 70;
     pointer-events: none;
-    max-width: 340px;
-    white-space: pre-line;
+    max-width: min(380px, calc(100vw - 16px));
 }
 /* A list as a table (Ui.registerTip): wider, its own cells deciding where lines break. */
 #tip:has(table) {
-    max-width: min(520px, calc(100vw - 16px));
+    max-width: min(640px, calc(100vw - 16px));
     white-space: normal;
 }
 

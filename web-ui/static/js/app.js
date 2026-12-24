@@ -1,7 +1,7 @@
 // AmneziaWG Web UI - Main Application JavaScript
 //
-// One class, AmneziaApp; forms.js (the drawer forms) and modals.js (the dialog views)
-// add their methods to its prototype, and the instance is the top-level `amneziaApp`.
+// One class, AmneziaApp; forms.js (the drawer forms), modals.js (the dialog views) and
+// tips.js add their methods to its prototype, and the instance is the top-level `amneziaApp`.
 // What is in here, in file order (DEVELOPMENT.md §12 groups the methods by job):
 //
 //   state and boot                 constructor, init
@@ -10,7 +10,7 @@
 //   theme                          getPreferredTheme ... updateThemeButton
 //   protocol field gating          toggleProtocolFields
 //   live updates (/api/events)     setupLiveUpdates, openEvents, recoverEvents, updateStatus
-//   public IP and egress probe     updatePublicIp, refreshPublicIp, probeServerEgressIp
+//   public IP and egress probe     updatePublicIp, refreshPublicIp, probeServerEgressIp, patchIpChecks
 //   loading and rendering          loadServers (the one request), renderServers, updateServerTraffic
 //   traffic history and charts     loadTrafficHistory, appendTrafficTick, drawTraffic, lastHour, sparks
 //   page actions                   deleteServer ... toggleServer, getJson/postJson, showTempMessage
@@ -42,6 +42,15 @@ class AmneziaApp {
         // cards' foot lines and the open health problems; the foot each card shows.
         this.recentActivity = [];
         this.footHtml = {};
+        // The stopped servers whose clients are shown (fold-clients).
+        this.unfolded = new Set();
+        // The last 24 h per server for the tips (tips.js dayOf): {at, data}, and who is asked.
+        this.dayTraffic = new Map();
+        this.dayPending = new Set();
+        // How often the IPs are checked by themselves (0: off) and the public one's last
+        // check, {at, ok}: they colour each ↻ (patchIpChecks). A server's is its egress_probe.
+        this.ipCheckSeconds = 0;
+        this.publicIpCheck = null;
         this.attentionHtml = null;
         // What the page knows of each Internet IP for the address tip: {cc, place, owner},
         // from the payloads (noteGeo), else asked once (lookupGeo, GET /api/geo/<ip>).
@@ -225,6 +234,9 @@ class AmneziaApp {
             'server-settings': (el) => this.showServerConfig(el.dataset.server),
             'server-menu': (el) => this.openServerMenu(el.dataset.server, el),
             'server-traffic': (el) => this.showServerTraffic(el.dataset.server),
+            'server-logs': (el) => this.openServerLogs(el.dataset.server),
+            'start-server': (el) => this.toggleServer(el.dataset.server, true),
+            'fold-clients': (el) => this.foldClients(el.dataset.server),
             'probe-egress': (el) => this.probeServerEgressIp(el.dataset.server, el),
             'raw-config': (el) => this.showRawServerConfig(el.dataset.server),
             'toggle-client': (el) => this.toggleClientSuspend(...ids(el)),
@@ -429,6 +441,8 @@ class AmneziaApp {
         });
         on('ping', () => {});
         on('server_status', () => this.loadServers());
+        // A scheduled check of the public IP or a server's egress is done.
+        on('ip_check', () => { this.loadPublicIp(); this.loadServers(); });
         on('traffic_update', (event) => {
             const data = JSON.parse(event.data);
             this.updateServerTraffic(data.server_id, data.traffic, data.at, data.totals);
@@ -487,7 +501,7 @@ class AmneziaApp {
         if (typeof isConnected !== 'boolean') return;
         if (frame) {
             frame.dataset.state = isConnected ? 'connected' : 'reconnecting';
-            frame.title = isConnected ? `${message}; traffic refreshes every 7 s` : message;
+            frame.title = isConnected ? 'Live\nUpdates every 7 s' : `Reconnecting\n${message}`;
         }
         if (label) label.textContent = isConnected ? 'Live' : 'Reconnecting…';
         if (dot) dot.className = `w-2 h-2 rounded-full ${isConnected ? 'bg-green-500 dark:bg-[#16a34a]' : 'bg-amber-500'}`;
@@ -527,6 +541,7 @@ class AmneziaApp {
         try {
             // A 502 means detection failed and nothing was changed.
             const data = await this.postJson('/api/system/refresh-ip', {});
+            this.publicIpCheck = { at: Date.now() / 1000, ok: true };
             this.updatePublicIp(data.public_ip, data.public_ip_geo_country_code, data.public_ip_geo, data.public_ip_geo_owner);
             await this.loadServers();
             if (data.public_ip === before) {
@@ -538,6 +553,8 @@ class AmneziaApp {
                     : `Public IP changed to ${data.public_ip}`, stale ? 'info' : 'success');
             }
         } catch (error) {
+            this.publicIpCheck = { at: Date.now() / 1000, ok: false };
+            this.patchIpChecks();
             console.error('Error refreshing IP:', error);
             this.showTempMessage(error.message, 'error');
         } finally {
@@ -597,6 +614,9 @@ class AmneziaApp {
     async loadPublicIp() {
         try {
             const data = await (await this.apiFetch('/api/system/status')).json();
+            this.ipCheckSeconds = Number(data.ip_check_seconds) || 0;
+            this.publicIpCheck = data.public_ip_check || null;
+            this.patchIpChecks();
             if (data.public_ip) {
                 this.updatePublicIp(data.public_ip, data.public_ip_geo_country_code, data.public_ip_geo, data.public_ip_geo_owner);
             } else {
@@ -663,9 +683,17 @@ class AmneziaApp {
             clients,
             traffic,
             sparks: this.sparks(server),
+            unfolded: this.unfolded.has(serverId),
             escapeHtml: (v) => this.escapeHtml(v),
             isClientActiveFromTraffic: (clientTraffic) => this.isClientActiveFromTraffic(clientTraffic),
         });
+    }
+
+    // A stopped server's clients, shown or folded; the focus stays on the line's button.
+    foldClients(serverId) {
+        if (!this.unfolded.delete(serverId)) this.unfolded.add(serverId);
+        this.renderServers(this.lastServers);
+        /** @type {HTMLElement | null} */ (document.querySelector(`[data-action="fold-clients"][data-server="${CSS.escape(serverId)}"]`))?.focus();
     }
 
     // The status strip: servers running, clients online (handshake <= 5 min), and every
@@ -688,6 +716,7 @@ class AmneziaApp {
         set('stripClientsOnline', online);
         set('stripClientsTotal', total);
 
+        this.patchIpChecks();
         const live = servers.filter((s) => s.status === 'running');
         const rateNow = live.reduce((a, s) => a + Object.values(s.traffic || {})
             .reduce((b, t) => b + (Number(t?.sent_bps) || 0) + (Number(t?.received_bps) || 0), 0), 0) / 1e6;
@@ -696,15 +725,26 @@ class AmneziaApp {
         if (chart) chart.innerHTML = live.length ? window.Charts.mirrored({ w: 76, h: 22, ...this.lastHour(live, 48) }).svg : '';
     }
 
+    openServerLogs(serverId) {
+        const server = (this.lastServers || []).find((s) => s.id === serverId);
+        if (server) this.showServerLogs(serverId, server.interface);
+    }
+
+    // A server's ⋯: Rename and Delete, after the line's actions where they are not shown (a phone).
     openServerMenu(serverId, anchor) {
         const server = (this.lastServers || []).find((s) => s.id === serverId);
         if (!server) return;
+        const run = {
+            'server-settings': () => this.showServerConfig(serverId),
+            'server-traffic': () => this.showServerTraffic(serverId),
+            'server-activity': () => this.showActivity(serverId),
+            'server-logs': () => this.openServerLogs(serverId),
+            'raw-config': () => this.showRawServerConfig(serverId),
+        };
+        const hidden = window.ServerUi.LINE_ACTIONS.filter(([action]) =>
+            !anchor.parentElement.querySelector(`[data-action="${action}"]`)?.getClientRects().length);
         window.Ui.openMenu(anchor, [
-            { label: 'Settings', icon: 'gear', run: () => this.showServerConfig(serverId) },
-            { label: 'Traffic', icon: 'activity', run: () => this.showServerTraffic(serverId) },
-            { label: 'Activity', icon: 'history', run: () => this.showActivity(serverId) },
-            { label: 'Full config', icon: 'code', run: () => this.showRawServerConfig(serverId) },
-            { label: 'AWG Logs', icon: 'logs', run: () => this.showServerLogs(serverId, server.interface) },
+            ...hidden.map(([action, label, icon]) => ({ label, icon, run: run[action] })),
             { label: 'Rename', icon: 'edit', run: () => this.renameServer(serverId, document.querySelector(`[data-name="${serverId}"]`)) },
             '-',
             { label: 'Delete server', icon: 'trash', danger: true, run: () => this.deleteServer(serverId) },
@@ -713,7 +753,7 @@ class AmneziaApp {
 
     openClientMenu(serverId, clientId, anchor) {
         window.Ui.openMenu(anchor, [
-            { label: 'Edit', icon: 'edit', run: () => this.showClientParamsModal(serverId, clientId) },
+            { label: 'Settings', icon: 'gear', run: () => this.showClientParamsModal(serverId, clientId) },
             { label: 'Rename', icon: 'edit', run: () => this.renameClient(serverId, clientId, document.querySelector(`[data-name="${clientId}"]`)) },
             { label: 'Download .conf', icon: 'download', run: () => this.downloadClientConfig(serverId, clientId) },
             '-',
@@ -796,19 +836,29 @@ class AmneziaApp {
             this.healthProblems().filter((p) => p.serverId === server.id));
     }
 
-    // The card's foot: the server's last alert or clear (ModalUi.FOOT_EVENTS), as a
-    // lan-dash tile's; a click opens its Activity. Nothing without one: the foot hides.
+    // The card's last line: the server's newest event of any kind, and at the line's end (not
+    // on a phone) its last alert or clear (ModalUi.FOOT_EVENTS) when that is an older one,
+    // since clients coming and going would soon push it off. A click opens its Activity.
+    // Nothing without an event: the foot hides.
     serverFootHtml(serverId) {
+        const events = this.recentActivity.filter((e) => e.server_id === serverId);
+        if (!events.length) return '';
+        const alert = events.find((e) => window.ModalUi.FOOT_EVENTS[e.event]);
+        return this.footPartHtml(events[0], 'foot-last', true)
+            + (alert && alert !== events[0] ? this.footPartHtml(alert, 'foot-alert') : '');
+    }
+
+    // One event on that line: its mark, the time (the day too when not today), its words.
+    footPartHtml(e, cls, full = false) {
         const S = window.ServerUi;
-        const e = this.recentActivity.find((x) => x.server_id === serverId && window.ModalUi.FOOT_EVENTS[x.event]);
-        if (!e) return '';
-        const [level, words] = this.footEventText(e);
+        const { level, icon, words, detail } = this.cardEventText(e);
+        const mark = level ? `<span class="${S.VMARK[level]}">${S.GLYPH[level]}</span>`
+            : `<span class="${e.event === 'client.online' ? 'text-green-700 dark:text-[#4ade80]' : 'text-gray-600 dark:text-[#98a6ba]'}">${window.Ui.icon(icon, 'w-3 h-3')}</span>`;
         const at = new Date(e.ts);
         const when = at.toDateString() === new Date().toDateString()
             ? window.ModalUi.clock(at).slice(0, 5) : S.stamp(at.getTime() / 1000);
-        return `<span class="${S.VMARK[level]}">${S.GLYPH[level]}</span>`
-            + `<span class="flex-none tabular-nums text-gray-600 dark:text-[#98a6ba]">${when}</span>`
-            + `<span class="min-w-0 truncate">${words}</span>`;
+        return `<span class="${cls}">${mark}<span class="flex-none tabular-nums text-gray-600 dark:text-[#98a6ba]">${when}</span>`
+            + `<span class="min-w-0 truncate">${words}${full && detail ? `<span class="text-gray-600 dark:text-[#98a6ba]"> · ${detail}</span>` : ''}</span></span>`;
     }
 
     // A card's verdict (its border and mark) and foot, in place: telemetry may bring a
@@ -926,70 +976,6 @@ class AmneziaApp {
         window.Ui.refreshTip();
     }
 
-    // lan-dash's list tips (Ui.registerTip): a caption and a row per item, built when shown.
-    registerTips() {
-        const S = window.ServerUi;
-        const safe = (v) => this.escapeHtml(v ?? '');
-        const active = (t) => this.isClientActiveFromTraffic(t);
-        const servers = () => this.lastServers || [];
-        window.Ui.registerTip('verdict', (el) => {
-            const server = servers().find((s) => s.id === el.dataset.server);
-            if (!server) return '';
-            const v = this.serverVerdict(server);
-            const rows = v.items.length
-                ? v.items.map((i) => [i.level, `<strong>${safe(i.name)}</strong>`, safe(i.words)])
-                : [[v.level, `<strong>${v.level === 'ok' ? 'Running' : 'Stopped'}</strong>`, v.level === 'ok' ? 'nothing to look at' : '']];
-            return this.tipTable(safe(server.name), rows);
-        });
-        // Every Internet IP's (ServerUi.addr), the same wherever it shows: flag and address,
-        // its place, who holds it (bold).
-        window.Ui.registerTip('addr', (el) => {
-            const ip = el.dataset.addr;
-            const geo = this.geo.get(ip);
-            if (!geo) this.lookupGeo(ip);
-            const muted = (text) => `<div class="opacity-75">${text}</div>`;
-            const head = `<div class="whitespace-nowrap">${S.flagHtml(geo?.cc)}<span class="${S.addrClass(ip)}">${safe(ip)}</span></div>`;
-            if (!geo) return head + muted('looking up…');
-            if (!geo.place && !geo.owner) return head + muted('no place known');
-            return head + (geo.place ? `<div>${safe(geo.place)}</div>` : '')
-                + (geo.owner ? `<div><strong class="font-semibold">${safe(geo.owner)}</strong></div>` : '');
-        });
-        window.Ui.registerTip('servers', () => this.tipTable('Servers', servers().map((s) => {
-            const clients = s.clients || [];
-            const online = clients.filter((c) => S.isOnline(s, c, (s.traffic || {})[c.id], active)).length;
-            return s.status === 'running'
-                ? ['ok', `<strong>${safe(s.name)}</strong>`, `running · ${online} of ${clients.length} online`]
-                : ['off', `<strong>${safe(s.name)}</strong>`, `stopped · ${clients.length} client${clients.length === 1 ? '' : 's'}`];
-        })));
-        window.Ui.registerTip('clients', () => {
-            const rows = [];
-            servers().forEach((s) => (s.clients || []).forEach((c) => {
-                const t = (s.traffic || {})[c.id] || {};
-                if (!S.isOnline(s, c, t, active)) return;
-                const cc = String(t.geo_country_code || '').toUpperCase();
-                rows.push(['ok', `<strong>${safe(c.name)}</strong>`, safe(s.name),
-                    t.endpoint ? `${S.flagHtml(cc)}${S.addr(t.endpoint, safe)}` : '']);
-            }));
-            return this.tipTable(rows.length ? 'Online: a handshake in the last 5 minutes' : 'No client online', rows);
-        });
-        window.Ui.registerTip('traffic', () => {
-            const rate = (s, key) => window.Charts.rateNum(Object.values(s.traffic || {})
-                .reduce((a, t) => a + (Number(t?.[key]) || 0), 0) / 1e6);
-            return this.tipTable('The last hour: download above the line, upload below; now, Mbit/s',
-                servers().filter((s) => s.status === 'running').map((s) =>
-                    ['ok', `<strong>${safe(s.name)}</strong>`, `↓ ${rate(s, 'sent_bps')}`, `↑ ${rate(s, 'received_bps')}`]));
-        });
-    }
-
-    // [level, ...cells] rows under a caption, each with its level's swatch; every cell
-    // already escaped. A rate's cell ("↓ 4.1") is right-aligned.
-    tipTable(caption, rows) {
-        const S = window.ServerUi;
-        const cells = (list) => list.map((c) => `<td${/^[↓↑]/.test(c) ? ' class="num"' : ''}>${c}</td>`).join('');
-        return `<div class="tt">${caption}</div><table class="tx"><tbody>${rows.map(([level, ...rest]) =>
-            `<tr><td><span class="sw ${S.SWATCH[level]}"></span></td>${cells(rest)}</tr>`).join('')}</tbody></table>`;
-    }
-
     // --- traffic history: the page's last hour, and the small charts drawn from it ------
 
     // Each running server's last hour. On a resync every one (ticks may have been
@@ -1105,7 +1091,19 @@ class AmneziaApp {
         const now = document.querySelector(`[data-band-now="${server.id}"]`);
         if (now) now.innerHTML = window.ServerUi.bandNowHtml(server.traffic || {});
         const total = document.querySelector(`[data-total="${server.id}"]`);
-        if (total) total.innerHTML = window.ServerUi.totalHtml(server.totals, server.egress_probe);
+        if (total) total.innerHTML = window.ServerUi.totalHtml(server.totals);
+    }
+
+    // Each IP's ↻ in the colour of its last check (ServerUi.ipCheckLevel); at each tick too,
+    // since a check grows old.
+    patchIpChecks() {
+        const level = (at, ok) => window.ServerUi.ipCheckLevel(at, ok, this.ipCheckSeconds);
+        document.querySelectorAll('[data-tip="egress"]').forEach((/** @type {HTMLElement} */ button) => {
+            const probe = (this.lastServers || []).find((s) => s.id === button.dataset.server)?.egress_probe;
+            button.dataset.level = level(probe?.checked_at, !!probe?.external_ip);
+        });
+        const button = this.getElement('refreshIpBtn');
+        if (button) button.dataset.level = this.publicIpCheck ? level(this.publicIpCheck.at, this.publicIpCheck.ok) : '';
     }
 
     // Every chart on the page: the bands, the sparklines and the strip.

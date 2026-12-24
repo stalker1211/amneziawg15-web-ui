@@ -3,9 +3,9 @@
 // `window` (and top-level names). Types come from the code itself (`typeof`), so
 // nothing here restates a signature.
 
-// forms.js and modals.js copy their methods onto AmneziaApp.prototype; each of those
+// forms.js, modals.js and tips.js copy their methods onto AmneziaApp.prototype; each of those
 // methods says `@this {AmneziaApp}`. One way only: the reverse would be a cycle.
-interface AmneziaApp extends FormUi, ModalUi {}
+interface AmneziaApp extends FormUi, ModalUi, TipUi {}
 
 // Readonly<> on the plain objects: in a .js file TypeScript treats an object built from a
 // literal as open and lets any property through, so `window.Ui.tost` would pass.
@@ -18,6 +18,7 @@ interface Window {
     ServerUi: typeof ServerUi;
     FormUi: typeof FormUi;
     ModalUi: typeof ModalUi;
+    TipUi: typeof TipUi;
 }
 
 // A chart series (charts.js): Mbit/s per point, null where there is no data.

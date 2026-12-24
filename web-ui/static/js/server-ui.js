@@ -163,7 +163,7 @@ class ServerUi {
         return `server-card rounded-xl border bg-white dark:bg-[#1f2937] ${border}`;
     }
 
-    // The mark's title in words (its tip is the table, AmneziaApp's 'verdict' tip).
+    // The mark's title in words (its tip is the server's, tips.js).
     static verdictWords(verdict) {
         if (verdict.items.length) return verdict.items.map((i) => `${i.name}: ${i.words}`).join('; ');
         return verdict.level === 'ok' ? 'Running: nothing to look at' : 'Stopped';
@@ -173,10 +173,18 @@ class ServerUi {
         return { className: `${ServerUi.VMARK[verdict.level]} text-[15px]`, text: ServerUi.GLYPH[verdict.level], title: ServerUi.verdictWords(verdict) };
     }
 
-    // A card in two rows: the mark, the name (it opens the settings), Running or Stopped and
-    // the facts, then + Client and ⋯; under them the last hour's graph, with the egress and
-    // the totals beside it. A stopped server has the first row only, and the foot shows only
-    // when there was an alert. The switch is in the settings drawer (FormUi.stateSection).
+    // What a card's line does beside + Client: [data-action, words, icon]. ⋯ holds Rename and
+    // Delete, and on a phone these too (AmneziaApp.openServerMenu).
+    static LINE_ACTIONS = [
+        ['server-settings', 'Settings', 'gear'], ['server-traffic', 'Traffic', 'activity'], ['server-activity', 'Activity', 'history'],
+        ['server-logs', 'AWG Logs', 'logs'], ['raw-config', 'Full config', 'code'],
+    ];
+
+    // A card: the head on its own ground (the mark, the name, which opens the settings,
+    // Running or Stopped, + Client and the icons; the facts under them), the last hour's graph
+    // with the egress and the totals beside it, the clients, and the last event (`foot`). A
+    // stopped server has no graph, a Start button, and its clients folded. Stopping is the
+    // switch in the settings drawer (FormUi.stateSection).
     static serverCardHtml({ server, escapeHtml, renderServerClients, verdict = ServerUi.verdict(server, server.traffic || {}), foot = '' }) {
         const safe = (v) => escapeHtml(v ?? '');
         const icon = window.Ui.icon;
@@ -191,7 +199,7 @@ class ServerUi {
             `<span>UDP <span class="font-mono">${safe(server.port)}</span></span>`,
             ServerUi.addr(server.subnet, safe),
             `<span class="font-mono">${safe(server.interface)}</span>`,
-            ...(server.endpoint_host ? [`<span title="Clients dial this host">→ ${ServerUi.addr(server.endpoint_host, safe)}</span>`] : []),
+            ...(server.endpoint_host ? [`<span title="Endpoint host\nClients dial this address">→ ${ServerUi.addr(server.endpoint_host, safe)}</span>`] : []),
             `<span>NAT ${server.enable_nat ? 'on' : 'off'}</span>`,
             `<span>LAN ${server.block_lan_cidrs ? 'blocked' : 'allowed'}</span>`,
             `<button type="button" data-action="server-settings" data-server="${id}"
@@ -202,17 +210,12 @@ class ServerUi {
         const probe = server.egress_probe && typeof server.egress_probe === 'object' ? server.egress_probe : null;
         let egress = '<span>not checked yet</span>';
         if (probe?.external_ip) {
-            const via = probe.service_name || probe.service;
             const cc = String(probe.external_ip_geo_country_code || '').toUpperCase();
             const place = probe.external_ip_geo || cc;
-            // When and through what: in the tip, so the place has the line's room; how long ago
-            // is at the end of the Total line.
-            const at = ServerUi.stamp(probe.checked_at);
-            const checked = at ? `Checked ${at}${via ? ` through ${via}` : ''}` : '';
             egress = `${ServerUi.placedAddr(probe.external_ip, safe, cc)}
-                <span class="card-city" title="${safe([place, checked].filter(Boolean).join('. '))}">${safe(place || checked)}</span>`;
+                <span class="card-city" title="${safe(place)}">${safe(place)}</span>`;
         } else if (probe) {
-            egress = `<span class="text-red-700 dark:text-[#f87171]" title="${safe(probe.error || '')}">No external access</span>`;
+            egress = `<span class="text-red-700 dark:text-[#f87171]" title="${safe(['Last check failed', probe.error].filter(Boolean).join('\n'))}">No external access</span>`;
         }
 
         // The last hour of a running server; a click opens the Traffic dialog. AmneziaApp
@@ -230,33 +233,35 @@ class ServerUi {
                 </button>
                 <div class="card-side well text-gray-700 dark:text-[#bac5d4]">
                     <div class="card-line"><span class="section-title">Egress</span>${egress}
-                        <button type="button" class="icon-btn card-again" data-action="probe-egress" data-server="${id}" aria-label="Check egress IP again" title="Check egress IP again">${icon('refresh', 'w-3.5 h-3.5')}</button></div>
-                    <div class="card-line" data-total="${id}">${ServerUi.totalHtml(server.totals, probe)}</div>
+                        <button type="button" class="icon-btn card-again" data-action="probe-egress" data-server="${id}" data-tip="egress" aria-label="Check egress IP again" title="Check egress IP again">${icon('refresh', 'w-3.5 h-3.5')}</button></div>
+                    <div class="card-line" data-total="${id}">${ServerUi.totalHtml(server.totals)}</div>
                 </div>
             </div>` : '';
 
         const mark = ServerUi.markAttrs(verdict);
         const dim = running ? '' : 'opacity-75 dimmed';
         const dot = running ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]';
-        // The foot is :empty without an alert, so no space around it.
+        // The foot is :empty without an event, so no space around it.
         return `
         <article class="${ServerUi.cardClass(verdict.level)}" aria-label="${safe(server.name)}" data-server-id="${id}">
             <div class="card-head">
                 <div class="card-name">
-                    <span data-mark="${id}" data-tip="verdict" data-server="${id}" class="${mark.className}" title="${safe(mark.title)}">${mark.text}</span>
+                    <span data-mark="${id}" data-tip="server" data-server="${id}" class="${mark.className}" title="${safe(mark.title)}">${mark.text}</span>
                     <h3 class="min-w-0 flex"><button type="button" class="name-link text-[15px] text-gray-900 dark:text-[#f1f5f9] truncate"
-                        data-action="server-settings" data-server="${id}" data-name="${id}" title="${safe(server.name)}">${safe(server.name)}</button></h3>
+                        data-action="server-settings" data-server="${id}" data-name="${id}" data-tip="server" title="${safe(server.name)}">${safe(server.name)}</button></h3>
                     <span class="flex-none inline-flex items-center gap-1.5 text-[13px] text-gray-700 dark:text-[#bac5d4]"><span class="w-2 h-2 rounded-full flex-none ${dot}"></span>${running ? 'Running' : 'Stopped'}</span>
                 </div>
                 <p class="card-facts text-gray-700 dark:text-[#bac5d4] ${dim}">${facts}</p>
                 <div class="card-btns">
-                    <button type="button" class="btn btn-secondary btn-sm" data-action="add-client" data-server="${id}">${icon('userPlus', 'w-3.5 h-3.5')}Client</button>
+                    ${running ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-action="start-server" data-server="${id}">${icon('power', 'w-3.5 h-3.5')}Start</button>`}
+                    <button type="button" class="btn btn-tint btn-sm" data-action="add-client" data-server="${id}">${icon('userPlus', 'w-3.5 h-3.5')}Client</button>
+                    ${ServerUi.LINE_ACTIONS.map(([action, words, glyph]) => `<button type="button" class="icon-btn card-act" data-action="${action}" data-server="${id}" aria-label="${words}: ${safe(server.name)}" title="${words}">${icon(glyph)}</button>`).join('')}
                     <button type="button" class="icon-btn" data-action="server-menu" data-server="${id}" aria-label="More actions for ${safe(server.name)}" aria-haspopup="menu" title="More">${icon('dots')}</button>
                 </div>
             </div>${band}
             <div id="clients-${id}" class="border-t border-gray-300 dark:border-[#334155] ${dim}">${renderServerClients(server.id, server.clients || [])}</div>
-            <button type="button" data-action="server-activity" data-server="${id}" data-foot="${id}" title="Open this server's activity"
-                class="card-foot w-full flex items-baseline gap-1.5 rounded-b-xl border-t border-gray-300 dark:border-[#334155] text-left text-xs text-gray-700 dark:text-[#bac5d4] hover:bg-gray-100 dark:hover:bg-[#273449]">${foot}</button>
+            <button type="button" data-action="server-activity" data-server="${id}" data-foot="${id}" data-tip="events" title="Last events"
+                class="card-foot w-full flex items-center gap-1.5 rounded-b-xl border-t border-gray-300 dark:border-[#334155] text-left text-xs text-gray-700 dark:text-[#bac5d4] hover:bg-gray-100 dark:hover:bg-[#273449]">${foot}</button>
         </article>`;
     }
 
@@ -270,9 +275,8 @@ class ServerUi {
 
     // A server's totals since its interface came up (`totals`, the kernel's counters, so a
     // suspended or deleted client's share stays in them), on one line: "Total ↓ 19.15 GiB
-    // ↑ 3.87 GiB since 09:14"; the uptime on hover. The line's end says how old the egress
-    // above it is, where there is room (.card-checked): redrawn at each tick, so it stays true.
-    static totalHtml(totals, probe = null) {
+    // ↑ 3.87 GiB since 09:14"; the uptime on hover.
+    static totalHtml(totals) {
         const C = window.Charts.C;
         const t = totals || {};
         const started = Number(t.since);
@@ -285,11 +289,10 @@ class ServerUi {
         const title = known ? `Up ${ServerUi.uptime(Date.now() / 1000 - started)}` : 'Since the server started';
         const part = (arrow, key) => {
             const [num, unit] = ServerUi.bytes(t[key]).split(' ');
-            return `<span class="tabular-nums">${arrow} <strong class="font-semibold ${C.text}">${num}</strong> ${unit}</span>`;
+            return `<span class="tabular-nums"><span class="${arrow === '↓' ? 'arrow-down' : 'arrow-up'}">${arrow}</span> <strong class="font-semibold ${C.text}">${num}</strong> ${unit}</span>`;
         };
         return `<span class="section-title">Total</span>${part('↓', 'sent_bytes')}${part('↑', 'received_bytes')}`
-            + `<span class="text-gray-600 dark:text-[#98a6ba]" title="${title}">${since}</span>`
-            + (probe?.checked_at ? `<span class="card-checked text-gray-600 dark:text-[#98a6ba]">IP checked ${ServerUi.ago(probe.checked_at)}</span>` : '');
+            + `<span class="card-since text-gray-600 dark:text-[#98a6ba]" title="${title}">${since}</span>`;
     }
 
     // "3 d 4 h", "2 h 10 min", "5 min": how long an interface has been up.
@@ -307,22 +310,47 @@ class ServerUi {
         return `<strong class="font-semibold">${online}</strong> of ${clients.length} online`;
     }
 
-    static SPARK_TITLE = 'The last hour (download above the line, upload below) and the rate now';
+    // An IP's last check: '' (never asked for: the checks are off and it is fine), 'ok' within
+    // the interval (10 min of grace: a round may wait for the one before), 'late' after it,
+    // 'bad' a failed one, 'never'.
+    static ipCheckLevel(at, ok, every, now = Date.now() / 1000) {
+        if (!Number(at)) return 'never';
+        if (!ok) return 'bad';
+        if (!every) return '';
+        return now - at <= every + 600 ? 'ok' : 'late';
+    }
+
+    // How old a handshake is: the server takes its session for 180 s (WireGuard's
+    // RejectAfterTime), and the panel calls the client offline after 300.
+    static handshakeLevel(seconds) {
+        const s = seconds === null || seconds === undefined ? NaN : Number(seconds);
+        return !Number.isFinite(s) ? '' : s <= 180 ? 'fresh' : s <= 300 ? 'late' : 'old';
+    }
+
+    // Two ends: joined while the client is online, apart after.
+    static handshakeIcon(level) {
+        return level ? window.Ui.icon(level === 'old' ? 'apart' : 'joined', 'w-3.5 h-3.5') : '';
+    }
 
     // The Clients table of one card, rendered with the servers: its heads say once what
-    // every row used to. Telemetry then patches the data-cell elements in place
+    // every row used to. A stopped server's is one line, a button that shows the rows
+    // (`unfolded`). Telemetry then patches the data-cell elements in place
     // (patchClients), so the buttons, keyboard focus, a text selection and an open ⋯ menu
     // survive every update. `sparks` holds each online client's last hour, bucketed
     // ({down, up}; AmneziaApp.sparks).
-    static renderServerClientsHtml({ server, clients, traffic, sparks = {}, escapeHtml, isClientActiveFromTraffic }) {
+    static renderServerClientsHtml({ server, clients, traffic, sparks = {}, unfolded = false, escapeHtml, isClientActiveFromTraffic }) {
         const safe = (v) => escapeHtml(v ?? '');
-        const head = `<div class="cl-row cl-heads text-gray-600 dark:text-[#98a6ba]">
-            <span class="cl-name">Clients<span class="cl-count text-gray-700 dark:text-[#bac5d4]" data-cell="summary">${ServerUi.summaryHtml({ server, clients, traffic, isClientActiveFromTraffic })}</span></span>
-            <span class="cl-from">From</span><span class="cl-seen">Handshake</span><span class="cl-now" title="${ServerUi.SPARK_TITLE}">Now</span>
-            <span class="cl-total" title="Downloaded and uploaded by the device">Total</span><span class="cl-ctl"></span></div>`;
+        const count = `<span class="cl-name">Clients<span class="cl-count text-gray-700 dark:text-[#bac5d4]" data-cell="summary">${ServerUi.summaryHtml({ server, clients, traffic, isClientActiveFromTraffic })}</span></span>`;
+        const folds = server.status === 'stopped' && clients.length > 0;
+        const head = folds ? `<button type="button" class="cl-row cl-heads cl-fold text-gray-600 dark:text-[#98a6ba]" data-action="fold-clients" data-server="${safe(server.id)}" aria-expanded="${unfolded}">
+            ${count}<span class="cl-fold-word">${unfolded ? 'Hide' : 'Show'}</span></button>` : `<div class="cl-row cl-heads text-gray-600 dark:text-[#98a6ba]">
+            ${count}
+            <span class="cl-from">From</span><span class="cl-seen">Last seen</span><span class="cl-now">Now</span>
+            <span class="cl-total">Total</span><span class="cl-ctl"></span></div>`;
         if (clients.length === 0) {
             return `${head}<p class="px-3.5 md:px-5 pt-1 pb-3 text-[13px] text-gray-700 dark:text-[#bac5d4]">No clients yet. Add one with + Client.</p>`;
         }
+        if (folds && !unfolded) return head;
         const rows = clients.map((client) => ServerUi.clientRowHtml({
             server, client, clientTraffic: traffic[client.id] || {}, spark: sparks[client.id], safe, isClientActiveFromTraffic,
         })).join('');
@@ -336,13 +364,13 @@ class ServerUi {
             label: 'Old config',
             pill: 'pill-bad hover:bg-red-200 dark:hover:bg-[#5c1a1a]',
             row: 'bg-red-50 dark:bg-[#2a1c24]',
-            title: 'Its handshakes carry parameters this server no longer uses. Show the evidence.',
+            title: 'Old config',
         },
         maybe_blocked: {
             label: 'Maybe blocked',
             pill: 'bg-orange-100 text-orange-800 hover:bg-orange-200 dark:bg-[#431407] dark:text-[#fdba74] dark:hover:bg-[#5c1d0a]',
             row: 'bg-orange-50 dark:bg-[#29221e]',
-            title: 'The server answers its handshakes and none completes. Show the evidence.',
+            title: 'Maybe blocked',
         },
     };
 
@@ -365,20 +393,28 @@ class ServerUi {
             verdict: diagnosis ? verdict : '',
             diagnosis: diagnosis
                 ? `<button type="button" class="pill flex-none ${diagnosis.pill}" data-action="client-diagnosis"
-                       data-server="${safe(server.id)}" data-client="${safe(client.id)}" title="${diagnosis.title}">${window.Ui.icon('alert', 'w-3 h-3')}${diagnosis.label}</button>`
+                       data-server="${safe(server.id)}" data-client="${safe(client.id)}" data-tip="diagnosis" title="${diagnosis.title}">${window.Ui.icon('alert', 'w-3 h-3')}${diagnosis.label}</button>`
                 : '',
             dotClass: `w-2 h-2 rounded-full flex-none ${suspended ? 'bg-amber-500'
                 : on ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]'}`,
-            dotTitle: suspended ? 'Suspended' : on ? 'Online: handshake in the last 5 minutes' : 'Offline',
+            dotTitle: suspended ? 'Suspended' : on ? 'Online' : 'Offline',
             place: endpoint
                 ? `${ServerUi.placedAddr(endpoint, safe, cc)}${where ? ` <span>${safe(where)}</span>` : ''}`
                 : suspended ? '' : '<span class="text-gray-600 dark:text-[#98a6ba]">Not connected</span>',
+            online: on ? ServerUi.onlineFor(clientTraffic.online_since) : '',
             handshake: endpoint ? ServerUi.since(clientTraffic.latest_handshake_seconds) : '',
+            level: endpoint ? ServerUi.handshakeLevel(clientTraffic.latest_handshake_seconds) : '',
             totalClass: `cl-total ${moved ? 'text-gray-700 dark:text-[#bac5d4]' : 'text-gray-600 dark:text-[#98a6ba]'}${suspended ? ` ${ServerUi.DIM}` : ''}`,
             down: ServerUi.bytes(clientTraffic.sent_bytes),
             up: ServerUi.bytes(clientTraffic.received_bytes),
             ...ServerUi.sparkCell(on, clientTraffic, spark),
         };
+    }
+
+    // "online 1 h 5 min"; no time at the tick that first sees it.
+    static onlineFor(since) {
+        const secs = Number(since) ? Date.now() / 1000 - Number(since) : 0;
+        return secs < 60 ? 'just online' : `online ${ServerUi.uptime(secs)}`;
     }
 
     // A suspended client's cells; `dimmed` puts its addresses in the text's colour.
@@ -392,7 +428,7 @@ class ServerUi {
         const now = ((Number(clientTraffic.sent_bps) || 0) + (Number(clientTraffic.received_bps) || 0)) / 1e6;
         return {
             sparkClass: 'cl-spark',
-            sparkTitle: ServerUi.SPARK_TITLE,
+            sparkTitle: 'Last hour',
             spark: `${mirrored({ w: 64, h: 20, down, up, dTop: Math.max(maxOf(down), 0.5), uTop: Math.max(maxOf(up), 0.25) }).svg}<span>${rate(now)}</span>`,
         };
     }
@@ -409,26 +445,25 @@ class ServerUi {
 
         const suspendedPill = suspended
             ? '<span class="pill pill-warn">Suspended</span>' : '';
-        const issuedOn = ServerUi.stamp(client.config_issued_at);
         const reimportPill = client.config_outdated
             ? `<button type="button" class="pill flex-none bg-rose-100 text-rose-800 hover:bg-rose-200 dark:bg-[#4c0519] dark:text-[#fda4af] dark:hover:bg-[#6b0f2a]"
-                   data-action="client-qr" data-server="${sid}" data-client="${cid}"
-                   title="The config changed after it was handed out${issuedOn ? ` on ${safe(issuedOn)}` : ''}. Show the new one.">${icon('refresh', 'w-3 h-3')}Re-import</button>`
+                   data-action="client-qr" data-server="${sid}" data-client="${cid}" aria-label="Re-import"
+                   data-tip="reimport" title="To re-import">${icon('refresh', 'w-3 h-3')}<span class="pill-word">Re-import</span></button>`
             : '';
 
         return `
         <li class="${cells.rowClass}" data-client-id="${cid}">
             <div class="cl-name ${dim}">
-                <span data-cell="dot" class="${cells.dotClass}" title="${cells.dotTitle}"></span>
-                <button type="button" class="name-link text-[14px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" title="${safe(client.name)}">${safe(client.name)}</button>
+                <span data-cell="dot" data-tip="client" class="${cells.dotClass}" title="${cells.dotTitle}"></span>
+                <button type="button" class="name-link text-[14px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" data-tip="client" title="${safe(client.name)}">${safe(client.name)}</button>
                 <span class="text-xs ${ServerUi.addrClass(client.client_ip)}">${safe(client.client_ip)}</span>
             </div>
             <div class="cl-from text-gray-700 dark:text-[#bac5d4]"><span data-cell="place" class="min-w-0 truncate ${dim}">${cells.place}</span>${reimportPill}</div>
-            <div class="cl-seen text-gray-600 dark:text-[#98a6ba] ${dim}"><span data-cell="handshake"${cells.handshake ? '' : ' hidden'}>${safe(cells.handshake)}</span></div>
-            <div class="cl-now text-gray-700 dark:text-[#bac5d4]"><span data-cell="diagnosis" class="contents" data-verdict="${cells.verdict}">${cells.diagnosis}</span>${suspendedPill}<span data-cell="spark" class="${cells.sparkClass}" title="${cells.sparkTitle}">${cells.spark}</span></div>
+            <div class="cl-seen text-gray-600 dark:text-[#98a6ba] ${dim}"><span data-cell="online" class="cl-on">${cells.online}</span><span data-cell="seen" class="cl-hs" data-level="${cells.level}" data-tip="handshake" title="Last handshake"${cells.handshake ? '' : ' hidden'}><span data-cell="hands" class="flex-none">${ServerUi.handshakeIcon(cells.level)}</span><span data-cell="handshake">${safe(cells.handshake)}</span></span></div>
+            <div class="cl-now text-gray-700 dark:text-[#bac5d4]"><span data-cell="diagnosis" class="contents" data-verdict="${cells.verdict}">${cells.diagnosis}</span>${suspendedPill}<span data-cell="spark" data-tip="spark" class="${cells.sparkClass}" title="${cells.sparkTitle}">${cells.spark}</span></div>
             <div data-cell="total" class="${cells.totalClass}">
-                <span title="Downloaded by the device"><span class="traffic-arrow" data-cell="down-arrow">↓</span> <span data-cell="down">${safe(cells.down)}</span></span>
-                <span title="Uploaded by the device"><span class="traffic-arrow" data-cell="up-arrow">↑</span> <span data-cell="up">${safe(cells.up)}</span></span>
+                <span><span class="traffic-arrow" data-cell="down-arrow">↓</span> <span data-cell="down">${safe(cells.down)}</span></span>
+                <span><span class="traffic-arrow" data-cell="up-arrow">↑</span> <span data-cell="up">${safe(cells.up)}</span></span>
             </div>
             <div class="cl-ctl">
                 <button type="button" class="btn btn-ghost btn-sm" data-action="client-qr" data-server="${sid}" data-client="${cid}">${icon('qr', 'w-3.5 h-3.5')}QR</button>
@@ -473,9 +508,15 @@ class ServerUi {
                 ServerUi.written.set(place, cells.place);
             }
             const handshake = cell('handshake');
-            if (handshake) {
+            const seen = cell('seen');
+            if (handshake && seen) {
                 handshake.textContent = cells.handshake;
-                handshake.hidden = !cells.handshake;
+                cell('online').textContent = cells.online;
+                seen.hidden = !cells.handshake;
+                if (seen.dataset.level !== cells.level) {
+                    seen.dataset.level = cells.level;
+                    cell('hands').innerHTML = ServerUi.handshakeIcon(cells.level);
+                }
             }
             const total = cell('total');
             if (total && total.className !== cells.totalClass) total.className = cells.totalClass;

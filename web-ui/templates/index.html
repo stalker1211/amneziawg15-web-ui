@@ -21,7 +21,10 @@
                 <h1 class="text-[28px] leading-9 font-bold tracking-[-0.02em] text-gray-900 dark:text-[#f1f5f9]">AmneziaWG Web UI</h1>
                 <p class="mt-1 text-xs font-mono text-gray-700 dark:text-[#bac5d4]">{{ build_label }}</p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <button id="showCreateServerBtn" type="button" class="btn btn-secondary h-9 rounded-lg">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New server
+                </button>
                 <span id="statusFrame" data-state="connecting" title="Connecting"
                       class="inline-flex items-center gap-2 h-9 px-3 rounded-full border border-gray-400 bg-white text-[13px] text-gray-700 dark:bg-[#1f2937] dark:border-[#334155] dark:text-[#bac5d4]">
                     <span id="statusDot" class="w-2 h-2 rounded-full bg-gray-400"></span><span id="status">Connecting…</span>
@@ -60,36 +63,33 @@
             </div>
         </section>
 
-        <!-- Status strip, one row: public IP, servers running, clients online (handshake <= 5
-             min), traffic now, New server. -->
+        <!-- Status strip, four even cells: public IP, servers running, clients online
+             (handshake <= 5 min), traffic now. -->
         <section aria-label="Status" class="strip rounded-xl border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]">
             <div class="strip-cell">
                 <span class="section-title">Public IP</span>
                 <span class="flex items-center gap-1">
                     <span id="publicIp" class="whitespace-nowrap text-gray-700 dark:text-[#bac5d4]">Detecting…</span>
-                    <button id="refreshIpBtn" type="button" class="icon-btn icon-btn-sm" aria-label="Detect public IP again" title="Detect public IP again">
+                    <button id="refreshIpBtn" type="button" class="icon-btn icon-btn-sm" data-tip="public-ip" aria-label="Detect public IP again" title="Detect public IP again">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                     </button>
                 </span>
             </div>
             <div class="strip-cell">
                 <span class="section-title">Servers</span>
-                <span class="whitespace-nowrap" data-tip="servers" title="Each server, running or stopped"><strong id="stripServersRunning" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripServersTotal">–</span> running</span>
+                <span class="whitespace-nowrap" data-tip="servers" title="Servers"><strong id="stripServersRunning" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripServersTotal">–</span> running</span>
             </div>
             <div class="strip-cell">
                 <span class="section-title">Clients</span>
-                <span class="whitespace-nowrap" data-tip="clients" title="The clients online now"><strong id="stripClientsOnline" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripClientsTotal">–</span> online</span>
+                <span class="whitespace-nowrap" data-tip="clients" title="Clients online"><strong id="stripClientsOnline" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> of <span id="stripClientsTotal">–</span> online</span>
             </div>
             <div class="strip-cell">
                 <span class="section-title">Traffic</span>
-                <span class="flex items-center gap-2.5" data-tip="traffic" title="Every running server, the last hour: download above the line, upload below">
+                <span class="flex items-center gap-2.5" data-tip="traffic" title="Traffic now">
                     <span id="stripTrafficChart"></span>
                     <span class="whitespace-nowrap"><strong id="stripTrafficNow" class="font-semibold tabular-nums text-gray-900 dark:text-[#f1f5f9]">–</strong> Mbit/s</span>
                 </span>
             </div>
-            <button id="showCreateServerBtn" type="button" class="btn btn-secondary strip-new">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New server
-            </button>
         </section>
 
         <section class="flex flex-col gap-3" aria-labelledby="serversHeading">
@@ -150,10 +150,11 @@
     <script src="{{ url_for('static', filename='js/api.js') }}?v={{ cache_bust }}"></script>
     <script src="{{ url_for('static', filename='js/charts.js') }}?v={{ cache_bust }}"></script>
     <script src="{{ url_for('static', filename='js/server-ui.js') }}?v={{ cache_bust }}"></script>
-    <!-- app.js defines AmneziaApp and creates the instance; modals.js and forms.js
+    <!-- app.js defines AmneziaApp and creates the instance; modals.js, forms.js and tips.js
          add methods to its prototype. It starts on DOMContentLoaded, after all three. -->
     <script src="{{ url_for('static', filename='js/app.js') }}?v={{ cache_bust }}"></script>
     <script src="{{ url_for('static', filename='js/modals.js') }}?v={{ cache_bust }}"></script>
+    <script src="{{ url_for('static', filename='js/tips.js') }}?v={{ cache_bust }}"></script>
     <script src="{{ url_for('static', filename='js/forms.js') }}?v={{ cache_bust }}"></script>
 </body>
 </html>

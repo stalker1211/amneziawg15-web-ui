@@ -32,6 +32,11 @@
         @apply bg-white text-gray-800 border border-gray-400 hover:bg-gray-100 hover:border-gray-500
             dark:bg-[#1f2937] dark:text-[#e5e7eb] dark:border-[#334155] dark:hover:bg-[#273449];
     }
+    /* A card's + Client: the accent as a tint, so it leads without shouting on every card. */
+    .btn-tint {
+        @apply bg-purple-100 text-purple-800 border border-purple-400 hover:bg-purple-200 hover:border-purple-600
+            dark:bg-[#362c5f] dark:text-[#d8b4fe] dark:border-[#6d4bb0] dark:hover:bg-[#46367b];
+    }
     .btn-ghost { @apply text-gray-900 hover:bg-gray-100 dark:text-[#e5e7eb] dark:hover:bg-[#273449] dark:hover:text-white; }
     .btn-danger { @apply bg-red-600 text-white hover:bg-red-700 dark:bg-[#dc2626] dark:hover:bg-[#b91c1c]; }
 
@@ -40,6 +45,11 @@
             hover:bg-gray-100 hover:text-gray-900 dark:text-[#bac5d4] dark:hover:bg-[#273449] dark:hover:text-white;
     }
     .icon-btn-sm { @apply w-7 h-7; }
+    /* An IP's ↻ by its last check (ServerUi.ipCheckLevel); uncoloured while the checks are off. */
+    .icon-btn[data-level="ok"] { @apply text-green-600 dark:text-[#4ade80]; }
+    .icon-btn[data-level="late"] { @apply text-amber-600 dark:text-[#fbbf24]; }
+    .icon-btn[data-level="bad"] { @apply text-red-600 dark:text-[#f87171]; }
+    .icon-btn[data-level="never"] { @apply text-gray-400 dark:text-[#7b8aa1]; }
 
     .field {
         @apply block w-full h-[30px] px-2.5 rounded-md border border-gray-500 bg-white text-[13px] text-gray-900 placeholder-gray-500
@@ -129,6 +139,15 @@
         @apply bg-purple-600 text-white hover:bg-purple-600 dark:bg-[#7c3aed] dark:text-white dark:hover:bg-[#7c3aed];
     }
 
+    /* The QR dialog's rows: what is handed out, then Show, Copy and Download, each in its column. */
+    .give { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 8px; width: 100%; }
+    .give-what { grid-column: 1; font-size: 13.5px; font-weight: 500; }
+    .give-show { grid-column: 2; }
+    .give-copy { grid-column: 3; }
+    .give-download { grid-column: 4; }
+    .give-text { grid-column: 1 / -1; min-width: 0; margin-bottom: 4px; }
+    @media (max-width: 479px) { .give-word { display: none; } .give > .btn { width: 36px; padding: 0; } }
+
     /* The page's tooltip (#tip, ui.js) and the Traffic readout: the look only; where it
        sits is #tip's rule in style.css. */
     .tip {
@@ -136,15 +155,23 @@
             shadow-[0_6px_18px_rgba(15,23,42,.18)]
             dark:border-[#0b1220] dark:bg-[#0b1220] dark:text-[#e5e7eb] dark:shadow-[0_6px_18px_rgba(0,0,0,.5)];
     }
-    /* A tip that is a list (lan-dash's tipRows; Ui.registerTip): a caption, then a row per
-       item, a swatch first (ServerUi.SWATCH) and the item's name bold. */
-    .tip .tt { opacity: .75; margin-bottom: 2px; }
+    /* One format (tips.js): a head, the name bold; lines under it; a list as rows, a swatch
+       (ServerUi.SWATCH) first. */
+    .tip-head strong { font-weight: 600; }
+    .tip-line, .tip .tx td:nth-child(n + 3) { @apply text-gray-700 dark:text-[#bac5d4]; }
+    .tip-warn { @apply text-amber-700 dark:text-[#fbbf24]; }
+    .tip-bad { @apply text-red-700 dark:text-[#f87171]; }
+    .tip-head > .sw { margin-right: 6px; }
+    /* The last 24 hours; its height kept while they load, so the tip does not jump. */
+    .tip-day { width: 220px; margin-top: 6px; }
+    .tip-narrow { max-width: 220px; overflow-wrap: anywhere; } /* a client's and a server's: a long name, place or IPv6 wraps */
+    .tip-day:empty { height: 58px; }
+    .tip-axis { @apply text-gray-600 dark:text-[#98a6ba]; display: flex; justify-content: space-between; font-size: 11px; }
     .tip .tx { border-collapse: collapse; }
     .tip .tx td { padding: 1px 12px 1px 0; white-space: nowrap; vertical-align: baseline; }
     .tip .tx td:first-child { padding-right: 6px; }
     .tip .tx td:last-child { padding-right: 0; white-space: normal; }
     .tip .tx td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .tip .tx strong { font-weight: 600; }
     .tip .sw { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; position: relative; top: -1px; }
 
     /* On/off switch: a real checkbox over a drawn track. */
@@ -167,41 +194,52 @@
     .help > summary::before { content: "\25B8"; transition: transform .15s; }
     .help[open] > summary::before { transform: rotate(90deg); }
 
-    /* --- the main page (2.12): one line per thing. Three layouts: the table from 1100 px,
+    /* --- the main page (2.12, 2.13): one line per thing. Three layouts: the table from 1000 px,
        a tablet under it (a client on two lines), a phone under 720 px (three). --- */
 
-    /* The status strip and New server on one row. */
-    .strip { display: flex; flex-wrap: wrap; align-items: center; padding: 5px 6px 5px 0; }
-    .strip-cell { display: flex; align-items: center; gap: 12px; padding: 0 18px; min-height: 28px; font-size: 13.5px; white-space: nowrap; }
+    /* The status strip: four even cells in one row; under the table's width each label over
+       its value, on a phone two by two. */
+    .strip { display: grid; grid-template-columns: 1.15fr .95fr .95fr 1.15fr; padding: 5px 0; }
+    .strip-cell { display: flex; align-items: center; gap: 12px; padding: 0 18px; min-width: 0; min-height: 28px; font-size: 13.5px; white-space: nowrap; }
     .strip-cell + .strip-cell { @apply border-l border-gray-300 dark:border-[#334155]; }
-    .strip-new { margin-left: auto; }
 
     /* A name that opens its thing: a server's its settings, a client's its parameters. */
     .name-link { font-weight: 600; min-width: 0; text-align: left; }
     .name-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-    /* A server's card (ServerUi.serverCardHtml): its name and buttons, the facts under them. */
-    .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 14px 14px 12px 20px; }
+    /* A server's card (ServerUi.serverCardHtml): its name and buttons, the facts under them,
+       on their own ground, so each server is a block of its own. */
+    .card-head {
+        @apply bg-[#eef0f7] dark:bg-[#28354a];
+        display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 11px 14px 10px 20px; border-radius: 11px 11px 0 0;
+    }
     .card-name { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1 1 auto; }
     .card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; order: 3; flex: 1 1 100%; min-width: 0; font-size: 13px; }
-    .card-btns { display: flex; align-items: center; gap: 4px; flex: none; }
+    .card-btns { display: flex; align-items: center; gap: 2px; flex: none; }
+    .card-btns > .btn { margin-right: 5px; }
     /* The graph, and as wide beside it the egress and the totals. */
-    .card-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 20px 16px; }
+    .card-band {
+        @apply border-t border-gray-300 dark:border-[#334155];
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 14px 20px 16px;
+    }
     .card-graph { display: flex; align-items: center; gap: 14px; padding: 10px 14px; min-width: 0; }
     .card-side { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 7px 6px 14px; min-width: 0; font-size: 13px; }
     .card-line { display: flex; align-items: center; gap: 7px; min-height: 24px; white-space: nowrap; min-width: 0; }
     .card-line > .section-title { width: 53px; flex: none; }
     .card-city { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .card-again { width: 22px; height: 22px; margin-left: auto; }
-    .card-checked { margin-left: auto; padding-right: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    /* The last alert; without one the card ends with its rows, whose tint then follows its corners. */
+    /* The last event, and at the end the last alert when it is an older one. Without an event
+       the card ends with its rows, whose tint then follows its corners. */
     .card-foot { padding: 8px 20px; }
     .card-foot:empty { display: none; }
+    .foot-last, .foot-alert { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .foot-last { flex: 1 1 0; }
+    .foot-alert { @apply border-l border-gray-300 dark:border-[#475569]; flex: 0 1 auto; max-width: 46%; padding-left: 12px; }
     .server-card > div:has(+ .card-foot:empty) { border-radius: 0 0 11px 11px; overflow: hidden; }
 
     /* The Clients table (ServerUi.renderServerClientsHtml): the heads, then 44 px a client. */
     .cl-row {
-        display: grid; grid-template-columns: minmax(180px, 3fr) minmax(0, 4fr) 100px 132px 96px 84px; align-items: center; gap: 0 14px;
+        display: grid; grid-template-columns: minmax(180px, 3fr) minmax(0, 4fr) 126px 132px 96px 84px; align-items: center; gap: 0 14px;
         min-height: 44px; padding: 0 14px 0 20px; font-size: 13.5px; white-space: nowrap;
     }
     ul > .cl-row:hover { background-image: linear-gradient(rgba(17, 24, 39, .035), rgba(17, 24, 39, .035)); }
@@ -217,11 +255,24 @@
     .cl-total { display: grid; gap: 0 10px; }
     .cl-total > span { text-align: right; }
     .cl-ctl { justify-content: flex-end; gap: 2px; }
+    /* A stopped server's clients, folded: their line is the button that shows them. */
+    .cl-fold { display: flex; justify-content: space-between; width: 100%; }
+    .cl-fold-word { padding-right: 6px; font-size: 12px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+    .cl-fold:hover .cl-fold-word { text-decoration: underline; text-underline-offset: 3px; }
+    /* The last handshake: its symbol (ServerUi.handshakeLevel) and its age. */
+    .cl-on:empty { display: none; }
+    .cl-hs:not([hidden]) { display: inline-flex; align-items: center; gap: 5px; }
+    .cl-hs[data-level="fresh"] svg { color: #16a34a; }
+    .cl-hs[data-level="late"] svg { color: #d97706; }
+    .cl-hs[data-level="old"] svg { color: #9ca3af; }
+    .dark .cl-hs[data-level="fresh"] svg { color: #4ade80; }
+    .dark .cl-hs[data-level="late"] svg { color: #fbbf24; }
+    .dark .cl-hs[data-level="old"] svg { color: #7b8aa1; }
     /* The totals' arrows in the charts' colours (Charts.C.dKey, uKey); a total that grew flashes over them. */
-    .cl-total .traffic-arrow { color: #2a78d6; font-weight: 700; }
-    .cl-total > :last-child .traffic-arrow { color: #eb6834; }
-    .dark .cl-total .traffic-arrow { color: #3987e5; }
-    .dark .cl-total > :last-child .traffic-arrow { color: #d95926; }
+    .arrow-down, .cl-total .traffic-arrow { color: #2a78d6; font-weight: 700; }
+    .arrow-up, .cl-total > :last-child .traffic-arrow { color: #eb6834; font-weight: 700; }
+    .dark .arrow-down, .dark .cl-total .traffic-arrow { color: #3987e5; }
+    .dark .arrow-up, .dark .cl-total > :last-child .traffic-arrow { color: #d95926; }
 
     @media (min-width: 720px) { /* the address under the name */
         ul .cl-name { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 0 8px; justify-items: start; }
@@ -231,48 +282,60 @@
     /* The place: under its address in the table; narrower, only when it does not fit beside it. */
     ul .cl-from [data-cell="place"] > span + span { display: block; overflow: hidden; text-overflow: ellipsis; }
     /* The table: two lines in the same 44 px, upload under download too. */
-    @media (min-width: 1100px) {
+    @media (min-width: 1000px) {
         ul > .cl-row { line-height: 17px; }
-        ul .cl-from [data-cell="place"] > span + span, ul .cl-total { font-size: 12.5px; }
+        ul .cl-from [data-cell="place"] > span + span, ul .cl-total, .cl-hs { font-size: 12.5px; }
+        .cl-on, .cl-hs:not([hidden]) { display: flex; }
+        .cl-on:empty { display: none; }
         .cl-heads .cl-total { display: block; text-align: right; }
         ul .cl-total > span { display: flex; justify-content: space-between; }
     }
-    @media (max-width: 1099px) {
-        .strip { row-gap: 2px; }
-        .strip-cell:nth-child(4) { border-left-width: 0; }
-        .card-band { grid-template-columns: minmax(0, 1fr); }
+    /* The table at its narrowest: a long place of the egress takes a second line, and
+       Re-import is its icon, so its row's address shows whole. */
+    @media (min-width: 1000px) and (max-width: 1129px) { .card-city { white-space: normal; } }
+    @media (min-width: 1000px) and (max-width: 1069px) { .pill-word { display: none; } }
+    @media (max-width: 999px) {
+        .strip { grid-template-columns: 1.2fr 1fr 1fr 1.2fr; padding: 9px 0; }
+        .strip-cell { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 2px; padding: 0 12px 0 20px; min-height: 46px; }
+        .strip-cell > :last-child { display: flex; align-items: center; gap: .3em; min-height: 26px; }
+        .strip-cell:last-child > :last-child { gap: 10px; }
+        .card-graph { gap: 10px; padding-inline: 12px; }
+        .card-side { padding-left: 12px; font-size: 12.5px; }
+        .card-line { gap: 6px; }
+        .card-line > .section-title { width: 54px; }
+        .card-city { white-space: normal; } /* a long place takes a second line */
+        .card-since { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .cl-row {
             grid-template-columns: 180px minmax(0, 1fr) 132px 80px; padding-block: 7px 9px; font-size: 13px;
             grid-template-areas: "name from now ctl" "name seen total total";
         }
         .cl-name { grid-area: name; }
         .cl-from { grid-area: from; }
-        .cl-seen { grid-area: seen; }
+        .cl-seen { grid-area: seen; display: flex; align-items: center; }
         .cl-now { grid-area: now; }
         .cl-total { grid-area: total; display: flex; justify-content: flex-end; }
         .cl-ctl { grid-area: ctl; }
         ul .cl-from [data-cell="place"] { white-space: normal; }
         ul .cl-from [data-cell="place"] > span + span { display: inline-block; max-width: 100%; vertical-align: bottom; }
-        .cl-seen > span:not([hidden])::before { content: "handshake "; } /* no head says it here */
+        .cl-on:not(:empty)::after { content: " · "; white-space: pre; }
         .cl-heads { grid-template-areas: "name"; grid-template-columns: 1fr; padding-block: 0; }
-        .cl-heads > :not(.cl-name) { display: none; }
+        .cl-heads > :not(.cl-name, .cl-fold-word) { display: none; }
     }
+    @media (min-width: 720px) and (max-width: 799px) { .card-since { display: none; } } /* no room for a date */
     /* A phone: the name with its buttons, where from and when, now and the totals. */
     @media (max-width: 719px) {
-        .strip { padding: 6px 10px; }
-        .strip-cell { padding: 0; gap: 8px; font-size: 13px; }
-        .strip-cell + .strip-cell { border-left-width: 0; }
-        .strip-cell:first-child { flex-basis: 100%; }
-        .strip-cell:nth-child(3) { margin-left: 14px; }
-        .strip-new { padding-inline: 8px; }
-        .card-head { padding: 8px 8px 8px 14px; gap: 4px 8px; }
-        .card-btns { gap: 1px; }
-        .card-band { padding: 0 12px 12px; }
+        .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
+        .strip-cell { padding: 7px 8px 5px 14px; min-height: 0; font-size: 13px; }
+        .strip-cell:nth-child(3) { border-left-width: 0; }
+        .strip-cell:nth-child(n + 3) { @apply border-t border-gray-300 dark:border-[#334155]; }
+        .card-head { padding: 8px 8px 7px 14px; gap: 4px 8px; }
+        .card-act { display: none; } /* in ⋯ */
+        .card-band { grid-template-columns: minmax(0, 1fr); padding: 10px 12px 12px; }
+        .foot-alert { display: none; }
         .card-side { gap: 2px; padding: 6px 8px 6px 12px; font-size: 12px; }
         .card-line { flex-wrap: wrap; gap: 0 7px; position: relative; padding: 2px 24px 2px 57px; min-height: 20px; }
         .card-line > .section-title { position: absolute; left: 0; top: 4px; }
         .card-again { position: absolute; right: 0; top: 0; }
-        .card-checked { display: none; }
         .card-foot { padding-inline: 14px; }
         .cl-row { display: flex; flex-wrap: wrap; padding: 5px 8px 8px 14px; gap: 1px 8px; font-size: 12px; }
         .cl-heads { padding-block: 0; }
@@ -282,9 +345,13 @@
         .cl-seen { order: 4; }
         .cl-now { order: 5; flex: 1 1 120px; }
         .cl-total { order: 6; }
+        .cl-from { flex-basis: calc(100% - 136px); }
+        /* Its age only when offline: online, the symbol says how fresh it is. */
+        .cl-on:not(:empty)::after { content: none; }
+        .cl-on:not(:empty) + .cl-hs > [data-cell="handshake"], .cl-on:empty + .cl-hs > [data-cell="hands"] { display: none; }
+        .cl-seen { justify-content: flex-end; gap: 5px; }
         .cl-row:has(.cl-seen > [hidden]) .cl-from { flex: 0 1 auto; }
         .cl-row:has(.cl-seen > [hidden]) .cl-seen, .cl-from:not(:has(:not(:empty))) { display: none; }
-        .cl-seen > span:not([hidden])::before { content: none; }
         .cl-seen, .cl-total { padding-right: 6px; text-align: right; }
         .cl-spark { justify-content: flex-start; }
     }

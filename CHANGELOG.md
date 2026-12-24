@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## Version 2.13.1 (2026-12-24)
+
+### The main page
+- **A server's actions are icons on its line**: Settings, Traffic, Activity, AWG Logs and Full
+  config; ⋯ keeps Rename and Delete, and on a phone the rest too. A stopped server has a
+  **Start** button. A client's ⋯ menu starts with **Settings**, as a server's.
+- **Each server's head has its own ground**, + Client is violet, and Total's arrows are in the
+  graphs' colours.
+- **A card's last line is the newest event** of that server, with its last alert beside it when
+  that is older. It used to show alerts only.
+- **Last seen** says how long a client is online and, under it, how old its last handshake is:
+  green up to 3 minutes, yellow to 5, grey after.
+- **A stopped server's clients are folded** into one line; press it to see them.
+- **New server is in the header**, and the status strip is four even cells: one row on a tablet,
+  two by two on a phone.
+- **The table starts at 1000 px** (it was 1100), and Traffic and Egress stay side by side on a
+  tablet.
+- **The QR dialog has a row per thing to hand out**: Config, vpn:// link and QR image, with
+  Show, Copy and Download in columns.
+
+### IP checks on a schedule
+- **The public IP and each running server's egress are checked every 6 hours**, or as often as
+  **⚙ → Privacy → Check public and egress IPs** says (off, 15 minutes to a day; `IP_CHECK`).
+  A failed check is tried again after 10 minutes.
+- **A new public IP is used at once** in the client configs, and is an event in Activity. Until
+  now it took a press of ↻, so a changed one could go unseen.
+- **Each ↻ shows how its last check went**: green, yellow (overdue), red (failed), grey (never).
+  Its tip has the time, the owner, the IP before and the next check.
+- **⚙ → Privacy** says plainly what its switch hides (each IP's country, city and owner, never
+  the IPs or their checks); with it off, the GeoIP provider is greyed out.
+
+### Tips
+- **One format**: a bold first line, then what the page does not show. A client's and a
+  server's (the name, the dot or the mark) have the last 24 hours: totals, a graph and, for a
+  client, when it was online, with its IP, city and provider. Others: the last seven events, a graph's peak and average, what
+  changed since a config was handed out, what an Old config differs in.
+- Tips that only repeated the page are gone.
+
+### Activity
+- **The Health filter also lists Old config, Maybe blocked and recoveries.**
+
 ## Version 2.12.3 (2026-12-23)
 
 - **A client's row has two lines at the same height**: the address under the name, the
