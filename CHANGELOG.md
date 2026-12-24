@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Version 2.12.1 (2026-12-23)
+
+- **A client's config as a `vpn://` link**, to paste into AmneziaVPN: **Copy vpn:// link** in
+  the QR dialog, which also shows the link as text for a browser that blocks the
+  clipboard. Proposed by [freekspb](https://github.com/freekspb).
+
 ## Version 2.12 (2026-12-23)
 
 ### A denser main page

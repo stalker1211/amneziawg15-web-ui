@@ -527,6 +527,21 @@ function check(label, condition, detail) {
             await page.evaluate((s, c) => amneziaApp.showClientQRCode(s, c), id, clientId);
             await new Promise((r) => setTimeout(r, 1500));
             check(`${protocol} QR code rendered`, await page.evaluate(() => !!document.querySelector('#qrModal canvas, #qrModal img')));
+            // The import link, shown and copied, is the clean config byte for byte.
+            const link = await page.evaluate(async (s, c) => {
+                const r = await amneziaApp.apiFetch(`/api/servers/${s}/clients/${c}/config-both`);
+                const { clean_config: clean } = await r.json();
+                const shown = document.getElementById('vpnLinkText')?.textContent || '';
+                const real = amneziaApp.copyText;
+                let copied = '';
+                amneziaApp.copyText = async (text) => { copied = text; };
+                document.querySelector('#qrModal [data-qr="copy-link"]')?.click();
+                amneziaApp.copyText = real;
+                return { shown, copied, clean };
+            }, id, clientId);
+            check(`${protocol} vpn:// link decodes to the clean config`, /^vpn:\/\/[\w-]+$/.test(link.shown)
+                && link.copied === link.shown
+                && Buffer.from(link.shown.slice(6), 'base64url').toString('utf8') === link.clean);
             // Showing the QR hands the config out, which the server records.
             check(`${protocol} showing the QR records the config as issued`, await page.evaluate(async (s, c) => {
                 const r = await amneziaApp.apiFetch('/api/servers');

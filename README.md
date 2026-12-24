@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.12**
+Current version: **2.12.1**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -34,7 +34,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 ## ✨ Features
 
 - Servers and clients: create, start/stop, rename, suspend, delete
-- Configs as QR code, `.conf` or text
+- Configs as QR code, `.conf`, `vpn://` import link or text
 - AWG 1.5, 2.0, 3.0, 3.1; random parameters per server
 - I1–I5 packets shaped like QUIC or DNS
 - Live traffic per client; graphs for 1 h, 6 h, 24 h; server totals
@@ -174,7 +174,11 @@ DNS, but a DPI that decrypts QUIC Initials finds them broken. A note says when t
 server's port is not the protocol's usual one (UDP 443, 53). For other shapes the
 drawer links to [AmneziaWG Architect](https://architect.vai-rice.space).
 
-Long I1–I5 can make a config too large for one QR code; then use **Download .conf**.
+Long I1–I5 can make a config too large for one QR code; then use **Download .conf** or
+**Copy vpn:// link** in the QR dialog, a link to paste into AmneziaVPN. The browser allows
+the copy buttons only over HTTPS or on localhost; otherwise open **Import link** there and
+copy the text by hand. The link is encoded, not encrypted: like the `.conf` and the QR
+code, it holds the client's private key.
 
 ## 🐳 Docker Deployment
 

@@ -17,14 +17,21 @@ class ModalUi {
 
     // The code box every view uses: a well, following the theme like the rest of the page.
     /** @this {AmneziaApp} */
-    codeBoxHtml(text, id) {
-        return `<pre id="${id}" class="well rounded-lg max-h-[60vh] overflow-auto p-4 font-mono text-[11.5px] leading-[1.55] whitespace-pre text-gray-900 dark:text-[#e5e7eb]">${this.escapeHtml(text)}</pre>`;
+    codeBoxHtml(text, id, wrap = 'whitespace-pre') {
+        return `<pre id="${id}" class="well rounded-lg max-h-[60vh] overflow-auto p-4 font-mono text-[11.5px] leading-[1.55] ${wrap} text-gray-900 dark:text-[#e5e7eb]">${this.escapeHtml(text)}</pre>`;
     }
 
     // "18:55:38": a 24 h clock, whatever the browser's locale.
     static clock(d) {
         const two = (n) => String(n).padStart(2, '0');
         return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+    }
+
+    // The config as AmneziaVPN's import link: vpn:// and the text in unpadded Base64URL.
+    // Encoded, not encrypted: it holds the private key as the .conf does.
+    static vpnLink(text) {
+        const binary = Array.from(new TextEncoder().encode(text), (b) => String.fromCharCode(b)).join('');
+        return 'vpn://' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
     // Showing the QR hands the config out: the server records it (POST .../issued),
@@ -46,6 +53,7 @@ class ModalUi {
         }
         if (unlessOpen && (window.Ui.isDrawerOpen() || window.Ui.isDialogOpen())) return;
 
+        const vpnLink = ModalUi.vpnLink(config.clean_config);
         const issuedOn = window.ServerUi.stamp(client.config_issued_at);
         const notice = client.config_outdated
             ? `<p class="w-full rounded-lg border px-3 py-2 text-sm callout-rose">
@@ -62,9 +70,14 @@ class ModalUi {
                 <p class="text-xs text-center text-gray-700 dark:text-[#bac5d4]">Scan with the AmneziaVPN or AmneziaWG app. The code holds this client's private key.</p>
                 <div class="flex flex-wrap justify-center gap-2">
                     <button type="button" class="btn btn-primary" data-qr="copy">${icon('copy')}Copy config</button>
+                    <button type="button" class="btn btn-secondary" data-qr="copy-link">${icon('copy')}Copy vpn:// link</button>
                     <button type="button" class="btn btn-secondary" data-qr="download">${icon('download')}Download .conf</button>
                     <button type="button" class="btn btn-ghost" data-qr="image">${icon('image')}QR image</button>
                 </div>
+                <details class="help w-full text-sm text-gray-900 dark:text-[#e5e7eb]">
+                    <summary class="font-medium">Import link for AmneziaVPN (holds the private key)</summary>
+                    <div class="mt-2">${this.codeBoxHtml(vpnLink, 'vpnLinkText', 'whitespace-pre-wrap break-all')}</div>
+                </details>
                 <details class="help w-full text-sm text-gray-900 dark:text-[#e5e7eb]">
                     <summary class="font-medium">Config text</summary>
                     <div class="mt-2">${this.codeBoxHtml(config.clean_config, 'configText')}</div>
@@ -77,6 +90,7 @@ class ModalUi {
         this.generateQrIntoContainer(box.querySelector('#qrcode'), config.clean_config, size);
         const fileBase = String(config.client_name || client.name || 'client').replace(/[^A-Za-z0-9._-]+/g, '_');
         box.querySelector('[data-qr="copy"]').addEventListener('click', () => this.copyText(config.clean_config, 'Config'));
+        box.querySelector('[data-qr="copy-link"]').addEventListener('click', () => this.copyText(vpnLink, 'Import link'));
         box.querySelector('[data-qr="download"]').addEventListener('click', () => this.downloadClientConfig(serverId, clientId));
         box.querySelector('[data-qr="image"]').addEventListener('click', () => {
             const canvas = box.querySelector('#qrcode canvas');
