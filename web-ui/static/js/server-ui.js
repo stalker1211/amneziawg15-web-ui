@@ -241,7 +241,7 @@ class ServerUi {
                 <div class="card-name">
                     <span data-mark="${id}" data-tip="verdict" data-server="${id}" class="${mark.className}" title="${safe(mark.title)}">${mark.text}</span>
                     <h3 class="min-w-0 flex"><button type="button" class="name-link text-[15px] text-gray-900 dark:text-[#f1f5f9] truncate"
-                        data-action="server-settings" data-server="${id}" data-name="${id}">${safe(server.name)}</button></h3>
+                        data-action="server-settings" data-server="${id}" data-name="${id}" title="${safe(server.name)}">${safe(server.name)}</button></h3>
                     <span class="flex-none inline-flex items-center gap-1.5 text-[13px] text-gray-700 dark:text-[#bac5d4]"><span class="w-2 h-2 rounded-full flex-none ${dot}"></span>${running ? 'Running' : 'Stopped'}</span>
                 </div>
                 <p class="card-facts text-gray-700 dark:text-[#bac5d4] ${dim}">${facts}</p>
@@ -414,7 +414,7 @@ class ServerUi {
         <li class="${cells.rowClass}" data-client-id="${cid}">
             <div class="cl-name ${dim}">
                 <span data-cell="dot" class="${cells.dotClass}" title="${cells.dotTitle}"></span>
-                <button type="button" class="name-link text-[13.5px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}">${safe(client.name)}</button>
+                <button type="button" class="name-link text-[13.5px] text-sky-700 dark:text-[#60a5fa] truncate" data-action="client-edit" data-server="${sid}" data-client="${cid}" data-name="${cid}" title="${safe(client.name)}">${safe(client.name)}</button>
                 <span class="text-xs ${ServerUi.addrClass(client.client_ip)}">${safe(client.client_ip)}</span>
             </div>
             <div class="cl-from text-gray-700 dark:text-[#bac5d4]"><span data-cell="place" class="min-w-0 truncate ${dim}">${cells.place}</span>${reimportPill}</div>

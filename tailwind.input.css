@@ -239,6 +239,10 @@
         .cl-heads { grid-template-areas: "name"; grid-template-columns: 1fr; padding-block: 0; }
         .cl-heads > :not(.cl-name) { display: none; }
     }
+    /* Too narrow for Egress and Total beside each other: a line each, as on a desktop. */
+    @media (max-width: 860px) {
+        .card-side { flex-direction: column; gap: 3px; }
+    }
     /* A phone: the name with its buttons, where from and when, now and the totals. */
     @media (max-width: 719px) {
         .strip { padding: 6px 10px; }
@@ -250,7 +254,7 @@
         .card-head { padding: 8px 8px 8px 14px; gap: 4px 8px; }
         .card-btns { gap: 1px; }
         .card-band { padding: 0 12px 12px; }
-        .card-side { flex-direction: column; gap: 2px; padding: 6px 8px 6px 12px; }
+        .card-side { gap: 2px; padding: 6px 8px 6px 12px; }
         .card-line { flex-wrap: wrap; gap: 0 7px; position: relative; padding: 2px 24px 2px 57px; min-height: 20px; }
         .card-line > .section-title { position: absolute; left: 0; top: 4px; }
         .card-again { position: absolute; right: 0; top: 0; }

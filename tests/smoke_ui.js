@@ -639,6 +639,7 @@ function check(label, condition, detail) {
         await page.evaluate(() => window.Ui.closeDrawer());
     }
 
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     // Nothing scrolls sideways at any of the three layouts: the page, the Traffic or the
     // Activity dialog.
     const widths = {};
@@ -662,6 +663,35 @@ function check(label, condition, detail) {
     }
     check('no horizontal scroll at 390, 820 and 1280 px, with a dialog open too',
         Object.entries(widths).every(([w, seen]) => Object.values(seen).every((v) => v <= Number(w))), widths);
+
+    // The longest things a card holds stay inside its box, on both sides of each layout's edge.
+    const spills = {};
+    for (const width of [390, 720, 744, 860, 861, 1099, 1100]) {
+        await page.setViewport({ width, height: 1000 });
+        await wait(150);
+        spills[width] = await page.evaluate(() => {
+            const GiB = 1024 ** 3;
+            const long = structuredClone(amneziaApp.lastServers).map((s) => ({
+                ...s,
+                totals: { since: Date.now() / 1000 - 3 * 86400, sent_bytes: 119.15 * GiB, received_bytes: 113.87 * GiB },
+                egress_probe: { external_ip: '198.51.100.161', external_ip_geo: 'Frankfurt am Main', external_ip_geo_country_code: 'DE', checked_at: Date.now() / 1000 - 3000 },
+            }));
+            document.getElementById('serversList').innerHTML = long.map((server) => window.ServerUi.serverCardHtml({
+                server, escapeHtml: (v) => amneziaApp.escapeHtml(v), renderServerClients: () => '',
+                verdictOf: (x) => amneziaApp.serverVerdict(x), footOf: () => '',
+            })).join('');
+            const over = [...document.querySelectorAll('.card-side')].map((box) => Math.ceil(
+                Math.max(...[...box.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right)) - box.getBoundingClientRect().right));
+            return over.length ? Math.max(...over) : null;
+        });
+    }
+    await page.evaluate(() => amneziaApp.loadServers());
+    await page.setViewport({ width: 1280, height: 1000 });
+    await wait(400);
+    check('Egress and Total stay inside their box at every layout\'s edge', Object.values(spills).every((v) => v !== null && v <= 0), spills);
+    check('a name, which may be cut, has the whole of it in its tip', await page.evaluate(() =>
+        [...document.querySelectorAll('.name-link')].length > 0
+        && [...document.querySelectorAll('.name-link')].every((el) => (el.title || el.dataset.titleText) === el.textContent)));
 
     // The main page (2.12): no switch on it, a foot only where there was an alert, and a
     // name opens the drawer its ⋯ menu's first item opens.
@@ -713,7 +743,6 @@ function check(label, condition, detail) {
     // The short forms (2.12): the name and one choice, a line saying what the rest will be,
     // the rest folded until the server finds an error in it. Real input: a select fires
     // input before change, which once counted as typing over the parameters.
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const shortForm = () => page.evaluate(() => ({
         line: document.getElementById('restLine').textContent,
         open: /** @type {HTMLDetailsElement} */ (document.getElementById('advanced')).open,
@@ -794,6 +823,63 @@ function check(label, condition, detail) {
     await wait(900);
     check('a port already taken opens its Advanced', (await shortForm()).open);
     await page.evaluate(() => window.Ui.closeDrawer());
+
+    // Slow answers. `slow(pattern, ms…)` holds back each matching request in turn.
+    const slow = (pattern, ...delays) => page.evaluate((source, ms) => {
+        const { apiFetch } = AmneziaApp.prototype;
+        const matches = new RegExp(source);
+        amneziaApp.apiFetch = async (url, options) => {
+            if (matches.test(url) && ms.length) await new Promise((r) => setTimeout(r, ms.length > 1 ? ms.shift() : ms[0]));
+            return apiFetch.call(amneziaApp, url, options);
+        };
+    }, pattern, delays);
+    const field = (id) => page.evaluate((i) => document.getElementById(i).value, id);
+
+    await slow('/api/validate$', 500);
+    await page.evaluate(() => amneziaApp.openCreateServerModal());
+    await wait(350); // typed late enough that the next check (280 ms on) has not replaced the first
+    await setField('f-name', 'Typed at once');
+    const neverOpened = [];
+    for (let i = 0; i < 8; i += 1) { await wait(200); neverOpened.push((await shortForm()).open); }
+    check('Advanced stays closed for a name typed before the first check is back', neverOpened.every((open) => !open), neverOpened);
+
+    await slow('/api/generate$', 700);
+    await page.select('#t-protocol', 'AWG 3.1');
+    await setField('t-S1', '77');
+    await wait(1000);
+    const keptTyped = await field('t-S1');
+    await page.evaluate(() => window.Ui.closeDrawer());
+    await page.evaluate(() => amneziaApp.openCreateServerModal());
+    await page.waitForSelector('#f-name');
+    await slow('/api/generate$', 800, 50);
+    await page.select('#t-protocol', 'AWG 3.1');
+    await page.select('#t-protocol', 'AWG 1.5');
+    await wait(1200);
+    const lastPicked = { h1: await field('t-H1'), line: (await shortForm()).line };
+    check('late parameters: a typed value stays, and the last protocol picked wins',
+        keptTyped === '77' && /^\d+$/.test(lastPicked.h1) && / new random parameters/.test(lastPicked.line), { keptTyped, lastPicked });
+    await page.evaluate(() => window.Ui.closeDrawer());
+
+    await slow('/config-both$', 900);
+    await page.evaluate((s) => amneziaApp.addClient(s), host.id);
+    await wait(500);
+    await page.type('#c-name', 'Smoke late QR');
+    await wait(900);
+    await page.click('#drawerPrimary');
+    await page.waitForFunction(() => !window.Ui.isDrawerOpen(), { timeout: 8000 });
+    await page.evaluate((s) => amneziaApp.addClient(s), host.id);
+    await wait(1600);
+    const notCovered = await page.evaluate(async (s) => {
+        const seen = { drawer: window.Ui.isDrawerOpen(), dialog: window.Ui.isDialogOpen(), focus: document.activeElement?.id };
+        window.Ui.closeDrawer();
+        delete amneziaApp.apiFetch;
+        await amneziaApp.loadServers();
+        const client = amneziaApp.lastServers.find((x) => x.id === s).clients.find((c) => c.name === 'Smoke late QR');
+        await amneziaApp.postJson(`/api/servers/${s}/clients/${client.id}`, {}, 'DELETE');
+        await amneziaApp.loadServers();
+        return seen;
+    }, host.id);
+    check('a late QR does not open over the next form', notCovered.drawer && !notCovered.dialog && notCovered.focus === 'c-name', notCovered);
 
     // AllowedIPs edits arm Save without a warning; an endpoint host counts every
     // client config it changes, without the restart a transport change needs.
@@ -1041,7 +1127,7 @@ function check(label, condition, detail) {
         await wait(600);
         const box = document.getElementById('d-state');
         const jc = document.getElementById('c-Jc');
-        jc.value = '11';
+        jc.value = '3'; // never drawn: the generator's Jc is 4 to 12
         jc.dispatchEvent(new Event('input', { bubbles: true }));
         const now = () => amneziaApp.findClient(server.id, client.id);
         const row = () => document.querySelector(`li[data-client-id="${client.id}"]`).textContent;
@@ -1052,7 +1138,7 @@ function check(label, condition, detail) {
         box.click();
         await wait(900);
         out.resumed = box.checked && !now().suspended && !/Suspended/.test(row());
-        out.typedKept = jc.isConnected && jc.value === '11' && now().client_params?.Jc !== 11
+        out.typedKept = jc.isConnected && jc.value === '3' && now().client_params?.Jc !== 3
             && !document.getElementById('drawerPrimary').disabled;
         const { apiFetch } = amneziaApp;
         amneziaApp.apiFetch = async (url, options) => (/\/suspend$/.test(url)
@@ -1068,6 +1154,41 @@ function check(label, condition, detail) {
     });
     check('a client\'s Enabled switch: suspends and resumes at once, a typed field kept, back when it fails',
         Object.values(enabled).every(Boolean), enabled);
+    // A switch still being answered holds up no other, and says so when flipped again itself.
+    const apart = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const { id } = amneziaApp.lastServers[0];
+        const add = async (name) => (await amneziaApp.postJson(`/api/servers/${id}/clients`, { name })).client.id;
+        const [a, b] = [await add('smoke-slow'), await add('smoke-other')];
+        await amneziaApp.loadServers();
+        const { apiFetch } = amneziaApp;
+        amneziaApp.apiFetch = async (url, options) => {
+            if (url.endsWith(`/${a}/suspend`)) await wait(1500);
+            return apiFetch.call(amneziaApp, url, options);
+        };
+        const box = () => document.getElementById('d-state');
+        const suspended = (c) => amneziaApp.findClient(id, c).suspended === true;
+        const out = {};
+        amneziaApp.showClientParamsModal(id, a);
+        box().click();
+        box().click(); // again, before the answer
+        out.saidSo = !box().checked && /still being made/.test(document.getElementById('toasts').textContent);
+        amneziaApp.showClientParamsModal(id, b);
+        box().click();
+        await wait(700);
+        out.otherDone = !box().checked && suspended(b) && !suspended(a);
+        amneziaApp.showClientParamsModal(id, a);
+        out.reopenedAsAsked = !box().checked;
+        await wait(1500);
+        out.firstDone = !box().checked && suspended(a);
+        amneziaApp.apiFetch = apiFetch;
+        window.Ui.closeDrawer();
+        for (const c of [a, b]) await amneziaApp.postJson(`/api/servers/${id}/clients/${c}`, {}, 'DELETE');
+        await amneziaApp.loadServers();
+        return out;
+    });
+    check('two switches answered at once: neither holds up the other', Object.values(apart).every(Boolean), apart);
+
     // Last: it stops a server, so its clients (the release checker's are real) drop.
     const stopping = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));

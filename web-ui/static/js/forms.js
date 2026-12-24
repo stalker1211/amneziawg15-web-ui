@@ -367,6 +367,7 @@ class FormUi {
         ctx.mount?.();
         // An edit form remembers where it started, so Save arms only on a change.
         if (ctx.snapshot !== undefined) ctx.snapshot = JSON.stringify(ctx.collect());
+        this.syncDrawerState(); // opened while its switch is being answered
         this.runDrawerCheck();
     }
 
@@ -426,10 +427,11 @@ class FormUi {
         this.syncRestLine();
         const seq = ++this.drawerCheckSeq;
         let result;
+        const shown = ctx.shownErrors?.() || 0; // as the form is sent, not as it is when answered
         let folded = 0; // errors in the fields under Advanced
         try {
             result = await this.postJson('/api/validate', ctx.validateBody());
-            folded = (result.errors || []).length - (ctx.shownErrors?.() || 0);
+            folded = (result.errors || []).length - shown;
         } catch (error) {
             result = { errors: [`Could not check the form: ${error.message}`], warnings: [] };
         }
@@ -481,6 +483,7 @@ class FormUi {
         if (!ctx || !primary || primary.disabled) return;
         primary.disabled = true;
         clearTimeout(this.drawerCheckTimer);
+        await ctx.drawing; // a picked protocol's parameters are still on their way
         const result = await this.runDrawerCheck();
         if (!result || result.errors.length || ctx !== this.drawerCtx) {
             document.getElementById('checks')?.scrollIntoView({ block: 'nearest' });
@@ -586,7 +589,10 @@ class FormUi {
             ctx: {
                 mount: () => this.toggleProtocolFields(protocol, 't-'),
                 // A new protocol gets a fresh set, unless the fields were typed in.
-                onProtocolChange: () => { if (!this.drawerCtx?.transportEdited) this.generateRandomParams(); },
+                onProtocolChange: () => {
+                    const ctx = this.drawerCtx;
+                    if (ctx && !ctx.transportEdited) ctx.drawing = this.generateRandomParams();
+                },
                 restLine,
                 shownErrors: () => (basics().name ? 0 : 1), // "A server name is required"
                 collect: () => ({ ...basics(), ...this.collectTransportForm() }),
@@ -650,7 +656,8 @@ class FormUi {
     }
 
     // Randomize: a fresh set for the selected protocol. A header protection key that
-    // is already there stays (Generate replaces it).
+    // is already there stays (Generate replaces it). An answer that comes too late is
+    // dropped: a newer request, another protocol, or a value typed meanwhile.
     /** @this {AmneziaApp} */
     async generateRandomParams() {
         const ctx = this.drawerCtx;
@@ -658,13 +665,21 @@ class FormUi {
         const mtu = this.control('f-mtu')?.value || ctx?.mtu;
         const randomTrailers = window.Protocols.supportsAwg31(protocol)
             && !!this.control('t-RandomTrailers')?.checked;
+        if (!ctx) return;
+        const edited = ctx.transportEdited;
+        ctx.transportEdited = false; // what is typed from here on counts
+        const seq = ctx.drawSeq = (ctx.drawSeq || 0) + 1;
+        const late = () => ctx !== this.drawerCtx || seq !== ctx.drawSeq || ctx.transportEdited
+            || this.control('t-protocol')?.value !== protocol;
         try {
             const data = await this.fetchGenerated(protocol, mtu, { randomTrailers });
-            if (ctx !== this.drawerCtx) return;
+            if (late()) return;
             this.fillTransportFields(data.transport_params, { keepKey: true });
-            if (ctx) ctx.transportEdited = false;
             this.scheduleDrawerCheck();
         } catch (error) {
+            if (ctx !== this.drawerCtx || seq !== ctx.drawSeq) return;
+            ctx.transportEdited ||= edited;
+            this.syncRestLine();
             this.showTempMessage(`Could not generate parameters: ${error.message}`, 'error');
         }
     }
@@ -884,9 +899,10 @@ class FormUi {
                     });
                     window.Ui.closeDrawer();
                     this.showTempMessage(`${data.client?.name || name()} added with ${data.client?.client_ip || 'a new address'}`, 'success');
-                    // Its QR next, which counts as handing the config out.
+                    // Its QR next, which counts as handing the config out; not over a form or
+                    // a view opened meanwhile (the row's QR button has it).
                     await this.loadServers();
-                    if (data.client?.id) await this.showClientQRCode(serverId, data.client.id);
+                    if (data.client?.id) await this.showClientQRCode(serverId, data.client.id, { unlessOpen: true });
                 },
             },
         });

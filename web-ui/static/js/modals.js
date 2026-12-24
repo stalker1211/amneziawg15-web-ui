@@ -28,9 +28,10 @@ class ModalUi {
     }
 
     // Showing the QR hands the config out: the server records it (POST .../issued),
-    // which clears the client's Re-import flag.
+    // which clears the client's Re-import flag. `unlessOpen`: not over a drawer or a dialog
+    // that is open by the time the config is here (after Create client).
     /** @this {AmneziaApp} */
-    async showClientQRCode(serverId, clientId) {
+    async showClientQRCode(serverId, clientId, { unlessOpen = false } = {}) {
         const server = (this.lastServers || []).find((s) => s.id === serverId) || {};
         const client = (server.clients || []).find((c) => c.id === clientId) || {};
         const safe = (v) => this.escapeHtml(v ?? '');
@@ -43,6 +44,7 @@ class ModalUi {
             this.showTempMessage('Could not load the config: ' + error.message, 'error');
             return;
         }
+        if (unlessOpen && (window.Ui.isDrawerOpen() || window.Ui.isDialogOpen())) return;
 
         const issuedOn = window.ServerUi.stamp(client.config_issued_at);
         const notice = client.config_outdated

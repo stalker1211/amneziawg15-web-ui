@@ -173,6 +173,7 @@ const Ui = (() => {
     }
 
     const isDrawerOpen = () => !$('#drawerRoot').hidden;
+    const isDialogOpen = () => !$('#dialogRoot').hidden;
 
     // --- menu: the ⋯ buttons -------------------------------------------------------
     let menuAnchor = null;
@@ -470,7 +471,7 @@ const Ui = (() => {
     return {
         esc, icon, toast,
         openDialog, closeDialog, dialogHeader, confirm,
-        openDrawer, closeDrawer, isDrawerOpen,
+        openDrawer, closeDrawer, isDrawerOpen, isDialogOpen,
         openMenu, closeMenu, startRename, syncTip, registerTip, refreshTip,
     };
 })();

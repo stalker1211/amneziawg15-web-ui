@@ -33,8 +33,9 @@ class AmneziaApp {
         this.trafficAt = 0;
         this.lastResyncAt = 0;
         this.drawerCtx = null;
-        // A drawer's Status switch is being answered (toggleServer, toggleClientSuspend).
-        this.stateBusy = false;
+        // The Status switches being answered: a server's or a client's id → what was asked for
+        // (toggleServer, toggleClientSuspend). Each its own, so one never holds up another.
+        this.stateAsked = new Map();
         // The open Activity dialog's state (modals.js showActivity), else null.
         this.activityView = null;
         // The Activity ring, newest first (loadRecentActivity, then noteActivity), for the
@@ -1227,8 +1228,8 @@ class AmneziaApp {
 
     // The Enabled switch of a client's drawer. The route flips the state it finds.
     async toggleClientSuspend(serverId, clientId) {
-        if (this.stateBusy) { this.syncDrawerState(); return; }
-        this.stateBusy = true;
+        if (this.stateStillAsked(clientId)) return;
+        this.stateAsked.set(clientId, !!this.findClient(serverId, clientId)?.suspended);
         try {
             const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/suspend`, {});
             const name = data?.client?.name || 'Client';
@@ -1240,14 +1241,14 @@ class AmneziaApp {
             this.showTempMessage('Error toggling client suspend: ' + error.message, 'error');
         }
         await this.loadServers();
-        this.stateBusy = false;
+        this.stateAsked.delete(clientId);
         this.syncDrawerState();
     }
 
     // The Running switch of a server's drawer. Stopping asks first and names who is online;
     // the switch stays on until the answer.
     async toggleServer(serverId, shouldRun) {
-        if (this.stateBusy) { this.syncDrawerState(); return; }
+        if (this.stateStillAsked(serverId)) return;
         const action = shouldRun ? 'start' : 'stop';
         const server = (this.lastServers || []).find((s) => s.id === serverId);
         if (!shouldRun) {
@@ -1263,8 +1264,8 @@ class AmneziaApp {
             });
             if (!ok) return;
         }
-        this.stateBusy = true;
-        this.syncDrawerState(shouldRun);
+        this.stateAsked.set(serverId, shouldRun);
+        this.syncDrawerState();
         try {
             await this.postJson(`/api/servers/${serverId}/${action}`, {});
             this.showTempMessage(`${server?.name || 'Server'} ${shouldRun ? 'started' : 'stopped'}`, 'success');
@@ -1273,21 +1274,30 @@ class AmneziaApp {
             this.showTempMessage(`Error ${action}ing server: ` + error.message, 'error');
         }
         await this.loadServers();
-        this.stateBusy = false;
+        this.stateAsked.delete(serverId);
         this.syncDrawerState();
     }
 
+    // A switch flipped again before its last change was answered: back to what was asked
+    // for, and say so. True when it was.
+    stateStillAsked(id) {
+        if (!this.stateAsked.has(id)) return false;
+        this.syncDrawerState();
+        this.showTempMessage('The last change is still being made. Try again in a moment.', 'info');
+        return true;
+    }
+
     // An open drawer's Status switch, and a server's "· running", as the last answer says
-    // (or as asked for, while a request runs). The form under it is left alone.
-    syncDrawerState(asked = null) {
+    // (or as asked for, while its request runs). The form under it is left alone.
+    syncDrawerState() {
         const box = this.control('d-state');
-        if (!box || (this.stateBusy && asked === null)) return;
+        if (!box) return;
         const { server: serverId, client: clientId } = box.dataset;
         const server = (this.lastServers || []).find((s) => s.id === serverId);
         const client = clientId ? this.findClient(serverId, clientId) : null;
         if (!server || (clientId && !client)) return; // deleted meanwhile
         const running = server.status === 'running';
-        box.checked = asked ?? (client ? !client.suspended : running);
+        box.checked = this.stateAsked.get(clientId || serverId) ?? (client ? !client.suspended : running);
         const word = document.getElementById('d-running');
         const text = running ? 'running' : 'stopped';
         if (!word || word.textContent === text) return;
