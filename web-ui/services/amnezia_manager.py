@@ -47,6 +47,7 @@ from services.history import TrafficHistory
 from services.netinfo import NetInfo
 from services.probe import Probe
 from services.sessions import Sessions
+from services.shared_config import SharedConfigs, short_below
 from services.telegram import Telegram
 
 logger = get_logger(__name__)
@@ -178,6 +179,8 @@ class AmneziaManager:
         # lines and each server's last egress IP, diffed into *health* events. Memory
         # only, like the ring.
         self.sessions = Sessions()
+        # One config on two devices: a silent counter for now (services/shared_config.py).
+        self.shared_configs = SharedConfigs()
         self._watch_lock = threading.Lock()
         self._health = []
         self._health_at = None  # when /status last checked; None before the first check
@@ -2190,7 +2193,7 @@ PersistentKeepalive = 25
     def start_traffic_monitoring(self):
         """Read telemetry every 7 s, record it in the history, and push each running
         server's to the page, with the tick's time; then the sessions, the probe's tick
-        (services/probe.py), the failed sign-ins and the IP checks that are due."""
+        (services/probe.py), the shared-config counter, the failed sign-ins and the IP checks that are due."""
 
         def monitor_traffic():
             while True:
@@ -2206,6 +2209,7 @@ PersistentKeepalive = 25
                             )
                     self.record_sessions()
                     self.probe.tick(at, self.config["servers"], self._telemetry)
+                    self.count_shared_configs()
                     self.record_auth_failures()
                     self.check_ips_later()
                     self.sleep(7)
@@ -2289,6 +2293,36 @@ PersistentKeepalive = 25
                 _, country = self.netinfo.lookup_geoip(self.endpoint_ip(endpoint))
                 detail = {"endpoint": endpoint, "country": country}
             self.activity.record("session", event, server=server, client=client, detail=detail)
+
+    def count_shared_configs(self):
+        """Handshakes too close together for one device, in DEBUG log lines and nowhere else
+        (services/shared_config.py). Production is to show whether the rule is ever wrong."""
+        if not self._telemetry["read"]:
+            return
+        observed, where = [], {}
+        for server in self.config["servers"]:
+            timings = self.protocol_supports_awg3(server.get("protocol"))
+            for client in server.get("clients", []):
+                if client.get("suspended"):
+                    continue
+                info, _seconds = self._peer_telemetry(server, client)
+                rekey_after = (client.get("client_params") or {}).get("RekeyAfterTime") if timings else None
+                where[client.get("id")] = f"{server.get('name')}:{client.get('name')}", info.get("endpoint")
+                observed.append(
+                    (client.get("id"), client.get("client_public_key"), info.get("handshake_at"), info.get("rx"),
+                     short_below(rekey_after))
+                )  # fmt: skip
+        for what, client_id, detail in self.shared_configs.tick(self._telemetry["at"], observed):
+            name, endpoint = where[client_id]
+            if what == "gap":
+                logger.debug(
+                    "Shared config? %s: handshakes %d s apart, now from %s (%d such in 10 min)",
+                    name, detail["seconds"], endpoint, detail["count"],
+                )  # fmt: skip
+            elif what == "shared":
+                logger.debug("Shared config: %s would be flagged as on two devices", name)
+            else:
+                logger.debug("Shared config: %s would be cleared, 10 min without a short gap", name)
 
     def record_auth_failures(self):
         """An `auth.fail` event per address for each minute of failed sign-ins that has
