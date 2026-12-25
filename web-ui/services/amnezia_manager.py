@@ -66,6 +66,11 @@ class AmneziaManager:
     PROTOCOLS_WITH_AWG3 = ("AWG 3.0", "AWG 3.1")
     PROTOCOLS_WITH_AWG31 = ("AWG 3.1",)
 
+    # The first stable AmneziaVPN whose release notes name the protocol, for the line
+    # under the QR code (read 2026-12-25). AWG 1.5 has none: any current app reads it. The
+    # AmneziaWG app gets no number: each platform counts its own versions.
+    MIN_APP_VERSION: ClassVar[dict[str, str]] = {"AWG 2.0": "4.8.12.9", "AWG 3.0": "5.0.0.5", "AWG 3.1": "5.0.1.5"}
+
     # Client-side params: may differ between server and client, so they are only
     # written into client configs.
     CLIENT_ONLY_PARAM_KEYS = ("Jc", "Jmin", "Jmax", "I1", "I2", "I3", "I4", "I5")

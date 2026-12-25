@@ -137,6 +137,7 @@ def page_config(amnezia_manager, access=None):
                     "supportsHeaderRanges": m.protocol_supports_header_ranges(protocol),
                     "supportsAwg3": m.protocol_supports_awg3(protocol),
                     "supportsAwg31": m.protocol_supports_awg31(protocol),
+                    "minAppVersion": m.MIN_APP_VERSION.get(protocol),
                 }
                 for protocol in m.SUPPORTED_PROTOCOLS
             ],

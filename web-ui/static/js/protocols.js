@@ -43,6 +43,15 @@ const Protocols = {
         return this.supports(protocol, 'supportsAwg31');
     },
 
+    // Which app reads a config of this protocol, for the line under its QR code.
+    scanWith(protocol) {
+        const id = this.normalize(protocol);
+        const version = PROTOCOLS.find((p) => p.id === id)?.minAppVersion;
+        return version
+            ? `Scan with AmneziaVPN ${version} or newer, or an AmneziaWG app that supports ${id}.`
+            : 'Scan with the AmneziaVPN or AmneziaWG app.';
+    },
+
     // <option> markup for a <select>; used by both the create form and the server
     // settings drawer so the two lists cannot drift apart.
     optionsHtml(selected) {

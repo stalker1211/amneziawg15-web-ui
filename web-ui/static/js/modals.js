@@ -74,7 +74,7 @@ class ModalUi {
                 <div class="rounded-xl bg-white p-3 border border-gray-400 dark:border-[#475569]">
                     <div id="qrcode" class="flex items-center justify-center"></div>
                 </div>
-                <p class="text-xs text-center text-gray-700 dark:text-[#bac5d4]">Scan with the AmneziaVPN or AmneziaWG app. The code, the config and the link hold this client's private key.</p>
+                <p class="text-xs text-center text-gray-700 dark:text-[#bac5d4]">${safe(window.Protocols.scanWith(server.protocol))} The code, the config and the link hold this client's private key.</p>
                 <div class="give">
                     <span class="give-what">Config</span>${button('show', 'eye', 'Show', 'config')}${button('copy', 'copy', 'Copy', 'config')}${button('download', 'download', 'Download', 'config')}
                     <div class="give-text" hidden>${this.codeBoxHtml(config.clean_config, 'configText')}</div>

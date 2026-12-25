@@ -532,6 +532,13 @@ function check(label, condition, detail) {
             await page.evaluate((s, c) => amneziaApp.showClientQRCode(s, c), id, clientId);
             await new Promise((r) => setTimeout(r, 1500));
             check(`${protocol} QR code rendered`, await page.evaluate(() => !!document.querySelector('#qrModal canvas, #qrModal img')));
+            // Under it, the app version that reads this protocol; AWG 1.5 needs none in particular.
+            const scan = await page.evaluate((p) => ({
+                line: document.getElementById('qrModal').textContent.match(/Scan with.*?(?= The code)/)?.[0],
+                version: window.AppConfig.protocols.supported.find((x) => x.id === p).minAppVersion,
+            }), protocol);
+            check(`${protocol} the QR says which app reads it`, scan.line === (protocol === 'AWG 1.5' ? 'Scan with the AmneziaVPN or AmneziaWG app.'
+                : `Scan with AmneziaVPN ${scan.version} or newer, or an AmneziaWG app that supports ${protocol}.`), scan);
             // The import link, shown and copied, is the clean config byte for byte.
             const link = await page.evaluate(async (s, c) => {
                 const r = await amneziaApp.apiFetch(`/api/servers/${s}/clients/${c}/config-both`);

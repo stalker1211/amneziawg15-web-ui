@@ -212,7 +212,8 @@ class ProtocolTableTests(unittest.TestCase):
             config["protocols"]["supported"],
             [
                 {"id": p, "supportsS34": m.protocol_supports_s34(p), "supportsHeaderRanges": m.protocol_supports_header_ranges(p),
-                 "supportsAwg3": m.protocol_supports_awg3(p), "supportsAwg31": m.protocol_supports_awg31(p)}
+                 "supportsAwg3": m.protocol_supports_awg3(p), "supportsAwg31": m.protocol_supports_awg31(p),
+                 "minAppVersion": m.MIN_APP_VERSION.get(p)}
                 for p in m.SUPPORTED_PROTOCOLS
             ],
         )  # fmt: skip
@@ -221,6 +222,13 @@ class ProtocolTableTests(unittest.TestCase):
         self.assertEqual(config["params"]["awg3Client"], list(m.CLIENT_AWG3_PARAM_KEYS))
         self.assertEqual(config["defaults"]["mtu"], m.default_mtu)
         json.dumps(config)  # it is rendered as JSON
+
+    def test_every_protocol_but_awg_15_names_the_app_version_that_reads_it(self):
+        # A new generation without its version would tell people any app will do.
+        versions = self.manager.MIN_APP_VERSION
+        self.assertEqual(set(versions), set(self.manager.SUPPORTED_PROTOCOLS) - {"AWG 1.5"})
+        for protocol, version in versions.items():
+            self.assertRegex(version, r"^\d+(\.\d+){3}$", protocol)
 
     def test_the_page_is_never_cached(self):
         # It carries live state; Safari brought back a stale copy (banner and all).
