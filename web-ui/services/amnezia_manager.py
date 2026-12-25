@@ -47,6 +47,7 @@ from services.history import TrafficHistory
 from services.netinfo import NetInfo
 from services.probe import Probe
 from services.sessions import Sessions
+from services.telegram import Telegram
 
 logger = get_logger(__name__)
 
@@ -164,7 +165,10 @@ class AmneziaManager:
         self.events = events
         # The event stream: a ring for GET /api/activity, the SSE `activity` event and
         # a JSON line on PID 1's stdout, for docker logs (services/activity.py).
-        self.activity = activity.Activity(events, path=activity_path)
+        # And to a Telegram chat, once a token and a chat are set (services/telegram.py;
+        # apply_settings). Late-bound, like netinfo below.
+        self.telegram = Telegram(start_background_task=lambda target: self.start_background_task(target))
+        self.activity = activity.Activity(events, path=activity_path, listener=self.telegram.offer)
         # Failed sign-ins, read from nginx's error log on each tick (services/authlog.py).
         self.auth_log = authlog.AuthLog(auth_log_path)
         # Sessions from the monitor's ticks (services/sessions.py); the last /status
@@ -407,8 +411,8 @@ class AmneziaManager:
             return {"checked_at": self._health_at, "problems": list(self._health)}
 
     def apply_settings(self):
-        """Take GeoIP (on or off, and its provider), the daemon's log level and how often
-        the IPs are checked from the settings, and give nginx its part (the request lines by log_level, the trusted
+        """Take GeoIP (on or off, and its provider), the daemon's log level, how often the IPs
+        are checked and Telegram's from the settings, and give nginx its part (the request lines by log_level, the trusted
         proxies): rewritten and reloaded only when it differs from what start.sh or the
         last save wrote."""
         if self.settings is None:
@@ -418,6 +422,7 @@ class AmneziaManager:
         self.netinfo.set_geoip_provider(values["geoip_provider"])
         self.awg_log_level = values["awg_log_level"]
         self.ip_check_seconds = IP_CHECK_SECONDS[values["ip_check"]]
+        self.telegram.configure(values["telegram_token"], values["telegram_chat"], values["telegram_events"])
         if self.nginx_include_path:
             nginx_conf.write(values, self.nginx_include_path, self.run_command)
 

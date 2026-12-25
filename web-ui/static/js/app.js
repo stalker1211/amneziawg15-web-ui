@@ -259,6 +259,9 @@ class AmneziaApp {
             'server-activity': (el) => this.showActivity(el.dataset.server),
             'iptables-check': () => this.checkIptables(),
             'geoip-test': (el) => this.testGeoipProvider(el),
+            'telegram-test': (el) => this.testTelegram(el),
+            'telegram-chat': (el) => this.pickTelegramChat(el),
+            'telegram-remove': (el) => this.removeTelegramToken(el),
         };
         const run = (event) => {
             const el = event.target.closest('[data-action]');

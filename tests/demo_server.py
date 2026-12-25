@@ -43,6 +43,7 @@ from services.activity import utc_stamp
 from services.amnezia_manager import AmneziaManager
 from services.history import TrafficHistory
 from services.netinfo import NetInfo
+from services.telegram import TelegramError
 
 PUBLIC_IPS = ("203.0.113.24", "203.0.113.57")  # refresh-ip flips between these
 GEO = {
@@ -118,6 +119,20 @@ class DemoNetInfo(NetInfo):
         return self.egress[source_ip], service
 
 
+def demo_telegram(_token, method, payload):
+    """Telegram's API in memory: nothing leaves the demo, whatever token is typed. Two chats
+    wrote to the bot; a chat 404 does not exist."""
+    if method == "getUpdates":
+        people = {"id": 5550001, "type": "private", "first_name": "Demo", "last_name": "User"}
+        return [
+            {"message": {"chat": {"id": -1005550002, "type": "supergroup", "title": "Home alerts"}}},
+            {"message": {"chat": people}},
+        ]
+    if payload.get("chat_id") == "404":
+        raise TelegramError("Bad Request: chat not found", permanent=True)
+    return {"message_id": 1}
+
+
 LATE = "MacBook"  # online with a late handshake (its symbol is yellow)
 
 
@@ -139,6 +154,7 @@ class DemoManager(AmneziaManager):
             start_background_task=self.start_background_task,
             enable_geoip=self.netinfo.enable_geoip,
         )
+        self.telegram._call = demo_telegram
 
     # --- keys -----------------------------------------------------------------
     def generate_wireguard_keys(self):

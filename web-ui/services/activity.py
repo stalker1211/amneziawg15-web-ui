@@ -1,7 +1,8 @@
 """Activity: the panel's events -- a server started, a client edited, a session, a
 failed sign-in -- dozens a day, not the log (DEVELOPMENT.md §3, Activity events).
 
-Each event goes three ways, the same object in each: a ring in memory (the newest
+Each event goes three ways, and to Telegram where that is set (services/telegram.py), the
+same object in each: a ring in memory (the newest
 RING_SIZE, for GET /api/activity; a restart empties it, like the traffic history),
 the page's live updates (an SSE `activity` event), and one JSON line on PID 1's
 stdout, which is supervisord (start.sh execs it), so `docker logs` and Promtail get
@@ -77,11 +78,12 @@ class Activity:
     `record` is safe from any thread and never raises a write failure into a route or
     the monitor."""
 
-    def __init__(self, events=None, path=STDOUT, size=RING_SIZE, clock=time.time):
+    def __init__(self, events=None, path=STDOUT, size=RING_SIZE, clock=time.time, listener=None):
         self._lock = threading.Lock()
         self._ring = deque(maxlen=size)
         self._seq = 0
         self._events = events
+        self._listener = listener  # called with each event, under the lock: it must not wait
         self._clock = clock
         self._path = path
         self._file = None  # opened at the first event, then kept, line-buffered
@@ -109,6 +111,8 @@ class Activity:
             self._write(item)
             if self._events is not None:
                 self._events.publish("activity", item)
+            if self._listener is not None:
+                self._listener(item)
         return item
 
     def change(self, event, *, server=None, client=None, changes=None):

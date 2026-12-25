@@ -117,6 +117,34 @@ def _ip_check(raw):
     return value
 
 
+# No Telegram error repeats what was typed: a token pasted into the wrong field, or into the
+# wrong variable, would reach the log.
+def _telegram_token(raw):
+    text = str(raw).strip()
+    if text and not re.fullmatch(r"\d{5,20}:[A-Za-z0-9_-]{30,64}", text):
+        raise ValueError("Telegram token: expected what @BotFather gives, digits, a colon and about 35 letters")
+    return text
+
+
+def _telegram_chat(raw):
+    text = str(raw).strip()
+    if text and not re.fullmatch(r"-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{3,31}", text):
+        raise ValueError("Telegram chat: a number (negative for a group) or a channel's @name")
+    return text
+
+
+# What goes to Telegram (services/telegram.py): nothing, the alerts and their ends, the
+# changes too, every event.
+TELEGRAM_EVENTS = ("off", "alerts", "changes", "all")
+
+
+def _telegram_events(raw):
+    value = str(raw).strip().lower()
+    if value not in TELEGRAM_EVENTS:
+        raise ValueError(f"Telegram events: one of {', '.join(TELEGRAM_EVENTS)}")
+    return value
+
+
 # key: (environment variable, parser, built-in default)
 FIELDS = {
     "geoip": ("ENABLE_GEOIP", _flag, True),
@@ -126,7 +154,18 @@ FIELDS = {
     "log_level": ("LOG_LEVEL", _panel_level, "INFO"),
     # Docker's default bridge: the panel's behaviour before this was a setting (2.7.2).
     "trusted_proxies": ("TRUSTED_PROXIES", _proxies, "172.17.0.0/16"),
+    # Nothing is sent without both a token and a chat, whatever the level.
+    "telegram_token": ("TELEGRAM_TOKEN", _telegram_token, ""),
+    "telegram_chat": ("TELEGRAM_CHAT", _telegram_chat, ""),
+    "telegram_events": ("TELEGRAM_EVENTS", _telegram_events, "alerts"),
 }
+
+# Never leaves the backend: the API says only whether one is stored (`payload`), the log and
+# the Activity only that it is set or changed. Its validator's errors do not repeat it.
+SECRET = frozenset({"telegram_token"})
+# Set wrongly, a variable's value is not repeated in the log: a secret, or the field beside
+# it, where one may land.
+_RAW_HIDDEN = SECRET | {"telegram_chat"}
 
 # Never written out by value, in the log or the Activity: the path is where a provider
 # takes a token (a user, password or query is refused). The log names its host.
@@ -160,8 +199,18 @@ class Settings:
         self.sources = dict.fromkeys(FIELDS, "default")
 
     def loggable(self):
-        """The values for a log line: a URL in NOT_LOGGED by its host only."""
-        return {key: (urlsplit(value).hostname if key in NOT_LOGGED and value else value) for key, value in self.values.items()}
+        """The values for a log line: a URL in NOT_LOGGED by its host only, a SECRET as set."""
+
+        def shown(key, value):
+            if not value:
+                return value
+            return "(set)" if key in SECRET else urlsplit(value).hostname if key in NOT_LOGGED else value
+
+        return {key: shown(key, value) for key, value in self.values.items()}
+
+    @staticmethod
+    def _raw(key, raw):
+        return "(hidden)" if key in _RAW_HIDDEN else repr(raw)
 
     def env_value(self, key):
         """The variable's value when it is set and non-empty (empty counts as unset)."""
@@ -183,7 +232,7 @@ class Settings:
                 try:
                     value = parse(raw)
                 except (TypeError, ValueError) as exc:
-                    logger.warning("Ignoring %s=%r: %s", env, raw, exc)
+                    logger.warning("Ignoring %s=%s: %s", env, self._raw(key, raw), exc)
                 else:
                     self.values[key], self.sources[key] = value, "env"
                     if stored.get(key) != value:
@@ -194,7 +243,7 @@ class Settings:
                     self.values[key], self.sources[key] = parse(stored[key]), "panel"
                     continue
                 except (TypeError, ValueError) as exc:
-                    logger.warning("Ignoring the stored %s=%r: %s", key, stored[key], exc)
+                    logger.warning("Ignoring the stored %s=%s: %s", key, self._raw(key, stored[key]), exc)
             self.values[key], self.sources[key] = default, "default"
         return changed
 
@@ -230,8 +279,10 @@ class Settings:
         return changed
 
     def payload(self):
+        """For the drawer: a SECRET is not among the values, only whether it is set."""
         return {
-            "values": dict(self.values),
+            "values": {key: value for key, value in self.values.items() if key not in SECRET},
+            "secrets": {key: bool(self.values[key]) for key in sorted(SECRET)},
             "sources": dict(self.sources),
             "env": {key: env for key, (env, _parse, _default) in FIELDS.items()},
         }

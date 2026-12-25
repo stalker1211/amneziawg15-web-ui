@@ -308,8 +308,11 @@ class SettingsRouteTests(unittest.TestCase):
     def test_get_shows_values_sources_and_never_the_password(self):
         payload = self.http.get("/api/settings").get_json()
         self.assertEqual(
-            sorted(payload["values"]), ["awg_log_level", "geoip", "geoip_provider", "ip_check", "log_level", "trusted_proxies"]
-        )
+            sorted(payload["values"]),
+            ["awg_log_level", "geoip", "geoip_provider", "ip_check", "log_level", "telegram_chat", "telegram_events",
+             "trusted_proxies"],
+        )  # fmt: skip
+        self.assertEqual(payload["secrets"], {"telegram_token": False})  # never its value
         self.assertEqual((payload["values"]["geoip"], payload["sources"]["geoip"]), (True, "env"))
         self.assertEqual(payload["env"]["geoip"], "ENABLE_GEOIP")
         self.assertTrue(payload["access"]["password_is_default"])

@@ -44,6 +44,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - What needs a look at the top; a verdict (✓ ⚠ ✗), the last event and the last alert on each server
 - The public IP and each server's egress checked on a schedule; a new public IP goes into the configs by itself
 - Activity log, also in `docker logs`
+- Alerts to a Telegram chat, or every change and session too
 - Docker health check on drift
 - A read-only sign-in for dashboards: one JSON summary, no keys
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
@@ -111,6 +112,24 @@ recovery, health problems, egress and public IP changes, failed sign-ins. Open i
 header's clock button, or for one server alone from the clock on its card or from the card's
 last line, which shows its newest event and its last alert. The last ~1000 are kept in memory;
 each is also a JSON line in `docker logs` ([Logging](#-logging)).
+
+## 📨 Telegram
+
+The panel can send Activity events to one Telegram chat. It only sends; the bot takes no
+commands.
+
+1. In Telegram, write `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token
+   it gives you into **⚙ → Telegram**.
+2. Write anything to your new bot (or add it to a group and write there), leave **Chat**
+   empty and press **Test**: it lists the chats that wrote to it. Pick one.
+3. **Test** again sends a message; then **Save**.
+
+**Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
+Maybe blocked, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,
+clients online and offline too. The names of your servers and clients and their IP
+addresses go to Telegram. A panel that is down sends nothing, so watch the container by other
+means too. The token is stored in `web_config.json` beside the servers' private keys and is
+never shown again.
 
 ## 📊 Obfuscation Parameters
 
@@ -204,6 +223,9 @@ An invalid value is logged and ignored.
 | `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server. A new public IP goes into the client configs at once |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |
+| `TELEGRAM_TOKEN` | *(none)* | The bot that sends Activity events to a chat, from @BotFather; see [Telegram](#-telegram). Never shown in ⚙, a log or the API |
+| `TELEGRAM_CHAT` | *(none)* | The chat: a number, negative for a group, or a channel's `@name` |
+| `TELEGRAM_EVENTS` | `alerts` | What is sent: `off`, `alerts`, `changes` (alerts too), `all` (sessions too) |
 | `TRUSTED_PROXIES` | `172.17.0.0/16` | Reverse proxies whose `X-Forwarded-For` names the client (IPs or CIDRs, comma-separated; empty trusts none) |
 
 **Deployment.**
@@ -405,6 +427,7 @@ API with your cached credential.
 | POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}, "monitor": {...}}`; `monitor` goes alone: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off; nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
+| POST | `/api/settings/telegram-test` | `{"token", "chat"}`, each the stored one when left out: one message, or with an empty chat the chats that wrote to the bot; saves nothing |
 | POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; saves nothing |
 | POST | `/api/validate` | dry-run a form: `{"server": {...}}`, `{"server_id", "protocol", "transport_params", "endpoint_host"}` or `{"server_id", "client_params", "allowed_ips"}` → `{"errors", "warnings"}` (a transport change also gets the re-import counts) |
 | GET | `/api/system/status` | health, counts, public IP and its last check, supported protocols |

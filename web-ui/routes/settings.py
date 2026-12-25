@@ -8,6 +8,8 @@ POST /api/settings                  {"settings": {...partial}, "access": {curren
                                     the main one), or off
 POST /api/settings/restart-servers  restart the running servers (a new daemon log level needs it)
 POST /api/settings/geoip-test       {"provider"}: ask it, as typed, where the public IP is; saves nothing
+POST /api/settings/telegram-test    {"token"?, "chat"?}: one message with the fields as typed, or, without a
+                                    chat, the chats that wrote to the bot; saves nothing
 
 The rules live in core/settings.py; /api/validate checks the drawer as you type.
 """
@@ -15,7 +17,7 @@ The rules live in core/settings.py; /api/validate checks the drawer as you type.
 import logging
 
 from core.logging_setup import get_logger
-from core.settings import FIELDS, NOT_LOGGED
+from core.settings import FIELDS, NOT_LOGGED, SECRET
 from flask import Blueprint, jsonify, request
 from services.activity import field_changes
 from werkzeug.exceptions import HTTPException
@@ -56,6 +58,7 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
             "about": about,
             "running_servers": len(running_servers()),
             "geoip_status": amnezia_manager.netinfo.geoip_status(),
+            "telegram_status": amnezia_manager.telegram.status(),
         }
 
     @settings_bp.route("/api/settings", methods=["GET"])
@@ -97,8 +100,9 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
         old_values = dict(settings.values)
         changed = settings.update(amnezia_manager.config.setdefault("settings", {}), changes)
         if changed:
-            # Each setting's old and new value, but the provider URL only by name.
-            changes = field_changes(old_values, settings.values, fields=changed, values=frozenset(FIELDS) - NOT_LOGGED)
+            # Each setting's old and new value, but the provider URL and the token only by name.
+            shown = frozenset(FIELDS) - NOT_LOGGED - SECRET
+            changes = field_changes(old_values, settings.values, fields=changed, values=shown)
             amnezia_manager.activity.change("settings.save", changes=changes)
             amnezia_manager.apply_settings()
             if "log_level" in changed:
@@ -130,5 +134,21 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
         _env, parse, _default = FIELDS["geoip_provider"]
         url = parse(provider or "")
         return jsonify(amnezia_manager.netinfo.check_geoip_source(url, amnezia_manager.public_ip))
+
+    @settings_bp.route("/api/settings/telegram-test", methods=["POST"])
+    def telegram_test():
+        """One message with the fields as typed; a token left out is the stored one, which the
+        page does not know. A value the settings would refuse is a 400, with its reason."""
+        data = request.get_json(silent=True)
+        data = data if isinstance(data, dict) else {}
+
+        def value(key, field):
+            typed = data.get(field)
+            return settings.values[key] if typed is None else FIELDS[key][1](typed)
+
+        token, chat = value("telegram_token", "token"), value("telegram_chat", "chat")
+        if not token:
+            raise ValueError("Enter the bot's token first")
+        return jsonify(amnezia_manager.telegram.test(token, chat))
 
     app.register_blueprint(settings_bp)

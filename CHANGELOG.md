@@ -9,6 +9,19 @@
 - The old config still shows what all the server's clients share: its address, S and H values
   and any header protection key. Only new transport parameters replace those.
 
+### Telegram messages
+- **⚙ → Telegram sends Activity events to one chat**, through a bot of your own: nothing,
+  alerts (health problems, a new public or egress IP, Old config, Maybe blocked, failed
+  sign-ins, and their end), changes too, or everything. The default is alerts, and nothing is
+  sent without a token and a chat, so an upgrade sends nothing.
+- Events of the same few seconds come as one message. Without a network they wait and go out
+  later with their time, up to 200; a restart of the container loses what was waiting.
+- **Test** sends one message with the fields as typed; without a chat it lists the chats that
+  wrote to the bot, to pick from.
+- The token is kept with the servers' keys and never shown again, in the panel or in a log.
+  It only sends: the bot takes no commands.
+- New variables: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT`, `TELEGRAM_EVENTS`.
+
 ### The Traffic dialog
 - **Events are marked on the graph**: a server's start, stop, transport and networking changes,
   a new egress or public IP, a health problem, Old config and Maybe blocked. Each is a dashed

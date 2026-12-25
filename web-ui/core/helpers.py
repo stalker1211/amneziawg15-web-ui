@@ -2,6 +2,7 @@
 
 import http.client
 import ipaddress
+import json
 import ssl
 from typing import NamedTuple
 from urllib.parse import urlparse
@@ -64,14 +65,25 @@ MAX_BODY_BYTES = 64 * 1024
 def https_get(url, timeout, source_ip=None, headers=None):
     """GET an https:// URL with the standard library.
 
-    The panel's three outbound calls -- the public IP, the egress probe and GeoIP --
-    are small GETs, so this replaced `requests` and its four dependencies in 2.5. The
+    The panel's outbound calls -- the public IP, the egress probe and GeoIP, and since
+    2.14 Telegram's POST (https_post) -- are small, so this replaced `requests` and its four dependencies in 2.5. The
     certificate and host name are checked against the system's store (Alpine's
     ca-certificates, refreshed by every image build), not a bundle frozen at a pin.
     With `source_ip` the connection leaves from that address: the egress probe asks
     from a tunnel's own address. Redirects are not followed; none of the services
     sends one. The body is read up to MAX_BODY_BYTES.
     """
+    return _https("GET", url, timeout, source_ip=source_ip, headers=headers)
+
+
+def https_post(url, payload, timeout, max_bytes=MAX_BODY_BYTES):
+    """POST `payload` as JSON to an https:// URL, on the same terms as https_get: Telegram's
+    API (services/telegram.py), whose URL holds a secret, so the caller names no URL."""
+    body = json.dumps(payload).encode("utf-8")
+    return _https("POST", url, timeout, headers={"Content-Type": "application/json"}, body=body, max_bytes=max_bytes)
+
+
+def _https(method, url, timeout, *, source_ip=None, headers=None, body=None, max_bytes=MAX_BODY_BYTES):
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"Not an https URL: {url}")
@@ -84,9 +96,9 @@ def https_get(url, timeout, source_ip=None, headers=None):
         context=ssl.create_default_context(),
     )
     try:
-        connection.request("GET", path, headers={"User-Agent": USER_AGENT, **(headers or {})})
+        connection.request(method, path, body=body, headers={"User-Agent": USER_AGENT, **(headers or {})})
         response = connection.getresponse()
-        body = response.read(MAX_BODY_BYTES)
-        return HttpsResponse(response.status, response.getheader("Content-Type", ""), body.decode("utf-8", errors="replace"))
+        text = response.read(max_bytes).decode("utf-8", errors="replace")
+        return HttpsResponse(response.status, response.getheader("Content-Type", ""), text)
     finally:
         connection.close()

@@ -137,6 +137,7 @@ def build_real_manager(test_case, fake_subprocess=None, **overrides):
     for target, stand_in in (
         ("services.amnezia_manager.subprocess.run", fake),
         ("services.netinfo.https_get", mock.Mock(side_effect=OSError("offline: tests reach no network"))),
+        ("services.telegram.https_post", mock.Mock(side_effect=OSError("offline: tests reach no network"))),
     ):
         patcher = mock.patch(target, stand_in)
         patcher.start()
