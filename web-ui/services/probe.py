@@ -42,6 +42,7 @@ import ipaddress
 import re
 import socket
 import struct
+import threading
 import time
 
 from core.logging_setup import get_logger
@@ -186,6 +187,8 @@ class Probe:
         # client id -> the last handshake seen: a server's restart (every change of its
         # parameters) zeroes its daemon's, and its device did connect before.
         self._handshakes = {}
+        # A tick (the monitor's thread) against forget_client (a request's).
+        self._lock = threading.Lock()
 
     def forget_flows(self, port):
         """A server (re)started on `port`: conntrack forgets the flows to it, which the
@@ -203,9 +206,20 @@ class Probe:
         verdict = self._verdicts.get(client_id)
         return dict(verdict["diagnosis"]) if verdict else None
 
+    def forget_client(self, client_id):
+        """The client has new keys: its verdict and its last handshake were the device's
+        that held the old ones, which no client names any more."""
+        with self._lock:
+            for known in (self._verdicts, self._handshakes, self._clients):
+                known.pop(client_id, None)
+
     def tick(self, at, servers, snapshot):
         """One monitor tick: `servers` as stored, `snapshot` the manager's last
         telemetry ({at, interfaces, read}). A failed read is not a tick."""
+        with self._lock:
+            self._tick(at, servers, snapshot)
+
+    def _tick(self, at, servers, snapshot):
         if not self.enabled or not snapshot.get("read"):
             return
         interfaces = snapshot.get("interfaces") or {}

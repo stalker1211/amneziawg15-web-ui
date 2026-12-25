@@ -1706,6 +1706,39 @@ AllowedIPs = {client["client_ip"]}/32
         self.activity.change("client.suspend" if client["suspended"] else "client.resume", server=server, client=client)
         return client
 
+    def renew_client_keys(self, server_id, client_id):
+        """Give a client a new key pair and preshared key; everything else stays, so its
+        address, parameters and history are kept while the config it had stops at once
+        (`syncconf` drops the old peer). Returns (client, applied): `applied` is False
+        when the running daemon refused the new config, which leaves the old one working."""
+        server = self.get_server(server_id)
+        if not server:
+            return None
+
+        client = self.get_client(client_id)
+        if not client or client.get("server_id") != server_id:
+            return None
+
+        # Both before the first change: each raises on failure, and half a renewal would
+        # leave a client no config can connect.
+        client_keys = self.generate_wireguard_keys()
+        preshared_key = self.generate_preshared_key()
+
+        client["client_private_key"] = client_keys["private_key"]
+        client["client_public_key"] = client_keys["public_key"]
+        client["preshared_key"] = preshared_key
+        self.write_server_conf(server)
+        self.save_config()
+
+        applied = True
+        if self.get_server_status(server_id) == "running":
+            applied = self.apply_live_config(server["interface"])
+        # What the analyzer knows of this client was the old keys' device.
+        self.probe.forget_client(client_id)
+        logger.info("Client %s:%s has new keys", server["name"], client["name"])
+        self.activity.change("client.keys", server=server, client=client)
+        return client, applied
+
     def delete_client(self, server_id, client_id):
         """Delete a client from a server and update the config file"""
         server = self.get_server(server_id)

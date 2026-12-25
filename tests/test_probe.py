@@ -617,6 +617,23 @@ class EndTests(unittest.TestCase):
                 self.assertIsNone(h.probe.diagnosis("a"))
                 self.assertEqual(h.events, [])
 
+    def test_new_keys_forget_the_old_device(self):
+        h = self.old_config()
+        h.probe._handshakes["a"] = 1000
+        # The daemon has the client's new key, and the old device goes on trying.
+        h.server("s0")["clients"][0]["client_public_key"] = "new"
+        del h.peers["awg0"][PUB["A"]]
+        h.peers["awg0"]["new"] = h.peer()
+        h.probe.forget_client("a")
+        self.assertIsNone(h.probe.diagnosis("a"))
+        self.assertNotIn("a", h.probe._handshakes)
+        for at in (21, 28, 35):
+            h.flows(flow_line(A, 29))
+            h.tick(at)
+        self.assertEqual((h.probe.diagnosis("a"), h.events), (None, []))
+        self.assertIn(A, h.probe._resting)  # a stranger now
+        h.probe.forget_client("nobody")
+
     def test_a_capture_whose_server_stopped_judges_nothing(self):
         h = Harness()
         h.inline = False

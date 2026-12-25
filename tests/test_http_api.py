@@ -484,6 +484,9 @@ class ApiContractTests(unittest.TestCase):
             "POST .../issued": self.client.post(
                 f"/api/servers/{self.server['id']}/clients/{self.added['client']['id']}/issued", json={}
             ).get_json()["client"],
+            "POST .../new-keys": self.client.post(
+                f"/api/servers/{self.server['id']}/clients/{self.added['client']['id']}/new-keys", json={}
+            ).get_json()["client"],
         }
         for label, client in payloads.items():
             self.assertEqual(set(client), CLIENT_KEYS, label)
@@ -511,6 +514,7 @@ class ApiContractTests(unittest.TestCase):
             "GET .../info": self.client.get(f"/api/servers/{self.server['id']}/info"),
             "POST .../suspend": self.client.post(f"{client_url}/suspend", json={}),
             "POST .../client-params": self.client.post(f"{client_url}/client-params", json={"client_params": {"Jc": 6}}),
+            "POST .../new-keys": self.client.post(f"{client_url}/new-keys", json={}),
             # After every change above: the events name fields, never their secrets.
             "GET /api/activity": self.client.get("/api/activity"),
         }
@@ -526,7 +530,7 @@ class ApiContractTests(unittest.TestCase):
             secrets |= {client["client_private_key"], client["preshared_key"]}
             secrets |= {client["config_issued_fingerprint"]} - {None}
         self.assertTrue(any(len(secret) == 16 for secret in secrets))  # a fingerprint is among them
-        for label in ("GET /api/servers", "GET /api/activity"):
+        for label in ("GET /api/servers", "GET /api/activity", "POST .../new-keys"):
             body = responses[label].get_data(as_text=True)
             for secret in secrets:
                 self.assertNotIn(secret, body, label)

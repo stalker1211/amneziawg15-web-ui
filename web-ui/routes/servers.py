@@ -511,6 +511,14 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             }
         )
 
+    @server_bp.route("/api/servers/<server_id>/clients/<client_id>/new-keys", methods=["POST"])
+    def renew_client_keys(server_id, client_id):
+        """New keys for a client whose config leaked or whose device is lost. `applied` is
+        False when the running server did not take them: the old config still works."""
+        client_or_404(server_id, client_id)
+        client, applied = amnezia_manager.renew_client_keys(server_id, client_id)
+        return jsonify({"status": "updated", "applied": applied, "client": serialize_client(client)})
+
     @server_bp.route("/api/servers/<server_id>/clients/<client_id>/client-params", methods=["POST"])
     def update_client_params(server_id, client_id):
         client_or_404(server_id, client_id)

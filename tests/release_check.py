@@ -30,7 +30,8 @@
    with the Connection analyzer switched on first (off by default). (e) Switched off,
    a standing verdict ends with no event; the panel's CPU over 2 idle minutes with
    every server's analyzer on, then off. Then a 10 s capture's CPU beside a large
-   transfer through a tunnel.
+   transfer through a tunnel. Then New keys (2.14) for a connected device: its old
+   config passes nothing any more, the new one does.
 8. The smoke tests (smoke_ui, smoke_events, smoke_signin last: it changes the
    password) with local Node against the published port (puppeteer: tests/browser.js,
    a global `npm i -g puppeteer`).
@@ -299,6 +300,31 @@ def capture_cost(configs):
                  float(rate) > 1e6 and float(cpu) < 1, run.stdout)  # fmt: skip
 
 
+def new_keys(configs):
+    """New keys (2.14) under a connected device: the running daemon drops the old key at
+    once, and the config issued now connects at the same address."""
+    case = next(iter(configs.values()))
+    gateway, conf = case["subnet"].replace(".0/24", ".1"), f"/tmp/{case['device']}.conf"
+
+    def lost(count):
+        ping = in_container("ping", "-q", "-c", str(count), "-W", "1", gateway, name=CLIENT)
+        return int(re.search(r"(\d+)% packet loss", ping.stdout)[1])
+
+    url, before = f"/api/servers/{case['sid']}/clients/{case['cid']}", lost(3)
+    applied = api("POST", f"{url}/new-keys")["applied"]
+    after = lost(8)  # long enough for the device's next handshakes
+    check("New keys: the old config passed pings and passes none", (before, applied, after) == (0, True, 100), (before, after))
+    issued = api("GET", f"{url}/config-both")["clean_config"]
+    api("POST", f"{url}/issued")
+    in_container("awg-quick", "down", conf, name=CLIENT)
+    in_container("sh", "-c", f"cat > {conf}", name=CLIENT,
+                 stdin="\n".join(line for line in issued.splitlines() if not line.startswith("DNS")))  # fmt: skip
+    in_container("awg-quick", "up", conf, name=CLIENT)
+    address = re.compile(r"^Address = .+$", re.MULTILINE)
+    same = address.findall(issued) == address.findall(case["conf"])
+    check("New keys: the new config passes pings, at the same address", same and wait(lambda: lost(2) == 0, 20))
+
+
 def monitor_sign_in(tun):
     """The second credential (2.11), in a container and volume of its own: it needs a boot
     with MONITOR_PASSWORD and one without. A client's config is asked for by a path that
@@ -474,6 +500,7 @@ def main():
         print("7. Why a device cannot connect: Old config, Maybe blocked", flush=True)
         diagnoses(configs)
         capture_cost(configs)
+        new_keys(configs)
 
         print("8. Smoke tests (local Node, on the published port)", flush=True)
         node = shutil.which("node")

@@ -842,6 +842,7 @@ class ModalUi {
             'client.resume': ['check', tones.good, `Client ${client} resumed${onServer}`],
             'client.rename': ['edit', tones.change, `Client ${client} renamed${onServer}`],
             'client.params': ['edit', tones.change, `Parameters of ${client} changed${onServer}`],
+            'client.keys': ['key', tones.warn, `Client ${client} got new keys${onServer}`],
             'settings.save': ['gear', tones.change, 'Panel settings saved'],
             'access.change': ['key', tones.warn, d.monitor === true ? 'Monitor sign-in switched on, with a new password'
                 : d.monitor === false ? 'Monitor sign-in switched off'

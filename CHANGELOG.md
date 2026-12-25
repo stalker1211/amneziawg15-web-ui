@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Version 2.14 (unreleased)
+
+### New keys for a client
+- **⋯ → New keys**, for a leaked config or a lost phone: the client gets a new key pair and
+  preshared key, and its old config stops working at once. Its name, address, AllowedIPs,
+  parameters and traffic history stay. The QR of the new config opens by itself.
+- The old config still shows what all the server's clients share: its address, S and H values
+  and any header protection key. Only new transport parameters replace those.
+
 ## Version 2.13.2 (2026-12-24)
 
 ### Touch

@@ -764,6 +764,7 @@ class AmneziaApp {
             { label: 'Rename', icon: 'edit', run: () => this.renameClient(serverId, clientId, document.querySelector(`[data-name="${clientId}"]`)) },
             { label: 'Download .conf', icon: 'download', run: () => this.downloadClientConfig(serverId, clientId) },
             '-',
+            { label: 'New keys', icon: 'key', run: () => this.renewClientKeys(serverId, clientId) },
             { label: 'Delete client', icon: 'trash', danger: true, run: () => this.deleteClient(serverId, clientId) },
         ]);
     }
@@ -1146,6 +1147,36 @@ class AmneziaApp {
             this.showTempMessage('Error deleting server: ' + error.message, 'error');
         }
         this.loadServers();
+    }
+
+    // For a leaked config or a lost phone: the old config stops, the client stays as it is.
+    // The new config opens at once, since nothing connects until the device has it.
+    async renewClientKeys(serverId, clientId) {
+        const client = this.findClient(serverId, clientId);
+        const name = client?.name || 'this client';
+        const ok = await window.Ui.confirm({
+            title: `New keys for ${this.escapeHtml(name)}?`,
+            body: 'The config it has stops working right away, on every device that holds it, until the new one is imported. '
+                + 'Its name, address, parameters and traffic history stay.<br><br>'
+                + 'The old config still shows the server\'s address, its S and H values and any header protection key, '
+                + 'which all its clients share. Only new transport parameters replace those, for everyone.',
+            confirmLabel: 'New keys',
+        });
+        if (!ok) return;
+        try {
+            const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/new-keys`, {});
+            await this.loadServers();
+            if (!data.applied) {
+                this.showTempMessage(`The running server did not take the new keys of ${name}: the old config still works. Stop and start the server.`, 'error');
+                return;
+            }
+            this.showTempMessage(`${name} has new keys: import the new config`, 'success');
+        } catch (error) {
+            console.error('Error renewing client keys:', error);
+            this.showTempMessage('Error renewing client keys: ' + error.message, 'error');
+            return;
+        }
+        await this.showClientQRCode(serverId, clientId);
     }
 
     async deleteClient(serverId, clientId) {

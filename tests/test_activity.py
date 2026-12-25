@@ -142,6 +142,7 @@ class ChangeEventTests(unittest.TestCase):
                                                             "allowed_ips": "10.0.0.0/8"}))  # fmt: skip
         ok(http.post(f"{client_url}/suspend", json={}))
         ok(http.post(f"{client_url}/suspend", json={}))
+        ok(http.post(f"{client_url}/new-keys", json={}))
         ok(http.delete(client_url, json={}))
         ok(http.post(f"{url}/stop", json={}))
         self.paths.interfaces.discard(server["interface"])
@@ -168,12 +169,13 @@ class ChangeEventTests(unittest.TestCase):
                 ("client.params", "home", "iphone"),
                 ("client.suspend", "home", "iphone"),
                 ("client.resume", "home", "iphone"),
+                ("client.keys", "home", "iphone"),
                 ("client.delete", "home", "iphone"),
                 ("server.stop", "home", None),
                 ("server.delete", "home", None),
             ],
         )
-        self.assertEqual([e["seq"] for e in self.events], list(range(1, 17)))
+        self.assertEqual([e["seq"] for e in self.events], list(range(1, 18)))
         for event in self.events:
             self.assertEqual(set(event), EVENT_KEYS, event["event"])
             self.assertEqual((event["kind"], event["server_id"]), ("change", self.server["id"]))

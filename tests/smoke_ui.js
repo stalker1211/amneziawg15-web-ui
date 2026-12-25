@@ -1666,6 +1666,64 @@ function check(label, condition, detail) {
     });
     check('two switches answered at once: neither holds up the other', Object.values(apart).every(Boolean), apart);
 
+    // New keys (2.14), on a client of its own: from its ⋯ menu, asked first, Cancel changes
+    // nothing; then the QR of a new config, handed out, at the same address. A daemon that
+    // refused them is an error and opens nothing.
+    const newKeys = await page.evaluate(async () => {
+        const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+        const out = {};
+        const { id } = amneziaApp.lastServers.find((s) => s.status === 'running');
+        const made = (await amneziaApp.postJson(`/api/servers/${id}/clients`, { name: 'smoke-keys' })).client;
+        await amneziaApp.postJson(`/api/servers/${id}/clients/${made.id}/issued`, {});
+        await amneziaApp.loadServers();
+        const client = () => amneziaApp.findClient(id, made.id);
+        const config = async () => (await amneziaApp.getJson(`/api/servers/${id}/clients/${made.id}/config-both`)).clean_config;
+        const key = (text) => text.match(/^PrivateKey = (.+)$/m)[1];
+        const before = await config();
+        const ask = async () => {
+            document.querySelector(`[data-action="client-menu"][data-client="${made.id}"]`).click();
+            await pause(100);
+            [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === 'New keys')?.click();
+            await pause(200);
+        };
+        await ask();
+        const body = document.getElementById('dialog').textContent;
+        out.asks = /New keys for smoke-keys\?/.test(body) && /every device/.test(body) && /transport parameters/.test(body);
+        window.Ui.closeDialog();
+        await pause(300);
+        out.cancelled = await config() === before && !window.Ui.isDialogOpen();
+
+        await ask();
+        document.querySelector('#dialog [data-confirm]').click();
+        for (let i = 0; i < 40 && !document.querySelector('#qrModal canvas, #qrModal img'); i += 1) await pause(100);
+        const after = await config();
+        out.shown = document.getElementById('configText')?.textContent === after && /This replaces the config/.test(document.getElementById('qrModal')?.textContent || '');
+        out.changed = key(after) !== key(before) && after.match(/^Address = .+$/m)[0] === before.match(/^Address = .+$/m)[0];
+        await pause(700);
+        out.issued = client().config_outdated === false && client().name === 'smoke-keys';
+        const event = amneziaApp.recentActivity.find((e) => e.event === 'client.keys' && e.client_id === made.id);
+        out.activity = !!event && /smoke-keys got new keys/.test(amneziaApp.activityText(event)[2].replace(/<[^>]+>/g, ''));
+        window.Ui.closeDialog();
+
+        client().config_issued_at = Date.parse(event?.ts) / 1000 - 5;
+        const tip = document.createElement('div');
+        tip.innerHTML = amneziaApp.reimportTip(document.querySelector(`li[data-client-id="${made.id}"]`));
+        out.tip = /Changed: new keys/.test(tip.textContent);
+
+        const { postJson } = amneziaApp;
+        amneziaApp.postJson = async (url, ...rest) => (/new-keys$/.test(url) ? { applied: false } : postJson.call(amneziaApp, url, ...rest));
+        await ask();
+        document.querySelector('#dialog [data-confirm]').click();
+        await pause(900);
+        delete amneziaApp.postJson;
+        out.refused = !window.Ui.isDialogOpen() && /the old config still works/.test(document.body.textContent);
+        await amneziaApp.postJson(`/api/servers/${id}/clients/${made.id}`, {}, 'DELETE');
+        await amneziaApp.loadServers();
+        return out;
+    });
+    check('New keys: asked first, then the QR of a new config at the same address; a refusal is an error',
+        Object.values(newKeys).every(Boolean), newKeys);
+
     // Last: it stops a server, so its clients (the release checker's are real) drop.
     const stopping = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));

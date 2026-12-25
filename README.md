@@ -34,6 +34,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 ## ✨ Features
 
 - Servers and clients: create, start/stop, rename, suspend, delete
+- New keys for one client: a leaked config or a lost phone stops at once, the client stays as it is
 - Configs as QR code, `.conf`, `vpn://` import link or text
 - AWG 1.5, 2.0, 3.0, 3.1; random parameters per server
 - I1–I5 packets shaped like QUIC or DNS
@@ -398,6 +399,7 @@ API with your cached credential.
 | GET | `/api/servers/<id>/clients/<cid>/config-both` | JSON: clean + commented, for QR |
 | POST | `/api/servers/<id>/clients/<cid>/client-params` | update Jc/Jmin/Jmax, I1–I5, AWG 3.x timings, and optionally `allowed_ips` |
 | POST | `/api/servers/<id>/clients/<cid>/rename` \| `/suspend` | rename, or toggle access |
+| POST | `/api/servers/<id>/clients/<cid>/new-keys` | a new key pair and preshared key, everything else kept; `"applied": false` when the running server did not take them (the old config still works) |
 | POST | `/api/servers/<id>/clients/<cid>/issued` | record that the current config was handed to the device (clears `config_outdated`) |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
 | POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}, "monitor": {...}}`; `monitor` goes alone: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off; nothing applies unless all of it is valid |
