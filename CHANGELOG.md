@@ -9,6 +9,12 @@
 - The old config still shows what all the server's clients share: its address, S and H values
   and any header protection key. Only new transport parameters replace those.
 
+### The Traffic dialog
+- **Events are marked on the graph**: a server's start, stop, transport and networking changes,
+  a new egress or public IP, a health problem, Old config and Maybe blocked. Each is a dashed
+  line under Activity's badge, and the readout beside it says what happened. With a client
+  picked, its suspend, resume, parameter changes and new keys too.
+
 ### The QR dialog
 - **The line under the code names the app version that reads it**: AmneziaVPN 4.8.12.9 for
   AWG 2.0, 5.0.0.5 for 3.0, 5.0.1.5 for 3.1, or an AmneziaWG app that supports the protocol.

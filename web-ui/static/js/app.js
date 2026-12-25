@@ -821,6 +821,7 @@ class AmneziaApp {
         if (this.recentActivity.length && event.seq <= this.recentActivity[0].seq) return;
         this.recentActivity.unshift(event);
         if (this.recentActivity.length > 1000) this.recentActivity.length = 1000;
+        if (window.ModalUi.MARKS.includes(event.event)) this.redrawServerTraffic(); // its mark
         if (window.ModalUi.FOOT_EVENTS.has(event.event)) this.refreshVerdicts();
     }
 

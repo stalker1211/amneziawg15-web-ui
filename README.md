@@ -38,7 +38,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Configs as QR code, `.conf`, `vpn://` import link or text
 - AWG 1.5, 2.0, 3.0, 3.1; random parameters per server
 - I1–I5 packets shaped like QUIC or DNS
-- Live traffic per client; graphs for 1 h, 6 h, 24 h; server totals; a day at a glance in a client's or server's tip
+- Live traffic per client; graphs for 1 h, 6 h, 24 h, with what happened marked on them; server totals; a day at a glance in a client's or server's tip
 - Re-import marks for outdated configs
 - Old config / Maybe blocked: why a device can't connect (experimental)
 - What needs a look at the top; a verdict (✓ ⚠ ✗), the last event and the last alert on each server

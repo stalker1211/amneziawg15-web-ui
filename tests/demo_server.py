@@ -383,6 +383,8 @@ def seed_activity(manager, home, travel, clients):
     record("health", "health.clear", server=travel, detail={"problem": line})
     record("auth", "auth.fail", detail={"address": "192.0.2.77", "user": "admin", "count": 4})
     record("auth", "auth.fail", detail={"address": "198.51.100.200", "user": "root", "count": 1})
+    record("change", "server.networking", server=home,
+           detail={"changes": [{"field": "Block LAN", "old": False, "new": True}]})  # fmt: skip
     record("change", "settings.save", detail={"changes": [{"field": "log_level", "old": "INFO", "new": "WARNING"}]})
     record("change", "access.change", detail={"user_changed": False})
     online = {"iPhone": 12, "MacBook": 65, "Pixel": 42, "Grandma living room tablet": 190}  # minutes
@@ -400,7 +402,8 @@ def redate(manager, online):
     sessions of who is online from the same times."""
     ages = {
         **{("client.online", name): ago for name, ago in online.items()},
-        ("client.maybe_blocked", "Tablet"): 24, ("egress.change", "Home NL"): 214, ("health.clear", "Travel 443"): 296,
+        ("client.maybe_blocked", "Tablet"): 24, ("server.networking", "Home NL"): 38,
+        ("egress.change", "Home NL"): 214, ("health.clear", "Travel 443"): 296,
         ("health.problem", "Travel 443"): 299, ("server.start", "Travel 443"): 300, ("client.old_config", "Galaxy"): 369,
         ("client.recovered", "Pixel"): 400, ("access.change", None): 640, ("settings.save", None): 642,
         ("auth.fail", None): 700, ("client.params", "MacBook"): 905, ("client.suspend", "Router"): 1510,

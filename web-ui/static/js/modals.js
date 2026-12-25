@@ -9,6 +9,14 @@ class ModalUi {
     static FOOT_EVENTS = new Set(['client.old_config', 'client.maybe_blocked', 'client.recovered',
         'health.problem', 'health.clear', 'egress.change']);
 
+    // The events marked on a server's traffic graph, the most telling first: where several
+    // share a mark, the first of these gives its badge (a transport save is also a stop and a
+    // start). A client's own (CLIENT_MARKS) only while that client is picked.
+    static MARKS = ['health.problem', 'client.old_config', 'client.maybe_blocked', 'public_ip.change', 'egress.change',
+        'server.transport', 'server.networking', 'client.keys', 'client.params', 'client.suspend', 'client.resume',
+        'server.stop', 'server.start'];
+    static CLIENT_MARKS = new Set(['client.keys', 'client.params', 'client.suspend', 'client.resume']);
+
     // Health also lists the alerts the contract calls *session*: a client's old config or
     // maybe blocked, and its recovery.
     static isOfKind(e, kind) {
@@ -488,6 +496,37 @@ class ModalUi {
         return [t[0], t[t.length - 1]];
     }
 
+    // The events to mark between t0 and t1, as [{x, events}]: those closer than 8 px share
+    // one mark. A new public IP names no server, so it is on every graph. An event since the
+    // last point (the current minute, on the longer ranges) stands at the right edge.
+    /** @this {AmneziaApp} */
+    trafficMarks(view, xOf, t0, t1, w) {
+        const marks = [];
+        this.recentActivity.filter((e) => ModalUi.MARKS.includes(e.event)
+            && (e.server_id === view.serverId || e.event === 'public_ip.change')
+            && (!ModalUi.CLIENT_MARKS.has(e.event) || e.client_id === view.emph))
+            .map((e) => ({ e, at: Date.parse(e.ts) / 1000 }))
+            .filter(({ at }) => at >= t0 && at <= t1 + view.data.step)
+            .sort((a, b) => a.at - b.at || a.e.seq - b.e.seq)
+            .forEach(({ e, at }) => {
+                const x = Math.min(w, xOf(at));
+                const last = marks[marks.length - 1];
+                if (last && x - last.x < 8) last.events.push(e);
+                else marks.push({ x, events: [e] });
+            });
+        return marks;
+    }
+
+    // A dashed line and, on top of it, the badge Activity gives the event.
+    /** @this {AmneziaApp} */
+    trafficMarkHtml({ x, events }) {
+        const rank = (e) => ModalUi.MARKS.indexOf(e.event);
+        const first = events.reduce((a, e) => (rank(e) < rank(a) ? e : a));
+        return `<div data-traffic-mark="${events.map((e) => Number(e.seq)).join(' ')}" class="absolute inset-y-0 pointer-events-none" style="left:${x.toFixed(1)}px">
+            <span class="absolute top-4 bottom-0 -ml-px border-l border-dashed border-gray-500 dark:border-[#94a3b8]"></span>
+            <span class="absolute top-0 -translate-x-1/2 flex">${this.activityLine(first).badge}</span></div>`;
+    }
+
     /** @this {AmneziaApp} */
     drawTrafficPlot(view) {
         const plot = document.getElementById('trafficPlot');
@@ -522,8 +561,9 @@ class ModalUi {
             emph: emphRow ? { down: gapped.series[2], up: gapped.series[3] } : null,
             dTop, uTop, grid: gridY, width: 2, split,
         });
-        view.geo = { g: m.g, xOf, w, down, up, rows };
-        plot.innerHTML = m.svg;
+        const marks = this.trafficMarks(view, xOf, t0, t1, w);
+        view.geo = { g: m.g, xOf, w, down, up, rows, marks };
+        plot.innerHTML = m.svg + marks.map((mark) => this.trafficMarkHtml(mark)).join('');
 
         // The y axis: ↓ values above the line, ↑ below; the top one carries the unit. At
         // phone width the labels sit inside the plot.
@@ -567,7 +607,8 @@ class ModalUi {
     }
 
     // The crosshair through the chart and the strips, and its readout: the total (or the
-    // highlighted client) and every client with traffic at that moment.
+    // highlighted client), every client with traffic at that moment, and the events of a mark
+    // beside the pointer.
     /** @this {AmneziaApp} */
     trafficHover(view) {
         const cross = document.getElementById('trafficCross');
@@ -577,7 +618,10 @@ class ModalUi {
         const dotUp = document.getElementById('trafficDotUp');
         const parts = [cross, tip, dotDown, dotUp];
         const { t } = view.data || { t: [] };
-        if (view.hover === null || !t.length || !view.geo) {
+        const near = view.hover === null || !view.geo ? null : view.geo.marks
+            .map((mark) => ({ ...mark, off: Math.abs(mark.x - view.hover * view.geo.w) }))
+            .filter((mark) => mark.off <= 8).sort((a, b) => a.off - b.off)[0];
+        if (view.hover === null || !view.geo || (!t.length && !near)) {
             parts.forEach((el) => { el.hidden = true; });
             return;
         }
@@ -592,10 +636,11 @@ class ModalUi {
         const block = document.getElementById('trafficBlock');
         const plot = document.getElementById('trafficPlot');
         const left = plot.getBoundingClientRect().left - block.getBoundingClientRect().left;
-        const x = left + xOf(t[i]);
+        const now = t.length ? t[i] : at; // a stopped server's hour may have events and no point
+        const x = left + xOf(now);
         const sel = view.emph ? rows.find((r) => r.client.id === view.emph) : null;
-        const dv = sel ? sel.down[i] : down[i];
-        const uv = sel ? sel.up[i] : up[i];
+        const dv = (sel ? sel.down[i] : down[i]) ?? null;
+        const uv = (sel ? sel.up[i] : up[i]) ?? null;
         const noData = dv === null && uv === null;
         Object.assign(cross.style, { left: `${x}px`, height: `${block.scrollHeight}px` });
         Object.assign(dotDown.style, { left: `${x}px`, top: `${g.base - (dv || 0) * g.k}px` });
@@ -608,7 +653,7 @@ class ModalUi {
         // In the page tooltip's look (.tip): the time its head, the values bold.
         tip.innerHTML = `
             <div class="tip min-w-[12.5rem]">
-                <div class="tip-head mb-1"><strong>${hhmm(t[i])}</strong>${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
+                <div class="tip-head mb-1"><strong>${hhmm(now)}</strong>${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
                 ${noData ? '<div class="opacity-70">No data</div>' : `
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.dKey}"></span><strong class="font-semibold tabular-nums">${rate(dv || 0)}</strong><span class="opacity-70">download</span></div>
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.uKey}"></span><strong class="font-semibold tabular-nums">${rate(uv || 0)}</strong><span class="opacity-70">upload</span></div>`}
@@ -616,11 +661,19 @@ class ModalUi {
                 <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 gap-y-0.5 tabular-nums">
                     ${per.map((r) => `<span class="truncate">${safe(r.name)}</span><strong class="text-right font-semibold">${arrow['↓']} ${rateNum(r.d)}</strong><strong class="text-right font-semibold">${arrow['↑']} ${rateNum(r.u)}</strong>`).join('')}
                 </div>` : ''}
+                ${near ? `<div class="my-1.5 border-t border-current opacity-20"></div>
+                <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 max-w-[17rem]" data-traffic-events>
+                    ${near.events.slice(-5).map((e) => {
+                        const { badge, when, words } = this.activityLine(e);
+                        return `<span class="mt-0.5">${badge}</span><span class="whitespace-normal"><span class="tabular-nums opacity-70">${when}</span> ${words}</span>`;
+                    }).join('')}
+                    ${near.events.length > 5 ? `<span></span><span class="opacity-70">and ${near.events.length - 5} before, in Activity</span>` : ''}
+                </div>` : ''}
             </div>`;
         dotDown.hidden = dotUp.hidden = noData;
         cross.hidden = tip.hidden = false;
         const tipW = tip.offsetWidth || 214;
-        const tipLeft = xOf(t[i]) > w * 0.6 ? x - tipW - 14 : x + 14;
+        const tipLeft = xOf(now) > w * 0.6 ? x - tipW - 14 : x + 14;
         Object.assign(tip.style, { left: `${Math.max(0, Math.min(tipLeft, block.clientWidth - tipW))}px`, top: '6px' });
     }
 

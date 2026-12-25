@@ -1067,6 +1067,69 @@ function check(label, condition, detail) {
         await pad.close();
     }
 
+    // Event marks on the traffic graph (2.14): each at its time, those of one transport save
+    // together, a picked client's own only while it is picked, none out of the range or from
+    // another server; the readout beside a mark says what happened, and a live one is added.
+    const marks = await page.evaluate(async () => {
+        const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+        const out = {};
+        const server = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).length);
+        const client = server.clients[0];
+        const { recentActivity: ring } = amneziaApp;
+        amneziaApp.showServerTraffic(server.id, '1h');
+        await pause(900);
+        const view = amneziaApp.trafficView;
+        const plot = document.getElementById('trafficPlot');
+        const now = view.data.now;
+        const event = (seq, name, minutes, of = {}) => ({ seq, ts: new Date((now - minutes * 60) * 1000).toISOString(), kind: 'change',
+            event: name, server_id: server.id, server: server.name, client_id: null, client: null, detail: { changes: [] }, ...of });
+        const own = { client_id: client.id, client: client.name };
+        amneziaApp.recentActivity = [
+            event(20, 'client.online', 5, { ...own, kind: 'session' }),
+            event(19, 'public_ip.change', 10, { server_id: null, server: null, kind: 'health', detail: { old: '198.51.100.1', new: '198.51.100.2' } }),
+            event(18, 'server.start', 20), event(17, 'server.stop', 20.05), event(16, 'server.transport', 20.1),
+            event(15, 'server.networking', 25, { server_id: 'other', server: 'other' }),
+            event(14, 'client.params', 40, own), event(13, 'client.params', 45, { client_id: 'other', client: 'other' }),
+            event(12, 'server.start', 50), event(11, 'server.stop', 70),
+        ];
+        const shown = () => [...document.querySelectorAll('#trafficPlot [data-traffic-mark]')].map((m) => m.dataset.trafficMark).join('|');
+        const at = (seqs) => parseFloat(/** @type {HTMLElement} */ (document.querySelector(`[data-traffic-mark="${seqs}"]`)).style.left);
+        const hover = (x) => {
+            const box = plot.getBoundingClientRect();
+            plot.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + x, clientY: box.top + 80, bubbles: true, pointerType: 'mouse' }));
+            const tip = document.getElementById('trafficTip');
+            return tip.hidden ? '' : tip.querySelector('[data-traffic-events]')?.textContent.replace(/\s+/g, ' ') || '';
+        };
+        amneziaApp.drawTrafficPlot(view);
+        out.shown = shown() === '12|16 17 18|19' || shown();
+        const [t0, t1] = amneziaApp.trafficSpan(view);
+        out.atItsTime = Math.abs(at('12') - ((now - 3000 - t0) / (t1 - t0)) * plot.clientWidth) < 1;
+        const badge = document.querySelector('[data-traffic-mark="16 17 18"] .event-badge');
+        const holder = document.createElement('div');
+        holder.innerHTML = amneziaApp.activityLine(amneziaApp.recentActivity[4]).badge;
+        out.badge = badge.outerHTML === holder.innerHTML && badge.getBoundingClientRect().height > 0;
+        const words = hover(at('16 17 18') + 3);
+        out.readout = /Transport parameters of .+ changed/.test(words) && /stopped/.test(words) && /started/.test(words) && !document.getElementById('trafficTip').hidden;
+        out.elsewhere = hover(at('12') + 40) === '' && !document.getElementById('trafficTip').hidden;
+        document.querySelector(`[data-traffic-client="${client.id}"]`).click();
+        out.picked = shown() === '12|14|16 17 18|19' || shown();
+        document.querySelector(`[data-traffic-client="${client.id}"]`).click();
+        view.emph = null;
+        amneziaApp.noteActivity(event(21, 'server.networking', -0.05));
+        out.live = shown() === '12|16 17 18|19|21' && at('21') <= plot.clientWidth || shown();
+        // A stopped server's empty hour: the mark still says what it is.
+        const data = view.data;
+        view.data = { ...data, t: [], clients: {} };
+        amneziaApp.drawTrafficPlot(view);
+        out.noPoints = /started/.test(hover(at('12'))) && /No data/.test(document.getElementById('trafficTip').textContent) && hover(5) === '';
+        view.data = data;
+        amneziaApp.recentActivity = ring;
+        window.Ui.closeDialog();
+        return out;
+    });
+    check('event marks on the traffic graph: at their time, grouped, a picked client\'s, the readout, a live one',
+        Object.values(marks).every((v) => v === true), marks);
+
     // A stopped server: a Start button, its clients folded until their line is pressed.
     const stopped = await page.evaluate(() => {
         const was = amneziaApp.lastServers;
