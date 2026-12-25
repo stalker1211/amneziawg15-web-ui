@@ -1134,7 +1134,7 @@ class FormUi {
             <div>
                 <label class="label" for="s-telegram_token">Bot token</label>
                 <div class="flex gap-2">
-                    <input id="s-telegram_token" type="password" class="field font-mono" value="" placeholder="${stored ? 'stored' : 'none'}" data-stored="${stored ? 'yes' : ''}"
+                    <input id="s-telegram_token" type="password" class="field font-mono" value="" placeholder="${stored ? 'stored' : 'none'}"
                         spellcheck="false" autocomplete="new-password" ${pinned('telegram_token') ? 'disabled' : ''}>
                     ${stored && !pinned('telegram_token') ? '<button type="button" class="btn btn-secondary" data-action="telegram-remove">Remove</button>' : ''}
                 </div>

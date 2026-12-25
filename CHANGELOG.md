@@ -42,6 +42,9 @@
 - **The line under the code names the app version that reads it**: AmneziaVPN 4.8.12.9 for
   AWG 2.0, 5.0.0.5 for 3.0, 5.0.1.5 for 3.1, or an AmneziaWG app that supports the protocol.
 
+### Documentation
+- The README has a short list for a device that does not connect.
+
 ## Version 2.13.2 (2026-12-24)
 
 ### Touch

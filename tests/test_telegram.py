@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 # Tests exercise internals on purpose and use self-describing method names.
@@ -132,7 +133,7 @@ class WordsTests(unittest.TestCase):
         self.assertEqual(set(telegram.WORDS), page)
 
     def test_the_lines(self):
-        endpoint = {"endpoint": "198.51.100.7:4242", "country": "NL"}
+        endpoint: dict[str, Any] = {"endpoint": "198.51.100.7:4242", "country": "NL"}
         for event, expected in (
             (an_event(problem="home (wg-1) is down"), "✗ Health check failing: home (wg-1) is down"),
             (an_event("health.clear", problem="home (wg-1) is down"), "✓ Health problem cleared: home (wg-1) is down"),
@@ -315,7 +316,7 @@ class FailureTests(_Api):
 class ActivityTests(_Api):
     def test_record_never_waits_for_the_network(self):
         bot = Harness("all")
-        activity = Activity(path=None, listener=bot.offer, clock=lambda: NOW)
+        activity = Activity(path=os.devnull, listener=bot.offer, clock=lambda: NOW)
         activity.change("server.start", server={"id": "s", "name": "home"})
         self.assertEqual((self.calls, len(bot.tasks)), ([], 1))  # handed to the task, which has not run
         bot.run()

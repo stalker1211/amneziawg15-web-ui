@@ -8,6 +8,7 @@ import re
 import struct
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 # Tests exercise internals on purpose and use self-describing method names.
@@ -143,11 +144,14 @@ class ProbeTests(unittest.TestCase):
         body = {"name": "home", "subnet": "10.40.0.0/24", "dns": "192.0.2.1, 192.0.2.2", "auto_start": False, **fields}
         return self.http.post("/api/servers", json=body).get_json()
 
-    def check(self, server, resolver="198.51.100.53", exit_ip="198.51.100.9"):
-        self.asked = mock.Mock(**({"side_effect": resolver} if isinstance(resolver, Exception) else {"return_value": resolver}))
+    def check(self, server, resolver: str | Exception = "198.51.100.53"):
+        answers: dict[str, Any] = {"side_effect": resolver} if isinstance(resolver, Exception) else {"return_value": resolver}
+        self.asked = mock.Mock(**answers)
         with (
             mock.patch.object(self.manager.netinfo, "detect_dns_resolver", self.asked),
-            mock.patch.object(self.manager.netinfo, "detect_public_ip_from_source", return_value=(exit_ip, "https://ident.me")),
+            mock.patch.object(
+                self.manager.netinfo, "detect_public_ip_from_source", return_value=("198.51.100.9", "https://ident.me")
+            ),
         ):
             self.manager.probe_server_egress_ip(server["id"])
         return self.manager.get_server(server["id"])["dns_probe"]
@@ -194,7 +198,7 @@ class LeakTests(unittest.TestCase):
 
     HOME, VPN = "Home Telecom", "Some VPN"
 
-    def leak(self, *, resolver, exit_ip="198.51.100.9", owners=None):
+    def leak(self, *, resolver, exit_ip: str | None = "198.51.100.9", owners=None):
         manager = build_manager()
         manager.netinfo.geoip_owner = (owners or {}).get
         server = {"public_ip": PUBLIC_IP, "egress_probe": {"external_ip": exit_ip}, "dns_probe": {"resolver": resolver}}

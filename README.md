@@ -485,7 +485,28 @@ curl -u admin:pass "http://localhost:8080/api/system/iptables-test?server_id=<se
 
 Server ids are 6 characters (e.g. `a1b2c3`); the interface is `wg-<id>`. To restore,
 put `/etc/amnezia` back and restart the container: the servers that were running come
-back up. The backup holds the settings and the hashed sign-in too.
+back up. The backup holds the settings, the Telegram bot's token among them, and the hashed
+sign-in too.
+
+### It does not connect
+
+A device that never connects usually fails on the way to the server, where the panel sees
+nothing. In this order:
+
+1. **Docker publishes the port as UDP**: `-p 51820:51820/udp`. Without `/udp` it is TCP.
+   `docker port amnezia-web-ui` lists what is published; each server needs its own.
+2. **The router forwards that UDP port** to the Docker host.
+3. **The provider's firewall** (a cloud security group, the host's own) lets it in.
+4. **The configs dial the right address**: `Endpoint` in the client's config is the detected
+   public IP, or the server's endpoint host. Behind a provider's shared address (CGNAT) no port
+   forward helps.
+5. **The app reads the protocol**: the line under the QR code names the version. And the
+   device has the current config: a client marked **Re-import** does not.
+
+If the device's packets do reach the server, the [Connection
+analyzer](#-connection-analyzer-experimental) says why it still fails. If it connects and no
+site opens by name, look at the server's DNS: a private address is cut off while **Block
+private LAN ranges** is on.
 
 # Security
 
