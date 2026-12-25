@@ -226,7 +226,35 @@ class MessageTests(_Api):
         self.assertEqual(bot.status()["waiting"], bot.QUEUE_SIZE)
         bot.run()
         lines = self.texts()[0].split("\n")
-        self.assertEqual((lines[0], lines[-1]), ("✗ Health check failing: p5", "and 185 more in Activity"))
+        # The newest of them in the message; p0 to p4 were let go before it.
+        self.assertEqual((lines[0], lines[-1]), ("✗ Health check failing: p185", "and 185 more in Activity"))
+
+    def test_a_burst_of_failed_sign_ins_never_hides_a_server_that_is_down(self):
+        # An address each, so an event each; more of them than a message holds, or a queue.
+        for burst in (22, Telegram.QUEUE_SIZE + 50):
+            for down_at in (0, burst // 2, burst):
+                bot, self.calls = Harness(), []
+                for i in range(burst + 1):
+                    if i == down_at:
+                        bot.offer(an_event(problem="home is down"))
+                    bot.offer(an_event("auth.fail", address=f"192.0.2.{i % 250}", count=1))
+                bot.run()
+                lines = self.texts()[0].split("\n")
+                self.assertIn("✗ Health check failing: home is down", lines, (burst, down_at))
+                self.assertEqual(lines[-1], f"and {burst + 2 - bot.MAX_LINES} more in Activity")
+
+    def test_the_transport_parameters_go_by_name_alone(self):
+        manager = build_manager()
+        self.assertEqual(telegram.NAME_ONLY, set(manager.TRANSPORT_PARAM_KEYS))
+        server = manager.create_wireguard_server({"name": "home", "protocol": "AWG 2.0", "auto_start": False})
+        fresh = manager.generate_transport_params("AWG 3.1")
+        manager.update_server_transport_params(server["id"], {"protocol": "AWG 3.1", **fresh})
+        (event,) = [e for e in manager.activity.payload()["events"] if e["event"] == "server.transport"]
+        said = line({**event, "ts": utc_stamp(NOW)}, NOW)
+        self.assertRegex(said, r"^• Transport parameters of home changed: Protocol AWG 2\.0 → AWG 3\.1, S1, S2, ")
+        for value in (str(fresh[key]) for key in ("H1", "H2", "H3", "H4")):
+            self.assertIn(value, json.dumps(event))  # Activity shows them
+            self.assertNotIn(value, said)
 
 
 class FailureTests(_Api):
@@ -378,17 +406,17 @@ class SettingTests(unittest.TestCase):
             self.assertEqual(len(settings.check(bad)[1]), 1, bad)
 
     def test_no_error_or_log_line_repeats_a_token(self):
-        # The two variables swapped, a token cut short, a stored one gone bad, a pinned one.
+        # A token in either variable beside its own, one cut short, a stored one gone bad, a pinned one.
         broken = TOKEN + "/../"
         with self.assertLogs("core.settings", "WARNING") as logs:
-            Settings({"TELEGRAM_TOKEN": broken, "TELEGRAM_CHAT": TOKEN}).resolve({})
-            Settings({}).resolve({"telegram_token": broken, "telegram_chat": TOKEN})
-        self.assertEqual(len(logs.output), 4)
+            Settings({"TELEGRAM_TOKEN": broken, "TELEGRAM_CHAT": TOKEN, "TELEGRAM_EVENTS": TOKEN}).resolve({})
+            Settings({}).resolve({"telegram_token": broken, "telegram_chat": TOKEN, "telegram_events": TOKEN})
+        self.assertEqual(len(logs.output), 6)
         settings = Settings({"TELEGRAM_TOKEN": TOKEN})
         settings.resolve({})
-        _, errors = settings.check({"telegram_token": TOKEN[:-1] + "x", "telegram_chat": TOKEN})
+        _, errors = settings.check({"telegram_token": TOKEN[:-1] + "x", "telegram_chat": TOKEN, "telegram_events": TOKEN})
         errors += Settings({}).check({"telegram_token": broken})[1]
-        self.assertEqual(len(errors), 3)
+        self.assertEqual(len(errors), 4)
         said = " ".join([*logs.output, *errors, str(settings.loggable()), json.dumps(settings.payload())])
         self.assertNotIn("s3cr3t", said)
         self.assertEqual(settings.loggable()["telegram_token"], "(set)")

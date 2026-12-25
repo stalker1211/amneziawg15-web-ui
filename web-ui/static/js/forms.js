@@ -1155,7 +1155,7 @@ class FormUi {
             ${this.formSelect('s-telegram_events', 'Send', [['off', 'Nothing'], ['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']],
                 data.values.telegram_events, { disabled: pinned('telegram_events'), inline: true, hint: hint('telegram_events',
                     'Alerts: health problems, a new public or egress IP, Old config, Maybe blocked and failed sign-ins, and their end. Everything adds clients online and offline. '
-                    + 'The names of your servers and clients and their IPs go to Telegram, and a panel that is down sends nothing.') })}`;
+                    + 'The names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only); a panel that is down sends nothing.') })}`;
     }
 
     // The token as the form has it: undefined to leave the stored one alone.

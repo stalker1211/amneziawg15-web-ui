@@ -123,6 +123,36 @@ class NewKeysTests(unittest.TestCase):
                 self.assertNotIn("client.keys", [e["event"] for e in self.manager.activity.payload()["events"]])
                 numbered_keys(self.fake)
 
+    def test_a_save_that_fails_puts_the_old_keys_back(self):
+        """A full volume: the daemon and the saved config have the old keys, so must the QR."""
+        before, conf, saved = self.stored(self.phone), self.conf(), Path(self.manager.config_file).read_bytes()
+        for step in ("write_server_conf", "save_config"):
+            with self.subTest(step):
+                once = [OSError(28, "No space left on device"), mock.DEFAULT, mock.DEFAULT]  # then the real one
+                with (
+                    mock.patch.object(self.manager, step, wraps=getattr(self.manager, step), side_effect=once),
+                    self.assertLogs("routes.servers", "ERROR"),
+                ):
+                    response = self.http.post(f"{self.url}/{self.phone['id']}/new-keys", json={})
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual((self.stored(self.phone), self.conf()), (before, conf))
+                self.assertEqual(Path(self.manager.config_file).read_bytes(), saved)
+                config = self.http.get(f"{self.url}/{self.phone['id']}/config-both").get_json()["clean_config"]
+                self.assertIn(before["client_private_key"], config)
+                self.assertEqual(self.synced(), [])
+                self.assertNotIn("client.keys", [e["event"] for e in self.manager.activity.payload()["events"]])
+
+    def test_a_conf_that_cannot_be_put_back_is_logged(self):
+        with (
+            mock.patch.object(self.manager, "write_server_conf", side_effect=OSError(28, "No space left on device")),
+            self.assertLogs("services.amnezia_manager", "ERROR") as logs,
+            self.assertLogs("routes.servers", "ERROR"),
+        ):
+            before = self.stored(self.phone)
+            self.http.post(f"{self.url}/{self.phone['id']}/new-keys", json={})
+        self.assertEqual(self.stored(self.phone), before)
+        self.assertIn("Could not put", logs.output[0])
+
     def test_a_daemon_that_refuses_them_is_said_so(self):
         self.fake.respond(["awg", "syncconf"], 1)
         with self.assertLogs("services.amnezia_manager", "ERROR"):

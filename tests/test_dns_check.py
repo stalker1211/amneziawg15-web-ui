@@ -69,6 +69,8 @@ class AnswerTests(unittest.TestCase):
             (answer(7, txt("ip", "203.0.113.9")), "names no resolver"),
             (answer(7, txt("ns", "not an address")), "malformed"),
             (answer(7, txt("ns")), "names no resolver"),
+            (answer(7, txt("ns", "2001:db8::53%eth0")), "malformed"),  # a scope id: any text after the %
+            (answer(7, txt("ns", "2001:db8::53%a b/")), "malformed"),
             (loop, "malformed"),
             (b"", "malformed"),
         ):
@@ -212,6 +214,8 @@ class LeakTests(unittest.TestCase):
         # No other exit, so nothing leaks past it; nor where the exit has the same owner.
         self.assertFalse(self.leak(resolver="203.0.113.53", exit_ip=PUBLIC_IP, owners=owners))
         self.assertFalse(self.leak(resolver="203.0.113.53", owners={**owners, "198.51.100.9": self.HOME}))
+        # Nor where GeoIP could not name the exit's: it may be the same one.
+        self.assertFalse(self.leak(resolver="203.0.113.53", owners={PUBLIC_IP: self.HOME, "203.0.113.53": self.HOME}))
 
     def test_without_geoip_only_the_public_ip_itself_tells(self):
         self.assertTrue(self.leak(resolver=PUBLIC_IP))

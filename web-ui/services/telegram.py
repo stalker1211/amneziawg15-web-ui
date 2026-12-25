@@ -30,6 +30,15 @@ RECOVERIES = frozenset({"health.clear", "client.recovered"})
 ALERTS = frozenset(LEVELS) | RECOVERIES
 
 
+def _rank(event):
+    """How much an event matters where not all fit: a server's problem and its end, the other
+    alerts and theirs, the rest. A burst of failed sign-ins must not push a problem out."""
+    name = event["event"]
+    if LEVELS.get(name) == "error" or name == "health.clear":
+        return 0
+    return 1 if name in ALERTS else 2
+
+
 def wanted(event, level):
     """Whether an Activity event goes out at this level (the telegram_events setting)."""
     if level == "all" or (level == "changes" and event["kind"] == "change"):
@@ -50,9 +59,16 @@ def _value(value):
     return ", ".join(map(str, value)) if isinstance(value, list) else str(value)
 
 
+# By name alone, here only: Activity shows their values, but every client of a server shares
+# them, and they are what hides its traffic.
+NAME_ONLY = frozenset(("S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4"))
+
+
 def _changes(detail):
     parts = [
-        f"{c['field']} {_value(c.get('old'))} → {_value(c.get('new'))}" if "old" in c or "new" in c else c["field"]
+        f"{c['field']} {_value(c.get('old'))} → {_value(c.get('new'))}"
+        if ("old" in c or "new" in c) and c["field"] not in NAME_ONLY
+        else c["field"]
         for c in detail.get("changes") or []
     ]
     return f": {', '.join(parts)}" if parts else ""
@@ -246,8 +262,9 @@ class Telegram:
         self._changed.wait(seconds)
 
     def _trim(self):
+        """A full queue lets go of what matters least, the oldest first."""
         while len(self._queue) > self.QUEUE_SIZE:
-            self._queue.popleft()
+            del self._queue[max(range(len(self._queue)), key=lambda i: (_rank(self._queue[i]), -i))]
             self._dropped += 1
 
     # --- the background task ----------------------------------------------------------
@@ -309,10 +326,11 @@ class Telegram:
 
     def message(self, events, dropped=0):
         """The events as one message, oldest first, within Telegram's length. When they do
-        not all fit, alerts are kept before the rest, and the last line counts the others."""
+        not all fit, what matters most is kept (_rank), of that the newest, and the last line
+        counts the others."""
         now = self._clock()
         lines = [line(event, now) for event in events]
-        order = sorted(range(len(events)), key=lambda i: (events[i]["event"] not in ALERTS, i))
+        order = sorted(range(len(events)), key=lambda i: (_rank(events[i]), -i))
         kept, room = [], self.MAX_CHARS - 40  # the last line's
         for i in order[: self.MAX_LINES]:
             room -= _units(lines[i]) + 1

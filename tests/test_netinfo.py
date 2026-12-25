@@ -484,6 +484,17 @@ class GeoIpCheckTests(_Base):
         self.assertNotIn("s3cret", json.dumps(result))
 
 
+class ScopeIdTests(_Base):
+    def test_an_address_with_a_scope_id_is_never_looked_up(self):
+        # http.client quotes the URL it refuses, and a provider's path may hold a token.
+        self.net.set_geoip_provider("https://geo.example/s3cr3t")
+        for address in ("2606:4700::1%a b", "2606:4700::1%eth0"):
+            with mock.patch(f"{MODULE}.https_get") as get:
+                self.assertEqual(self.net.lookup_geoip(address), (None, None))
+            get.assert_not_called()
+        self.assertNotIn("s3cr3t", str(self.net.geoip_status()))
+
+
 class EgressProbeTests(_Base):
     def test_source_and_service_are_validated(self):
         with self.assertRaises(ValueError):

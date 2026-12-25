@@ -163,9 +163,9 @@ FIELDS = {
 # Never leaves the backend: the API says only whether one is stored (`payload`), the log and
 # the Activity only that it is set or changed. Its validator's errors do not repeat it.
 SECRET = frozenset({"telegram_token"})
-# Set wrongly, a variable's value is not repeated in the log: a secret, or the field beside
-# it, where one may land.
-_RAW_HIDDEN = SECRET | {"telegram_chat"}
+# Set wrongly, a variable's value is not repeated in the log: a secret, or a field beside it,
+# where one may land.
+_RAW_HIDDEN = SECRET | {"telegram_chat", "telegram_events"}
 
 # Never written out by value, in the log or the Activity: the path is where a provider
 # takes a token (a user, password or query is refused). The log names its host.

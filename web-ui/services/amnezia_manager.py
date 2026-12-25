@@ -390,7 +390,7 @@ class AmneziaManager:
     def dns_leak(self, server):
         """Whether the names a server's clients look up leave by the public IP's provider
         while their traffic exits elsewhere: the resolver is the public IP, or has its owner
-        and the exit has not (GeoIP, from its cache). False when the last check cannot tell."""
+        and the exit another (GeoIP, from its cache). False when the last check cannot tell."""
         resolver = (server.get("dns_probe") or {}).get("resolver")
         exit_ip = (server.get("egress_probe") or {}).get("external_ip")
         public_ip = server.get("public_ip")
@@ -398,8 +398,10 @@ class AmneziaManager:
             return False
         if resolver == public_ip:
             return True
-        owner = self.netinfo.geoip_owner(public_ip)
-        return bool(owner) and self.netinfo.geoip_owner(resolver) == owner != self.netinfo.geoip_owner(exit_ip)
+        home, exit_owner = self.netinfo.geoip_owner(public_ip), self.netinfo.geoip_owner(exit_ip)
+        if not home or not exit_owner:
+            return False
+        return self.netinfo.geoip_owner(resolver) == home != exit_owner
 
     def probe_server_egress_ip(self, server_id):
         """Probe external egress IP for a specific server from inside the container, and
@@ -1792,11 +1794,25 @@ AllowedIPs = {client["client_ip"]}/32
         client_keys = self.generate_wireguard_keys()
         preshared_key = self.generate_preshared_key()
 
-        client["client_private_key"] = client_keys["private_key"]
-        client["client_public_key"] = client_keys["public_key"]
-        client["preshared_key"] = preshared_key
-        self.write_server_conf(server)
-        self.save_config()
+        new = {
+            "client_private_key": client_keys["private_key"],
+            "client_public_key": client_keys["public_key"],
+            "preshared_key": preshared_key,
+        }
+        old = {key: client[key] for key in new}
+        client.update(new)
+        try:
+            self.write_server_conf(server)
+            self.save_config()
+        except Exception:
+            # A full volume: back to the keys the daemon and the saved config have, or the QR
+            # would hand out ones that connect nowhere.
+            client.update(old)
+            try:
+                self.write_server_conf(server)
+            except OSError as e:
+                logger.error("Could not put %s back after New keys failed: %s", server["config_path"], e)
+            raise
 
         applied = True
         if self.get_server_status(server_id) == "running":

@@ -127,8 +127,8 @@ commands.
 
 **Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
 Maybe blocked, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,
-clients online and offline too. The names of your servers and clients and their IP
-addresses go to Telegram. A panel that is down sends nothing, so watch the container by other
+clients online and offline too. The names of your servers and clients, their IP addresses
+and what was changed go to Telegram; S and H parameters go by name only. A panel that is down sends nothing, so watch the container by other
 means too. The token is stored in `web_config.json` beside the servers' private keys and is
 never shown again.
 

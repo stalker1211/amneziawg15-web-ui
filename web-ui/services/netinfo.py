@@ -486,6 +486,7 @@ def _dns_resolver(data, query_id):
                 texts.append(data[i + 1 : i + 1 + data[i]].decode("ascii", "replace"))
                 i += 1 + data[i]
             if len(texts) >= 2 and texts[0] == "ns":
+                need("%" not in texts[1])  # a scope id may be any text, and is no part of a resolver's
                 try:
                     return str(ipaddress.ip_address(texts[1]))
                 except ValueError:
@@ -514,10 +515,13 @@ def _host(url):
 
 def _is_public(ip):
     """Whether GeoIP can place `ip`: an address that is not private, loopback,
-    link-local, multicast, reserved or unspecified."""
+    link-local, multicast, reserved or unspecified. Nor one with a scope id ("%eth0"): it may
+    be any text, and http.client's error for a bad one quotes the URL, provider's path and all."""
     try:
         addr = ipaddress.ip_address(str(ip).strip())
     except ValueError:
+        return False
+    if getattr(addr, "scope_id", None) is not None:
         return False
     return not (
         addr.is_private
