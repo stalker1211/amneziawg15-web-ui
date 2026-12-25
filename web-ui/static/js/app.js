@@ -656,6 +656,8 @@ class AmneziaApp {
         (servers || []).forEach((server) => {
             const probe = server.egress_probe;
             if (probe?.external_ip) this.noteGeo(probe.external_ip, probe.external_ip_geo_country_code, probe.external_ip_geo, probe.external_ip_geo_owner);
+            const dns = server.dns_probe;
+            if (dns?.resolver) this.noteGeo(dns.resolver, dns.resolver_geo_country_code, dns.resolver_geo, dns.resolver_geo_owner);
             this.noteTrafficGeo(server.traffic);
         });
 

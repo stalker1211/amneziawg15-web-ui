@@ -609,7 +609,7 @@ class FormUi {
                 shownErrors: () => (basics().name ? 0 : 1), // "A server name is required"
                 collect: () => ({ ...basics(), ...this.collectTransportForm() }),
                 validateBody: () => ({
-                    server: { ...basics(), protocol: this.collectTransportForm().protocol, transport_params: transportParams() },
+                    server: { ...basics(), block_lan_cidrs: on('f-lan'), protocol: this.collectTransportForm().protocol, transport_params: transportParams() },
                 }),
                 submit: async () => {
                     const payload = {
@@ -1093,7 +1093,8 @@ class FormUi {
                     </div>
                     ${choose('ip_check', 'Check public and egress IPs', [['off', 'Off'], ['15m', 'Every 15 minutes'], ['30m', 'Every 30 minutes'],
                         ['1h', 'Every hour'], ['6h', 'Every 6 hours'], ['12h', 'Every 12 hours'], ['1d', 'Every day']],
-                        'Asks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server. '
+                        'Asks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server, and each server\'s '
+                            + 'DNS for whoami.ds.akahelp.net (Akamai), whose answer names the resolver behind it. '
                             + 'A new public IP goes into the client configs at once. Off checks at a start and when you press ↻.', true)}`)}
                 ${this.formSection('Telegram', this.telegramHtml(data))}
                 ${this.formSection('About', `

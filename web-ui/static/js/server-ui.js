@@ -220,6 +220,8 @@ class ServerUi {
         } else if (probe) {
             egress = `<span class="text-red-700 dark:text-[#f87171]" title="${safe(['Last check failed', probe.error].filter(Boolean).join('\n'))}">No external access</span>`;
         }
+        // The clients' names go to the public IP's provider while their traffic exits elsewhere.
+        if (server.dns_probe?.leak) egress += `<span class="pill pill-warn flex-none" data-tip="dns" data-server="${id}" title="DNS leak">DNS leak</span>`;
 
         // The last hour of a running server; a click opens the Traffic dialog. AmneziaApp
         // draws the chart and the rates into it (drawTraffic): the chart needs its width.

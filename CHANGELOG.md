@@ -22,6 +22,16 @@
   It only sends: the bot takes no commands.
 - New variables: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT`, `TELEGRAM_EVENTS`.
 
+### The DNS check
+- **Each egress check also asks which resolver answers the clients' DNS server**, from the
+  tunnel's own address; ↻'s tip on the card says who it is. It asks one question for
+  whoami.ds.akahelp.net (Akamai), and never more often than the egress is checked.
+- **A "DNS leak" pill** on the card when the traffic exits elsewhere but the names are looked up
+  by the public IP's own provider (without GeoIP, only when it is the public IP itself). A
+  device or a browser with its own DNS (DoH) is not seen.
+- **New server warns about a private DNS address with Block private LAN ranges on**: the clients
+  would connect, and no name would resolve.
+
 ### The Traffic dialog
 - **Events are marked on the graph**: a server's start, stop, transport and networking changes,
   a new egress or public IP, a health problem, Old config and Maybe blocked. Each is a dashed

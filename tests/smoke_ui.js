@@ -897,6 +897,37 @@ function check(label, condition, detail) {
     check('each IP\'s ↻ says how its last check went, in five looks, and no line on the card does',
         checks.rule === 'ok,ok,late,,bad,never' && checks.seen === 'ok/ok/true late/late/true bad/bad/true' && checks.colours === 5 && !checks.text, checks);
 
+    // The DNS check (2.14): a pill on the card only for a leak, the resolver and whose it is in
+    // the egress tip, and there too why a server cut off by Block LAN was not asked.
+    const dns = await page.evaluate(() => {
+        const server = amneziaApp.lastServers.find((s) => s.status === 'running');
+        const { dns_probe: was } = server;
+        const card = () => document.querySelector(`article[data-server-id="${server.id}"]`);
+        const look = (probe) => {
+            server.dns_probe = probe;
+            amneziaApp.renderServers(amneziaApp.lastServers);
+            const pill = card().querySelector('.card-side [data-tip="dns"]');
+            const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent; };
+            return { pill: pill?.textContent || '', inside: !pill || pill.getBoundingClientRect().right <= card().getBoundingClientRect().right,
+                tip: text(amneziaApp.egressTip(card().querySelector('[data-tip="egress"]'))), own: pill ? text(amneziaApp.dnsTip(pill)) : '' };
+        };
+        const base = { server: '192.0.2.1', resolver: '198.51.100.53', blocked: false, error: null, leak: false,
+            resolver_geo: 'Amsterdam', resolver_geo_country_code: 'NL', resolver_geo_owner: 'Example <DNS>' };
+        const none = { ...base, resolver: null, resolver_geo: null, resolver_geo_country_code: null, resolver_geo_owner: null };
+        const out = {
+            fine: look(base), leak: look({ ...base, leak: true }), blocked: look({ ...none, server: '192.168.1.4', blocked: true }),
+            failed: look({ ...none, error: '192.0.2.1 did not answer' }), never: look(undefined),
+        };
+        server.dns_probe = was;
+        amneziaApp.renderServers(amneziaApp.lastServers);
+        return out;
+    });
+    check('the DNS check: a pill for a leak alone, the resolver in the egress tip, a cut-off server said so',
+        !dns.fine.pill && /DNS 192\.0\.2\.1 answered by .*198\.51\.100\.53 · Example <DNS>, Amsterdam/.test(dns.fine.tip)
+        && dns.leak.pill === 'DNS leak' && dns.leak.inside && /^DNS leak/.test(dns.leak.own) && /exits elsewhere/.test(dns.leak.own)
+        && !dns.blocked.pill && /192\.168\.1\.4 is cut off/.test(dns.blocked.tip) && /did not answer/.test(dns.failed.tip)
+        && !dns.never.pill && !/DNS|undefined/.test(dns.never.tip), dns);
+
     // Every tip of the page: a bold head first, nothing undefined; a client's and a server's
     // with the last 24 hours, asked once.
     const tips = await page.evaluate(async () => {
@@ -1312,6 +1343,16 @@ function check(label, condition, detail) {
     check('its line follows the switches, the endpoint host and typed parameters',
         /endpoint host vpn\.example\.com, .*new random parameters, cookies disabled\. It stays stopped until you start it\.$/.test(switched.line)
         && own.line.includes(', your own parameters, '), { switched, own });
+    // A private DNS server behind Block LAN (2.14) warns, and the switch takes it back.
+    await setField('f-dns', '192.168.1.4');
+    const checksText = () => page.evaluate(() => document.getElementById('checks').textContent);
+    await page.evaluate(() => { const lan = /** @type {HTMLInputElement} */ (document.getElementById('f-lan')); if (!lan.checked) lan.click(); });
+    await wait(900);
+    const cutOff = await checksText();
+    await page.evaluate(() => document.getElementById('f-lan').click());
+    await wait(900);
+    const reached = await checksText();
+    check('a private DNS server warns while the LAN is blocked', /DNS 192\.168\.1\.4 is a private address/.test(cutOff) && !/192\.168\.1\.4/.test(reached), { cutOff, reached });
     await setField('f-port', await page.evaluate(() => String(amneziaApp.lastServers[0].port)));
     await wait(900);
     check('a port already taken opens its Advanced', (await shortForm()).open);

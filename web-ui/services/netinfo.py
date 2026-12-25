@@ -1,8 +1,9 @@
-"""The panel's view of the network: the public IP, the egress probe and GeoIP.
+"""The panel's view of the network: the public IP, the egress probe, the DNS check and GeoIP.
 
-The three outbound calls, all HTTPS through core.helpers.https_get: the public IP
-(api.ipify.org and two fallbacks), the egress probe bound to a tunnel's address (where
-that tunnel's traffic exits), and the country and city of an address, cached: from
+The outbound calls, all HTTPS through core.helpers.https_get but the DNS check: the public
+IP (api.ipify.org and two fallbacks), the egress probe bound to a tunnel's address (where
+that tunnel's traffic exits), beside it one DNS question from the same address (which
+resolver answers the clients' DNS server), and the country and city of an address, cached: from
 ipapi.co, or first from a GeoIP provider in its shape (the geoip_provider setting). ⚙
 shows how that source has done (geoip_status) and can ask it once (check_geoip_source).
 Nothing here reads or writes web_config.json: the manager keeps the public IP it hands
@@ -12,6 +13,9 @@ to clients, and records each probe on its server (probe_server_egress_ip).
 import ipaddress
 import json
 import re
+import secrets
+import socket
+import struct
 import threading
 import time
 from urllib.parse import urlparse
@@ -53,6 +57,11 @@ class NetInfo:
         "https://icanhazip.com",
     )
     PUBLIC_IP_SERVICES = EGRESS_PROBE_SERVICES
+
+    # Akamai's: its TXT answer names the resolver that asked ("ns").
+    DNS_PROBE_NAME = "whoami.ds.akahelp.net"
+    DNS_PROBE_TIMEOUT_SECONDS = 2.0
+    DNS_PROBE_TRIES = 2  # one datagram may get lost
 
     def __init__(self, *, run_command, start_background_task, enable_geoip=True):
         self.run_command = run_command
@@ -112,6 +121,36 @@ class NetInfo:
         if body and is_valid_ip(body):
             return body, service
         raise RuntimeError(f"{service}: invalid IP response '{body[:120]}'")
+
+    def detect_dns_resolver(self, source_ip, dns_server):
+        """The address (IPv4 or IPv6) of the resolver that really answers for `dns_server`,
+        asked from a tunnel's own address, as its clients' questions go: an anycast name
+        server, or a router that redirects port 53, is answered by another machine. Raises
+        RuntimeError without an answer, ValueError for one that does not say."""
+        if not is_valid_ip(source_ip) or not is_valid_ip(dns_server):
+            raise ValueError(f"Invalid DNS check: {dns_server} from {source_ip}")
+        for _ in range(self.DNS_PROBE_TRIES):
+            query_id = secrets.randbits(16)
+            question = _dns_question(self.DNS_PROBE_NAME, query_id)
+            try:
+                answer = self.dns_exchange(source_ip, dns_server, question, self.DNS_PROBE_TIMEOUT_SECONDS)
+            except TimeoutError:
+                continue
+            except OSError as e:
+                raise RuntimeError(f"{dns_server}: {e.strerror or type(e).__name__}") from e
+            return _dns_resolver(answer, query_id)
+        raise RuntimeError(f"{dns_server} did not answer")
+
+    @staticmethod
+    def dns_exchange(source_ip, dns_server, question, timeout):
+        """One UDP question to port 53 and the first datagram back. Connected, so only that
+        server's answer is taken. A method, so the tests keep it off the network."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.bind((source_ip, 0))
+            sock.connect((dns_server, 53))
+            sock.send(question)
+            return sock.recv(4096)
 
     def get_next_egress_probe_service(self, server):
         """Rotate egress probe services for a server across refreshes."""
@@ -395,6 +434,64 @@ class NetInfo:
                     self._record_geoip(provider)
         self._cache_geoip(provider, ip, now, answer, ttl)
         return answer[:2]
+
+
+def _dns_question(name, query_id):
+    """A TXT question for `name`, recursion wanted."""
+    labels = b"".join(bytes([len(label)]) + label for label in name.encode("ascii").split(b"."))
+    return struct.pack(">6H", query_id, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", 16, 1)
+
+
+def _dns_resolver(data, query_id):
+    """The resolver an answer for DNS_PROBE_NAME names: its TXT record ("ns", <address>). The
+    others, "ecs" and "ip", hold the asker's address and are not read. Every step is held to
+    the datagram's length: it comes from whoever answers port 53."""
+
+    def need(ok):
+        if not ok:
+            raise ValueError("a malformed DNS answer")
+
+    def after_name(at):
+        while True:
+            need(at < len(data))
+            size = data[at]
+            if size == 0:
+                return at + 1
+            if size & 0xC0 == 0xC0:  # a pointer ends a name
+                return at + 2
+            need(size < 64)
+            at += size + 1
+
+    need(len(data) >= 12)
+    answered_id, flags, questions, answers = struct.unpack(">4H", data[:8])
+    if answered_id != query_id or not flags & 0x8000:
+        raise ValueError("an answer to another question")
+    if flags & 0x000F:
+        code = flags & 0x000F
+        raise ValueError(f"the DNS server answered {({2: 'SERVFAIL', 3: 'NXDOMAIN', 5: 'REFUSED'}).get(code, f'error {code}')}")
+    at = 12
+    for _ in range(questions):
+        at = after_name(at) + 4
+    for _ in range(answers):
+        at = after_name(at)
+        need(at + 10 <= len(data))
+        kind, _class, _ttl, size = struct.unpack(">HHIH", data[at : at + 10])
+        at += 10
+        end = at + size
+        need(end <= len(data))
+        if kind == 16:
+            texts, i = [], at
+            while i < end:
+                need(i + 1 + data[i] <= end)
+                texts.append(data[i + 1 : i + 1 + data[i]].decode("ascii", "replace"))
+                i += 1 + data[i]
+            if len(texts) >= 2 and texts[0] == "ns":
+                try:
+                    return str(ipaddress.ip_address(texts[1]))
+                except ValueError:
+                    need(False)
+        at = end
+    raise ValueError("the DNS answer names no resolver")
 
 
 def _new_record():

@@ -125,6 +125,13 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             probe["external_ip_geo_owner"] = amnezia_manager.netinfo.geoip_owner(probe.get("external_ip"))
             probe["service_name"] = amnezia_manager.netinfo.format_probe_service_name(probe.get("service"))
             item["egress_probe"] = probe
+
+        if isinstance(server.get("dns_probe"), dict):
+            dns = dict(server["dns_probe"])
+            dns["resolver_geo"], dns["resolver_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(dns.get("resolver"))
+            dns["resolver_geo_owner"] = amnezia_manager.netinfo.geoip_owner(dns.get("resolver"))
+            dns["leak"] = amnezia_manager.dns_leak(server)
+            item["dns_probe"] = dns
         return item
 
     # --- dry-run validation -----------------------------------------------------
@@ -173,6 +180,10 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             if "port" in basics and "subnet" in basics:
                 collect(errors, amnezia_manager.assert_no_conflicts, basics["port"], basics["subnet"])
             collect(errors, amnezia_manager.validate_endpoint_host, server_data.get("endpoint_host"))
+            if "dns" in basics:
+                block_lan = to_bool(server_data.get("block_lan_cidrs"), amnezia_manager.default_block_lan_cidrs)
+                server_ip = amnezia_manager.get_server_ip(basics["subnet"]) if "subnet" in basics else None
+                warnings += amnezia_manager.dns_warnings(basics["dns"], block_lan, server_ip)
             mtu = basics.get("mtu", amnezia_manager.default_mtu)
             protocol = amnezia_manager.normalize_protocol(server_data.get("protocol"))
             if isinstance(server_data.get("transport_params"), dict):

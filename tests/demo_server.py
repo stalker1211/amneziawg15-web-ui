@@ -60,6 +60,7 @@ GEO = {
     "203.0.113.212": ("United States / Winston-Salem, North Carolina", "US"),
     "2001:db8:85a3:1f2c:9d4e:8a2e:370:7334": ("Argentina / San Fernando del Valle de Catamarca, Catamarca", "AR"),
     "192.0.2.77": ("Riga", "LV"),  # failed sign-ins (seed_activity)
+    "198.51.100.53": ("Amsterdam", "NL"),  # who answers the servers' DNS
     "198.51.100.200": ("Singapore", "SG"),
     # ⚙'s Test: the demo's public IPs are documentation addresses, so it asks about this one.
     "8.8.8.8": ("United States / Mountain View, California", "US"),
@@ -78,6 +79,7 @@ OWNERS = {
     "203.0.113.212": "Example Cable Communications of North Carolina",
     "2001:db8:85a3:1f2c:9d4e:8a2e:370:7334": "Sample Telecom Argentina",
     "192.0.2.77": "Sample Cloud SIA",
+    "198.51.100.53": "Example DNS Foundation",
     "198.51.100.200": "Example VPS Pte",
 }
 MiB, GiB = 1024**2, 1024**3
@@ -88,7 +90,7 @@ def random_key():
 
 
 class DemoNetInfo(NetInfo):
-    """GeoIP and the egress probe answered from the tables above, not the network."""
+    """GeoIP, the egress probe and the DNS check answered from the tables above, not the network."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -117,6 +119,9 @@ class DemoNetInfo(NetInfo):
         if source_ip not in self.egress:
             raise RuntimeError(f"no route to the internet from {source_ip}")
         return self.egress[source_ip], service
+
+    def detect_dns_resolver(self, source_ip, dns_server):
+        return "198.51.100.53"
 
 
 def demo_telegram(_token, method, payload):

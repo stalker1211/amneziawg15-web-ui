@@ -43,6 +43,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Old config / Maybe blocked: why a device can't connect (experimental)
 - What needs a look at the top; a verdict (✓ ⚠ ✗), the last event and the last alert on each server
 - The public IP and each server's egress checked on a schedule; a new public IP goes into the configs by itself
+- Which DNS resolver really answers the clients, and a warning when it gives them away
 - Activity log, also in `docker logs`
 - Alerts to a Telegram chat, or every change and session too
 - Docker health check on drift
@@ -220,7 +221,7 @@ An invalid value is logged and ignored.
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers. ⚙ → Privacy can test it and shows how it has answered |
-| `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server. A new public IP goes into the client configs at once |
+| `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server, and each server's DNS for whoami.ds.akahelp.net (Akamai), which names the resolver behind it. A new public IP goes into the client configs at once |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |
 | `TELEGRAM_TOKEN` | *(none)* | The bot that sends Activity events to a chat, from @BotFather; see [Telegram](#-telegram). Never shown in ⚙, a log or the API |

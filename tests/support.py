@@ -138,6 +138,7 @@ def build_real_manager(test_case, fake_subprocess=None, **overrides):
         ("services.amnezia_manager.subprocess.run", fake),
         ("services.netinfo.https_get", mock.Mock(side_effect=OSError("offline: tests reach no network"))),
         ("services.telegram.https_post", mock.Mock(side_effect=OSError("offline: tests reach no network"))),
+        ("services.netinfo.NetInfo.dns_exchange", mock.Mock(side_effect=OSError("offline: tests reach no network"))),
     ):
         patcher = mock.patch(target, stand_in)
         patcher.start()
@@ -272,7 +273,9 @@ def build_manager(**overrides):
         "nginx_include_path": None,
     }
     kwargs.update(overrides)
-    return _TestManager(**kwargs)
+    manager = _TestManager(**kwargs)
+    manager.netinfo.dns_exchange = mock.Mock(side_effect=OSError("offline: tests reach no network"))
+    return manager
 
 
 def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):

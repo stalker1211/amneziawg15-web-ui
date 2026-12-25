@@ -128,6 +128,9 @@ class AmneziaManager:
     # AWG 3.x too: the server keeps WireGuard's timers and rekeys every 120 s itself.
     ACTIVE_WITHIN_SECONDS = 5 * 60
 
+    # Where Block LAN drops what a client sends (setup_iptables.sh's FORWARD rules).
+    BLOCKED_LAN_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"))
+
     # A failed IP check (check_ips_later) is tried again after this, or sooner where the
     # checks are more frequent.
     IP_CHECK_RETRY_SECONDS = 10 * 60
@@ -345,8 +348,59 @@ class AmneziaManager:
         except ValueError:
             return False
 
+    def dns_cut_off(self, dns, block_lan, server_ip=None):
+        """The DNS servers of `dns` that Block LAN keeps a server's clients from. Its own
+        address in the tunnel is not one: what is sent there is not forwarded."""
+        if not block_lan:
+            return []
+        return [
+            ip for ip in dns if ip != server_ip and any(ipaddress.ip_address(ip) in net for net in self.BLOCKED_LAN_NETWORKS)
+        ]
+
+    def dns_warnings(self, dns, block_lan, server_ip=None):
+        """For the New server form: the tunnel would connect and no name would resolve."""
+        cut_off = self.dns_cut_off(dns, block_lan, server_ip)
+        if not cut_off:
+            return []
+        which = "is a private address" if len(cut_off) == 1 else "are private addresses"
+        text = f"DNS {', '.join(cut_off)} {which}, and Block private LAN ranges keeps the clients from it: they would"
+        return [text + " connect, and names would not resolve. Use a public DNS server, or switch the block off."]
+
+    def _probe_dns(self, server):
+        """Which resolver answers the first DNS server of this server's client configs
+        (server["dns_probe"]): {server, resolver, blocked, error}. A server cut off by Block
+        LAN is not asked: the container's own question is not forwarded, so it would get
+        through where the clients' do not."""
+        dns = (server.get("dns") or [None])[0]
+        probe = {"server": dns, "resolver": None, "blocked": False, "error": None}
+        block_lan = server.get("block_lan_cidrs", self.default_block_lan_cidrs)
+        try:
+            if self.dns_cut_off([dns], block_lan, server.get("server_ip")):
+                probe["blocked"] = True
+                return probe
+            probe["resolver"] = self.netinfo.detect_dns_resolver(server.get("server_ip"), dns)
+            self.netinfo.lookup_geoip(probe["resolver"])  # so the page's load finds it cached
+        except Exception as e:  # pylint: disable=broad-exception-caught  -- shown, as the egress check's
+            probe["error"] = str(e)
+        return probe
+
+    def dns_leak(self, server):
+        """Whether the names a server's clients look up leave by the public IP's provider
+        while their traffic exits elsewhere: the resolver is the public IP, or has its owner
+        and the exit has not (GeoIP, from its cache). False when the last check cannot tell."""
+        resolver = (server.get("dns_probe") or {}).get("resolver")
+        exit_ip = (server.get("egress_probe") or {}).get("external_ip")
+        public_ip = server.get("public_ip")
+        if not (resolver and exit_ip and public_ip) or exit_ip == public_ip:
+            return False
+        if resolver == public_ip:
+            return True
+        owner = self.netinfo.geoip_owner(public_ip)
+        return bool(owner) and self.netinfo.geoip_owner(resolver) == owner != self.netinfo.geoip_owner(exit_ip)
+
     def probe_server_egress_ip(self, server_id):
-        """Probe external egress IP for a specific server from inside the container."""
+        """Probe external egress IP for a specific server from inside the container, and
+        beside it which resolver answers its clients' DNS server (_probe_dns)."""
         server = self.get_server(server_id)
         if not server:
             return None
@@ -373,6 +427,7 @@ class AmneziaManager:
             probe["external_ip_geo_country_code"] = geo_country_code
         except Exception as e:
             probe["error"] = str(e)
+        dns_probe = self._probe_dns(server)
 
         with self._watch_lock:
             # A scheduled check may end after a newer one (a NAT change's): the newer stays.
@@ -383,7 +438,7 @@ class AmneziaManager:
             old = self._egress_seen.get(server_id) or (server.get("egress_probe") or {}).get("external_ip")
             if new:
                 self._egress_seen[server_id] = new
-            server["egress_probe"] = probe
+            server["egress_probe"], server["dns_probe"] = probe, dns_probe
             self.save_config()
             if new and old and new != old:
                 detail = {"old": old, "new": new, "label": probe.get("external_ip_geo")}
