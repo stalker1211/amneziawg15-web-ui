@@ -1,4 +1,4 @@
-"""One config on two devices, by the handshakes (DEVELOPMENT.md §10, item 5 H). For now a
+"""One config on two devices, by the handshakes (DEVELOPMENT.md §10, item 5). For now a
 silent counter: its only output is DEBUG log lines, to learn on real phones whether the rule
 is ever wrong before anything is shown.
 

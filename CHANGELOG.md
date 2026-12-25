@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Version 2.14 (unreleased)
+## Version 2.14 (2026-12-25)
 
 ### New keys for a client
 - **⋯ → New keys**, for a leaked config or a lost phone: the client gets a new key pair and
@@ -19,7 +19,8 @@
 - **Test** sends one message with the fields as typed; without a chat it lists the chats that
   wrote to the bot, to pick from.
 - The token is kept with the servers' keys and never shown again, in the panel or in a log.
-  It only sends: the bot takes no commands.
+  It only sends: the bot takes no commands. The names of servers and clients, their IPs and
+  what was changed go to Telegram; S and H parameters go by name only.
 - New variables: `TELEGRAM_TOKEN`, `TELEGRAM_CHAT`, `TELEGRAM_EVENTS`.
 
 ### The DNS check
