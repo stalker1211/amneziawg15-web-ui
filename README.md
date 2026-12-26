@@ -120,10 +120,13 @@ The panel can send Activity events to one Telegram chat. It only sends; the bot 
 commands.
 
 1. In Telegram, write `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token
-   it gives you into **⚙ → Telegram**.
+   it gives you. Switch on **⚙ → Telegram** and paste it there.
 2. Write anything to your new bot (or add it to a group and write there), leave **Chat**
    empty and press **Test**: it lists the chats that wrote to it. Pick one.
 3. **Test** again sends a message; then **Save**.
+
+From then on ⚙ shows where it sends and when it last did. **Change bot** opens the token and
+the chat again, to replace or remove them; switched off, the bot is kept for the next time.
 
 **Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
 Maybe blocked, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,

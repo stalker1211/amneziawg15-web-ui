@@ -1019,9 +1019,7 @@ class FormUi {
                 if (!el || el.disabled) return;
                 out[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? this.numberOrText(el.id) : el.value.trim());
             });
-            // The server never sends the token, so an empty field leaves it alone; '' removes it.
-            const token = this.telegramToken();
-            if (token !== undefined) out.telegram_token = token;
+            this.collectTelegram(out);
             return out;
         };
         // The sign-ins are not part of this form: their own dialogs change them
@@ -1029,6 +1027,8 @@ class FormUi {
         const ctx = {
             snapshot: null,
             saveLabel: 'Save settings',
+            telegram: this.telegramState(data),
+            mount: () => this.paintTelegram(),
             collect: () => ({ settings: collectSettings() }),
             validateBody: () => ({ settings: collectSettings() }),
             localErrors: () => [],
@@ -1096,7 +1096,7 @@ class FormUi {
                         'Asks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server, and each server\'s '
                             + 'DNS for whoami.ds.akahelp.net (Akamai), whose answer names the resolver behind it. '
                             + 'A new public IP goes into the client configs at once. Off checks at a start and when you press ↻.', true)}`)}
-                ${this.formSection('Telegram', this.telegramHtml(data))}
+                ${this.formSection('Telegram', this.telegramHtml(data, ctx.telegram))}
                 ${this.formSection('About', `
                     <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
                         ${row('Panel', data.about.build_label)}${row('Daemon', data.about.daemon)}${row('Tools', data.about.tools)}
@@ -1117,65 +1117,140 @@ class FormUi {
             this.control('s-geoip_provider').disabled = !geoip.checked || pinned('geoip_provider');
             /** @type {HTMLButtonElement} */ (document.querySelector('#drawerBody [data-action="geoip-test"]')).disabled = !geoip.checked;
         });
+        this.control('s-telegram').addEventListener('change', () => this.paintTelegram());
         this.checkIptables();
     }
 
-    // ⚙ → Telegram: the Activity events sent to a chat (services/telegram.py). The token is
-    // never sent to the page: the field says whether one is stored, Remove empties it at Save.
+    // ⚙ → Telegram: the Activity events sent to a chat (services/telegram.py), behind one
+    // switch, which is the level's `off`. Without a bot it opens the token and the chat; with
+    // one, a line says where it sends, and Change bot opens them again. The token is never
+    // sent to the page. `changing` and `removed` are the drawer's own, until Save.
     /** @this {AmneziaApp} */
-    telegramHtml(data) {
+    telegramState(data) {
+        const { telegram_chat: chat, telegram_events: events } = data.values;
+        const pinned = (k) => data.sources[k] === 'env';
+        const stored = !!data.secrets.telegram_token;
+        return {
+            chat,
+            events,
+            stored,
+            // The level is "alerts" before there is any bot: that is not switched on.
+            on: events !== 'off' && (stored || !!chat || pinned('telegram_events')),
+            configured: stored && !!chat,
+            tokenPinned: pinned('telegram_token'),
+            chatPinned: pinned('telegram_chat'),
+            changing: false,
+            removed: false,
+        };
+    }
+
+    /** @this {AmneziaApp} */
+    telegramHtml(data, state) {
         const safe = (v) => this.escapeHtml(v ?? '');
         const mono = (v) => `<span class="font-mono">${v}</span>`;
         const pinned = (k) => data.sources[k] === 'env';
         const hint = (k, text) => (pinned(k) ? this.pinnedHint(data.env[k]) : text);
-        const stored = !!data.secrets.telegram_token;
-        const status = this.telegramStatusMessage(data.telegram_status, stored, data.values);
+        const status = this.telegramStatusMessage(data.telegram_status, state);
         return `
             <div>
-                <label class="label" for="s-telegram_token">Bot token</label>
-                <div class="flex gap-2">
-                    <input id="s-telegram_token" type="password" class="field font-mono" value="" placeholder="${stored ? 'stored' : 'none'}"
-                        spellcheck="false" autocomplete="new-password" ${pinned('telegram_token') ? 'disabled' : ''}>
-                    ${stored && !pinned('telegram_token') ? '<button type="button" class="btn btn-secondary" data-action="telegram-remove">Remove</button>' : ''}
-                </div>
-                <p class="hint">${hint('telegram_token', `From ${mono('@BotFather')}. Kept with the servers' keys and never shown again; type a new one to replace it.`)}</p>
+                ${this.formSwitch('s-telegram', 'Send Activity events to Telegram',
+                    hint('telegram_events', 'To one chat, through a bot of your own, which takes no commands.'), state.on, pinned('telegram_events'))}
+                <p id="s-telegram-off" class="hint" hidden></p>
             </div>
-            <div>
-                <label class="label" for="s-telegram_chat">Chat</label>
-                <div class="flex gap-2">
-                    <input id="s-telegram_chat" type="text" class="field font-mono" value="${safe(data.values.telegram_chat)}" placeholder="none"
-                        spellcheck="false" autocomplete="off" ${pinned('telegram_chat') ? 'disabled' : ''}>
-                    <button type="button" class="btn btn-secondary" data-action="telegram-test">Test</button>
+            <div id="s-telegram-on" hidden><div class="flex flex-col gap-3">
+                <div id="s-telegram-bot" hidden><div class="flex flex-col gap-3">
+                    <div>
+                        <label class="label" for="s-telegram_token">Bot token</label>
+                        <input id="s-telegram_token" type="password" class="field font-mono" value=""
+                            spellcheck="false" autocomplete="new-password" ${state.tokenPinned ? 'disabled' : ''}>
+                        <p class="hint">${hint('telegram_token', `From ${mono('@BotFather')}. Kept with the servers' keys and never shown again.`)}</p>
+                    </div>
+                    <div>
+                        <label class="label" for="s-telegram_chat">Chat</label>
+                        <input id="s-telegram_chat" type="text" class="field font-mono" value="${safe(state.chat)}" placeholder="none"
+                            spellcheck="false" autocomplete="off" ${state.chatPinned ? 'disabled' : ''}>
+                        <p class="hint">${hint('telegram_chat', `A number, negative for a group, or a channel's ${mono('@name')}. Don't know it? Write to the bot, leave this empty and press Test.`)}</p>
+                    </div>
+                </div></div>
+                <div>
+                    <p id="s-telegram-status" class="text-xs ${this.geoipToneClass(status.tone)}"
+                        title="Messages\nSince the panel started or the token or the chat changed">${safe(status.text)}</p>
+                    ${state.tokenPinned && state.chatPinned ? `<p class="hint">${this.pinnedHint(`${data.env.telegram_token}, ${data.env.telegram_chat}`)}</p>` : ''}
+                    <div id="s-telegram-actions" class="mt-2 flex flex-wrap gap-2"></div>
+                    <div id="s-telegram-test" class="mt-1 text-xs" role="status" hidden></div>
                 </div>
-                <p class="hint">${hint('telegram_chat', `A number, negative for a group, or a channel's ${mono('@name')}. Don't know it? Write to the bot, leave this empty and press Test.`)}</p>
-                <p id="s-telegram-status" class="mt-1 text-xs ${this.geoipToneClass(status.tone)}"
-                    title="Messages\nSince the panel started or the token or the chat changed">${safe(status.text)}</p>
-                <div id="s-telegram-test" class="mt-1 text-xs" role="status" hidden></div>
-            </div>
-            ${this.formSelect('s-telegram_events', 'Send', [['off', 'Nothing'], ['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']],
-                data.values.telegram_events, { disabled: pinned('telegram_events'), inline: true, hint: hint('telegram_events',
-                    'Alerts: health problems, a new public or egress IP, Old config, Maybe blocked and failed sign-ins, and their end. Everything adds clients online and offline. '
-                    + 'The names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only); a panel that is down sends nothing.') })}`;
+                ${this.formSelect('s-telegram_events', 'Send', [['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']],
+                    state.events === 'off' ? 'alerts' : state.events, { disabled: pinned('telegram_events'), inline: true, hint:
+                        'Alerts: health problems, a new public or egress IP, Old config, Maybe blocked and failed sign-ins, and their end. Everything adds clients online and offline. '
+                        + 'The names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only); a panel that is down sends nothing.' })}
+            </div></div>`;
     }
 
-    // The token as the form has it: undefined to leave the stored one alone.
+    // What the switch and the buttons leave on show.
+    /** @this {AmneziaApp} */
+    paintTelegram() {
+        const state = this.drawerCtx.telegram;
+        const on = this.control('s-telegram').checked;
+        const editing = state.changing || state.removed || !state.configured;
+        document.getElementById('s-telegram-on').hidden = !on;
+        document.getElementById('s-telegram-bot').hidden = !editing;
+        const off = document.getElementById('s-telegram-off');
+        off.hidden = on || !state.stored;
+        off.textContent = state.removed ? 'The bot is removed when you save.' : 'Nothing is sent; the bot is kept for the next time.';
+        this.control('s-telegram_token').placeholder = state.removed ? 'removed when you save' : (state.stored ? 'stored' : 'none');
+        document.getElementById('s-telegram-actions').innerHTML = [
+            '<button type="button" class="btn btn-secondary" data-action="telegram-test">Test</button>',
+            !editing && !(state.tokenPinned && state.chatPinned)
+                ? '<button type="button" class="btn btn-secondary" data-action="telegram-change">Change bot</button>' : '',
+            editing && state.stored && !state.tokenPinned && !state.removed
+                ? '<button type="button" class="btn btn-secondary" data-action="telegram-remove">Remove bot</button>' : '',
+            state.changing || state.removed
+                ? '<button type="button" class="btn btn-secondary" data-action="telegram-cancel">Cancel</button>' : '',
+        ].join('');
+    }
+
+    // Change bot opens the fields, Remove bot empties them (Save removes it), Cancel takes
+    // either back.
+    /** @this {AmneziaApp} */
+    editTelegram(action) {
+        const state = this.drawerCtx.telegram;
+        const token = this.control('s-telegram_token');
+        const chat = this.control('s-telegram_chat');
+        state.changing = action === 'change';
+        state.removed = action === 'remove';
+        if (action !== 'change') {
+            token.value = '';
+            if (!state.chatPinned) chat.value = state.removed ? '' : state.chat;
+            document.getElementById('s-telegram-test').hidden = true;
+        }
+        this.paintTelegram();
+        // The button pressed is gone: the focus goes to what took its place.
+        const next = action === 'change' ? (state.tokenPinned ? chat : token)
+            : document.querySelector(`#s-telegram-actions [data-action="telegram-${state.removed ? 'cancel' : 'test'}"]`);
+        /** @type {HTMLElement} */ (next).focus();
+        token.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    // The section's part of Save, over what the fields say. Switched off, what was typed for
+    // a bot stays out: it would start sending.
+    /** @this {AmneziaApp} */
+    collectTelegram(out) {
+        const state = this.drawerCtx.telegram;
+        let token = this.telegramToken();
+        if (!this.control('s-telegram').checked) {
+            if ('telegram_events' in out) out.telegram_events = state.on ? 'off' : state.events;
+            if ('telegram_chat' in out) out.telegram_chat = state.removed ? '' : state.chat;
+            token = state.removed ? '' : undefined;
+        }
+        if (token !== undefined) out.telegram_token = token;
+    }
+
+    // The token as the form has it: undefined leaves the stored one alone, '' removes it.
     /** @this {AmneziaApp} */
     telegramToken() {
         const field = this.control('s-telegram_token');
-        if (!field || field.disabled) return undefined;
-        return field.value.trim() || (field.dataset.removed ? '' : undefined);
-    }
-
-    // Remove, and Keep to take it back; Save does it.
-    /** @this {AmneziaApp} */
-    removeTelegramToken(button) {
-        const field = this.control('s-telegram_token');
-        const removed = !field.dataset.removed;
-        field.dataset.removed = removed ? 'yes' : '';
-        field.value = '';
-        field.placeholder = removed ? 'removed when you save' : 'stored';
-        button.textContent = removed ? 'Keep' : 'Remove';
-        field.dispatchEvent(new Event('input', { bubbles: true }));
+        if (field.disabled) return undefined;
+        return field.value.trim() || (this.drawerCtx.telegram.removed ? '' : undefined);
     }
 
     // Test: one message with the fields as typed (saved or not). Without a chat, the chats
@@ -1222,21 +1297,21 @@ class FormUi {
 
     // How it has gone, as { tone, text } (telegram_status in GET /api/settings).
     /** @this {AmneziaApp} */
-    telegramStatusMessage(status, stored, values) {
+    telegramStatusMessage(status, state) {
         const ago = (t) => window.ServerUi.ago(t);
-        if (!status.configured) {
-            const missing = [stored ? '' : 'a token', values.telegram_chat ? '' : 'a chat'].filter(Boolean).join(' and ');
+        if (!state.configured) {
+            const missing = [state.stored ? '' : 'a token', state.chat ? '' : 'a chat'].filter(Boolean).join(' and ');
             return { tone: 'muted', text: `Nothing is sent without ${missing}.` };
         }
-        if (values.telegram_events === 'off') return { tone: 'muted', text: 'Nothing is sent: switched off below.' };
+        if (!state.on) return { tone: 'muted', text: `Sends to ${state.chat} once you save.` };
         const waiting = status.waiting ? ` ${status.waiting} event${status.waiting === 1 ? '' : 's'} waiting.` : '';
         if (status.last_error) {
             const error = String(status.last_error).replace(/\.$/, '');
             return { tone: 'bad', text: `Failed ${ago(status.last_error_at)}: ${error}.${
                 status.stopped ? ' Nothing more is sent until the token or the chat changes, or Test passes.' : ' It is tried again.'}${waiting}` };
         }
-        return status.last_sent ? { tone: 'good', text: `Last message ${ago(status.last_sent)}.${waiting}` }
-            : { tone: 'muted', text: `Nothing sent yet.${waiting}` };
+        return status.last_sent ? { tone: 'good', text: `Sends to ${state.chat} · last message ${ago(status.last_sent)}.${waiting}` }
+            : { tone: 'muted', text: `Sends to ${state.chat} · nothing sent yet.${waiting}` };
     }
 
     // "Set by X": a field an environment variable pins, in a colour that stands out.

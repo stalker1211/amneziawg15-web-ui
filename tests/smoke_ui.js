@@ -1636,9 +1636,11 @@ function check(label, condition, detail) {
         return Object.values(seen).every(Boolean) ? 'ok' : JSON.stringify(seen);
     });
     check('the monitor switch: on opens its password dialog (checked as typed), off asks, Cancel changes nothing', monitorSwitch === 'ok', monitorSwitch);
-    // Telegram (2.14): Test needs a token and offers the chats that wrote to the bot; the token
-    // is stored and never comes back to the page; Remove takes effect at Save. Events are off
-    // while one is stored and Test's answers are stubbed, so nothing is sent anywhere.
+    // Telegram (2.14; one switch since 2.14.2): on without a bot opens the token and the chat;
+    // Test needs a token and offers the chats that wrote to the bot. The token is stored and never
+    // comes back to the page. With a bot, Change bot opens the fields again, Cancel takes it back
+    // and Remove bot takes effect at Save. Events are off while one is stored and Test's answers
+    // are stubbed, so nothing is sent anywhere.
     const telegram = await page.evaluate(async () => {
         const pause = (ms) => new Promise((r) => setTimeout(r, ms));
         const token = '123456789:AAE-smoke_test_tokenABCDEFGHIJKLMNOPQ';
@@ -1659,9 +1661,15 @@ function check(label, condition, detail) {
             return { skipped: true };
         }
         const out = {};
-        out.empty = el('s-telegram_token').type === 'password' && el('s-telegram_token').value === '' && !armed()
-            && /Nothing is sent without a token and a chat/.test(el('s-telegram-status').textContent)
-            && !document.querySelector('[data-action="telegram-remove"]');
+        const shown = (id) => el(id).getClientRects().length > 0;
+        const turn = async () => { el('s-telegram').click(); await pause(900); };
+        const actions = () => [...document.querySelectorAll('#s-telegram-actions button')].map((b) => b.textContent).join();
+        const settings = () => amneziaApp.drawerCtx.collect().settings;
+        out.off = !el('s-telegram').checked && !shown('s-telegram_token') && !shown('s-telegram_events') && !shown('s-telegram-off') && !armed();
+        await turn();
+        out.empty = shown('s-telegram_token') && shown('s-telegram_chat') && shown('s-telegram_events') && !armed()
+            && el('s-telegram_token').type === 'password' && el('s-telegram_token').value === ''
+            && /Nothing is sent without a token and a chat/.test(el('s-telegram-status').textContent) && actions() === 'Test';
         await press('telegram-test');
         out.needsToken = /token first/.test(el('s-telegram-test').textContent);
         await type('s-telegram_chat', 'my chat');
@@ -1689,34 +1697,46 @@ function check(label, condition, detail) {
         out.sent = /Sent/.test(el('s-telegram-test').textContent);
         delete amneziaApp.postJson;
 
-        const events = /** @type {HTMLSelectElement} */ (document.querySelector('#s-telegram_events'));
-        events.value = 'off';
-        events.dispatchEvent(new Event('change', { bubbles: true }));
-        await pause(900);
-        out.armed = armed();
-        await save();
-        const stored = await amneziaApp.getJson('/api/settings');
-        out.stored = stored.secrets.telegram_token === true && stored.values.telegram_chat === '-100555' && stored.values.telegram_events === 'off'
-            && !JSON.stringify(stored).includes('smoke_test_token');
+        // Typed, then switched off: nothing of it is saved.
+        await turn();
+        out.offKeepsOut = !armed() && !shown('s-telegram_token') && !('telegram_token' in settings()) && settings().telegram_chat === '';
+        await turn();
+        out.armed = armed() && settings().telegram_token === token;
+
+        // Stored through the API, switched off, so nothing goes out.
+        window.Ui.closeDrawer();
+        await postJson.call(amneziaApp, '/api/settings', { settings: { telegram_token: token, telegram_chat: '-100555', telegram_events: 'off' } });
         await open();
-        out.kept = el('s-telegram_token').value === '' && el('s-telegram_token').placeholder === 'stored' && !armed()
-            && !document.documentElement.outerHTML.includes('smoke_test_token') && /switched off/.test(el('s-telegram-status').textContent);
+        const stored = await amneziaApp.getJson('/api/settings');
+        out.stored = stored.secrets.telegram_token === true && !JSON.stringify(stored).includes('smoke_test_token');
+        out.kept = !el('s-telegram').checked && /kept/.test(el('s-telegram-off').textContent) && shown('s-telegram-off') && !armed();
+        await turn();
+        out.summary = !shown('s-telegram_token') && !shown('s-telegram_chat') && /Sends to -100555 once you save/.test(el('s-telegram-status').textContent)
+            && actions() === 'Test,Change bot' && settings().telegram_events === 'alerts' && !('telegram_token' in settings()) && armed();
+        await press('telegram-change');
+        out.change = shown('s-telegram_token') && el('s-telegram_token').value === '' && el('s-telegram_token').placeholder === 'stored'
+            && document.activeElement === el('s-telegram_token') && el('s-telegram_chat').value === '-100555' && actions() === 'Test,Remove bot,Cancel'
+            && !document.documentElement.outerHTML.includes('smoke_test_token');
+        await type('s-telegram_chat', '-100777');
+        await press('telegram-cancel');
+        out.cancels = !shown('s-telegram_token') && settings().telegram_chat === '-100555';
+        await press('telegram-change');
         await press('telegram-remove');
-        await pause(600);
-        out.removes = armed() && document.querySelector('[data-action="telegram-remove"]').textContent === 'Keep';
+        out.removes = settings().telegram_token === '' && settings().telegram_chat === '' && actions() === 'Test,Cancel'
+            && /removed when you save/.test(el('s-telegram_token').placeholder);
+        await press('telegram-cancel');
+        out.keeps = !('telegram_token' in settings()) && settings().telegram_chat === '-100555' && actions() === 'Test,Change bot';
+        await press('telegram-change');
         await press('telegram-remove');
-        await pause(600);
-        out.keeps = !armed();
-        await press('telegram-remove');
-        await type('s-telegram_chat', '');
-        /** @type {HTMLSelectElement} */ (document.querySelector('#s-telegram_events')).value = before.values.telegram_events;
-        await type('s-telegram_chat', '');
+        await turn();
+        out.removedOff = /removed when you save/.test(el('s-telegram-off').textContent) && settings().telegram_token === '' && armed();
         await save();
         const after = await amneziaApp.getJson('/api/settings');
-        out.removed = after.secrets.telegram_token === false && after.values.telegram_chat === '' && after.values.telegram_events === before.values.telegram_events;
+        out.removed = after.secrets.telegram_token === false && after.values.telegram_chat === '';
+        await postJson.call(amneziaApp, '/api/settings', { settings: { telegram_events: before.values.telegram_events } });
         return out;
     });
-    check('Telegram: Test asks for a token and offers chats, the token is stored but never shown, Remove takes it at Save',
+    check('Telegram: one switch, Test asks for a token and offers chats, the token never comes back, Change bot, Cancel and Remove bot',
         telegram.skipped || Object.values(telegram).every(Boolean), telegram);
     // GeoIP provider (2.9): a line says how its source has done, and Test asks the URL as
     // typed, unsaved (the demo answers from its table; a container asks the real one).

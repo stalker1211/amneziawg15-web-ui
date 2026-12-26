@@ -262,7 +262,9 @@ class AmneziaApp {
             'geoip-test': (el) => this.testGeoipProvider(el),
             'telegram-test': (el) => this.testTelegram(el),
             'telegram-chat': (el) => this.pickTelegramChat(el),
-            'telegram-remove': (el) => this.removeTelegramToken(el),
+            'telegram-change': () => this.editTelegram('change'),
+            'telegram-remove': () => this.editTelegram('remove'),
+            'telegram-cancel': () => this.editTelegram('cancel'),
         };
         const run = (event) => {
             const el = event.target.closest('[data-action]');
