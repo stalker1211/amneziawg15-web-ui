@@ -194,8 +194,42 @@ class TipUi {
             : [`${tries} answered, none completed`]);
     }
 
-    // What changed is Activity's, while it still has it: only what a client config holds, so
-    // not the server's networking, nor the public IP where clients dial an endpoint host.
+    // The events that changed a client's config since it was handed out, newest first, while
+    // Activity still has them: only what a client config holds, so not the server's networking,
+    // nor the public IP where clients dial an endpoint host. The public IP's count as one, from
+    // the address handed out to today's, and as none when that one is back.
+    /** @this {AmneziaApp} */
+    reimportChanges(server, client) {
+        const issued = Math.floor(Number(client.config_issued_at));
+        const changes = this.recentActivity.filter((e) => Date.parse(e.ts) / 1000 >= issued
+            && ((e.event === 'public_ip.change' && !server.endpoint_host) || (/^client\.(params|keys)$/.test(e.event) && e.client_id === client.id)
+                || (/^server\.(transport|endpoint)$/.test(e.event) && e.server_id === server.id)));
+        const moves = changes.filter((e) => e.event === 'public_ip.change');
+        const from = moves[moves.length - 1]?.detail?.old;
+        return changes.filter((e) => e.event !== 'public_ip.change' || (e === moves[0] && e.detail?.new !== from))
+            .map((e) => (e === moves[0] ? { ...e, detail: { ...e.detail, old: from } } : e));
+    }
+
+    // The newest of them for the Attention box's row; '' when Activity no longer has it (a
+    // restart). The Re-import pill's tip lists them all.
+    /** @this {AmneziaApp} */
+    reimportReason(server, client) {
+        const [e, ...more] = this.reimportChanges(server, client);
+        if (!e) return '';
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const { addr } = window.ServerUi;
+        const words = {
+            'public_ip.change': `public IP changed ${addr(e.detail?.old, safe)} → ${addr(e.detail?.new, safe)}`,
+            'server.endpoint': 'endpoint host changed',
+            'server.transport': 'transport parameters changed',
+            'client.params': 'its parameters changed',
+            'client.keys': 'it got new keys',
+        }[e.event];
+        const when = this.tipTime(Date.parse(e.ts) / 1000);
+        return `${words} ${when.includes(' ') ? 'on' : 'at'} ${when}, after its config was handed out`
+            + (more.length ? ` (and ${more.length} more change${more.length === 1 ? '' : 's'})` : '');
+    }
+
     /** @this {AmneziaApp} */
     reimportTip(el) {
         const { server, client } = this.tipSubject(el);
@@ -203,10 +237,7 @@ class TipUi {
         const issued = Number(client.config_issued_at);
         const words = (e) => (e.event === 'client.keys' ? 'new keys'
             : `${e.event === 'public_ip.change' ? 'public IP ' : ''}${this.activityText(e)[3]}`);
-        const changes = this.recentActivity.filter((e) => Date.parse(e.ts) / 1000 >= Math.floor(issued)
-            && ((e.event === 'public_ip.change' && !server.endpoint_host) || (/^client\.(params|keys)$/.test(e.event) && e.client_id === client.id)
-                || (/^server\.(transport|endpoint)$/.test(e.event) && e.server_id === server.id)))
-            .map(words).filter(Boolean);
+        const changes = this.reimportChanges(server, client).map(words).filter(Boolean);
         return this.tipHtml('<strong class="text-rose-800 dark:text-[#fda4af]">To re-import</strong>', [
             issued ? `Handed out ${window.ServerUi.stamp(issued)}` : '',
             changes.length ? `Changed: ${changes.slice(0, 3).join(' · ')}${changes.length > 3 ? ' …' : ''}` : '',

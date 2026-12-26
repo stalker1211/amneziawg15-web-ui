@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Version 2.14.1 (2026-12-25)
+
+- **A "To re-import" warning says why**: the public IP and its old and new address, the endpoint
+  host, the transport parameters, the client's own parameters or new keys, and when. It used to
+  say only that the config had changed. After a restart that emptied Activity it still does.
+- Several public IP changes count as one there and in the Re-import tip, from the address the
+  config was handed out with to today's, and as none once that address is back.
+
 ## Version 2.14 (2026-12-25)
 
 ### New keys for a client

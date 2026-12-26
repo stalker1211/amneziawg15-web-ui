@@ -828,6 +828,7 @@ class AmneziaApp {
         if (this.recentActivity.length > 1000) this.recentActivity.length = 1000;
         if (window.ModalUi.MARKS.includes(event.event)) this.redrawServerTraffic(); // its mark
         if (window.ModalUi.FOOT_EVENTS.has(event.event)) this.refreshVerdicts();
+        else this.renderAttention(); // it may be a To re-import row's reason
     }
 
     // The lines /status reports now, as the ring tells them: a health.problem with no
@@ -949,7 +950,9 @@ class AmneziaApp {
             }
             if (c.config_outdated) {
                 const issued = S.stamp(c.config_issued_at);
-                rows.push(row('warn', 'To re-import', `${on}: its config changed after it was handed out${issued ? ` on ${safe(issued)}` : ''}.`,
+                const reason = this.reimportReason(s, c)
+                    || `its config changed after it was handed out${issued ? ` on ${safe(issued)}` : ''}`;
+                rows.push(row('warn', 'To re-import', `${on}: ${reason}.`,
                     btn('client-qr', 'Show QR', s.id, c.id)));
             }
         }));

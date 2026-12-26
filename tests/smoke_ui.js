@@ -1245,7 +1245,7 @@ function check(label, condition, detail) {
         const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
         const client = server.clients[0];
         const row = document.querySelector(`li[data-client-id="${client.id}"]`);
-        const was = { ring: amneziaApp.recentActivity, host: server.endpoint_host, at: client.config_issued_at };
+        const was = { ring: amneziaApp.recentActivity, host: server.endpoint_host, at: client.config_issued_at, outdated: client.config_outdated };
         const event = (seq, name, detail, of = {}) => ({ seq, ts: new Date().toISOString(), kind: 'change', event: name, detail, ...of });
         const of = { server_id: server.id, server: server.name };
         amneziaApp.recentActivity = [
@@ -1256,13 +1256,51 @@ function check(label, condition, detail) {
         client.config_issued_at = Date.now() / 1000 - 60;
         const text = (host) => { server.endpoint_host = host; const el = document.createElement('div'); el.innerHTML = amneziaApp.reimportTip(row); return el.textContent; };
         const out = { ip: text(null), host: text('vpn.example.com') };
+
+        // Its row in the Attention box names the newest of them.
+        client.config_outdated = true;
+        const said = (events, host = null) => {
+            amneziaApp.recentActivity = events;
+            server.endpoint_host = host;
+            amneziaApp.renderAttention();
+            const at = [...document.querySelectorAll('#attentionRows .attn-row')]
+                .find((el) => el.textContent.includes(`${client.name} on ${server.name}`) && /To re-import/.test(el.textContent));
+            return at?.querySelector('.min-w-0').textContent.split(`${client.name} on ${server.name}: `)[1];
+        };
+        const move = (seq, from, to) => event(seq, 'public_ip.change', { old: from, new: to });
+        const transport = event(1, 'server.transport', { changes: [{ field: 'S1', old: 20, new: 30 }] }, of);
+        const [a, b, c] = ['198.51.100.1', '198.51.100.2', '198.51.100.3'];
+        out.rowIp = said([move(1, a, b)]);
+        out.rowMoves = said([move(3, b, c), move(2, a, b), transport]);
+        out.rowBack = said([move(3, b, a), move(2, a, b), transport]);
+        out.rowHost = said([move(2, a, b), transport], 'vpn.example.com');
+        out.rowKeys = said([event(1, 'client.keys', {}, { ...of, client_id: client.id })]);
+        out.rowOld = said([{ ...move(1, a, b), ts: '2020-01-02T12:00:00Z' }]);
+        client.config_issued_at = Date.parse('2020-01-01T12:00:00Z') / 1000;
+        out.rowDay = said([{ ...move(1, a, b), ts: '2020-01-02T12:00:00Z' }]);
+        client.config_issued_at = Date.now() / 1000 - 60;
+        // One that comes by the stream is named at once.
+        said([]);
+        amneziaApp.noteActivity(move(1, a, b));
+        out.rowLive = document.getElementById('attentionRows').textContent.includes(`public IP changed ${a} → ${b}`);
+
         amneziaApp.recentActivity = was.ring;
         server.endpoint_host = was.host;
         client.config_issued_at = was.at;
+        client.config_outdated = was.outdated;
+        amneziaApp.renderAttention();
         return out;
     });
     check('To re-import names what changed in the config, not NAT, nor the public IP beside an endpoint host',
         /public IP/.test(reasons.ip) && /S1/.test(reasons.ip) && /S1/.test(reasons.host) && !/public IP/.test(reasons.host) && !/NAT/.test(reasons.ip + reasons.host), reasons);
+    const handed = String.raw`(at|on \d+ \w+) \d\d:\d\d, after its config was handed out`; // "on" when the run crosses midnight
+    const says = (row, start, end = '') => new RegExp(`^${start} ${handed}${end}\\.$`).test(row || '');
+    check('a To re-import row says why: the public IP from the address handed out to today\'s, or the change that is left',
+        says(reasons.rowIp, 'public IP changed 198.51.100.1 → 198.51.100.2')
+            && says(reasons.rowMoves, 'public IP changed 198.51.100.1 → 198.51.100.3', ' \\(and 1 more change\\)')
+            && says(reasons.rowBack, 'transport parameters changed') && says(reasons.rowHost, 'transport parameters changed')
+            && says(reasons.rowKeys, 'it got new keys') && / on 2 Jan \d\d:\d\d, after/.test(reasons.rowDay || '')
+            && /^its config changed after it was handed out on /.test(reasons.rowOld || '') && reasons.rowLive, reasons);
 
     // The short forms (2.12): the name and one choice, a line saying what the rest will be,
     // the rest folded until the server finds an error in it. Real input: a select fires
