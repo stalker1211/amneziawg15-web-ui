@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.14.1**
+Current version: **2.14.2**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">

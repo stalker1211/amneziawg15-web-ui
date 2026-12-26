@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Version 2.14.2 (2026-12-25)
+
+- **"new version, reload"** beside the build label, when the panel runs another build than the
+  open page's; a click loads the page again. A page open on 2.14.1 or older does not know it yet:
+  reload it once after this upgrade.
+- **⚙ → Telegram is one switch.** Off, there is nothing under it. On without a bot, it asks for the
+  token, the chat and what to send; with one, a line says where it sends and when it last did,
+  beside Test and **Change bot**, which opens the token and the chat again, with Remove bot and
+  Cancel. Switched off, the bot is kept for the next time. Stored settings and the `TELEGRAM_*`
+  variables work as before.
+- Switched off and on, Telegram tries again after a refusal (a blocked bot, a wrong chat).
+- A second click on ⚙ no longer opens a drawer that cannot save.
+
 ## Version 2.14.1 (2026-12-25)
 
 - **A "To re-import" warning says why**: the public IP and its old and new address, the endpoint
