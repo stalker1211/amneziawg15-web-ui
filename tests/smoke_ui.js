@@ -1548,16 +1548,21 @@ function check(label, condition, detail) {
         return /client config/.test(impact) && !/restarts/.test(impact);
     }));
 
-    // Panel settings: pinned fields are read-only, a save reaches the new-server
-    // defaults. The sign-in is the user name and Change password, which opens its own
-    // dialog; there the credential's fields follow `access` (NGINX_USER / NGINX_PASSWORD),
-    // not `sources`: with both variables set, the current password is read-only too.
+    // Panel settings (2.14.3): rows without a Save. What the environment pins is read-only.
+    // The sign-in is the user name and Change password, which opens its own dialog; there the
+    // credential's fields follow `access` (NGINX_USER / NGINX_PASSWORD), not `sources`: with
+    // both variables set, the current password is read-only too.
     const settingsPinned = await page.evaluate(async () => {
         const data = await amneziaApp.getJson('/api/settings');
         await amneziaApp.openSettings();
         await new Promise((r) => setTimeout(r, 800));
-        const disabled = [...document.querySelectorAll('#drawerBody input:disabled, #drawerBody select:disabled')].map((e) => e.id).filter((id) => id !== 's-monitor').sort(); // checked below
-        const pinned = Object.keys(data.sources).filter((k) => data.sources[k] === 'env').map((k) => `s-${k}`).sort();
+        const pin = (k) => data.sources[k] === 'env';
+        // The bot's rows and the monitor's switch are checked below.
+        const disabled = [...document.querySelectorAll('#drawerBody :is(input, select):disabled')].map((e) => e.id)
+            .filter((id) => !['s-monitor', 's-telegram_events'].includes(id)).sort();
+        const pinned = [...['awg_log_level', 'log_level', 'ip_check', 'geoip'].filter(pin).map((k) => `s-${k}`), ...(pin('telegram_events') ? ['s-telegram'] : [])].sort();
+        const proxies = !document.getElementById('s-trusted_proxies-change') === pin('trusted_proxies');
+        const noSave = !document.getElementById('drawerFoot').getClientRects().length && amneziaApp.drawerCtx === null;
         const a = data.access;
         const button = document.querySelector('#drawerBody [data-action="change-password"]');
         const drawer = document.getElementById('s-user-name')?.textContent === a.user && button.disabled === !a.editable;
@@ -1570,11 +1575,11 @@ function check(label, condition, detail) {
                 && off('pw-password') === (a.password_source === 'env') && document.getElementById('pwSave').disabled;
             window.Ui.closeDialog();
         }
-        return { disabled, pinned, drawer, dialog, banner: !document.getElementById('passwordBanner').hidden, isDefault: a.password_is_default };
+        return { disabled, pinned, proxies, noSave, drawer, dialog, banner: !document.getElementById('passwordBanner').hidden, isDefault: a.password_is_default };
     });
-    check('settings drawer shows exactly the env-pinned fields read-only, its sign-in opens the password dialog, and the banner follows the credential',
-        JSON.stringify(settingsPinned.disabled) === JSON.stringify(settingsPinned.pinned) && settingsPinned.drawer && settingsPinned.dialog
-            && settingsPinned.banner === settingsPinned.isDefault, settingsPinned);
+    check('⚙ has no Save, exactly the env-pinned settings are read-only, the sign-in opens the password dialog, and the banner follows the credential',
+        JSON.stringify(settingsPinned.disabled) === JSON.stringify(settingsPinned.pinned) && settingsPinned.proxies && settingsPinned.noSave
+            && settingsPinned.drawer && settingsPinned.dialog && settingsPinned.banner === settingsPinned.isDefault, settingsPinned);
     // The password dialog checks as typed: the repeat here, the length on the server.
     const passwordChecks = await page.evaluate(async () => {
         const data = await amneziaApp.getJson('/api/settings');
@@ -1598,44 +1603,89 @@ function check(label, condition, detail) {
         return /at least 8/.test(tooShort) && /differ/.test(differ) && saveOff ? 'checked' : JSON.stringify({ tooShort, differ, saveOff });
     });
     check('the password dialog checks the length (server) and the repeat as typed, and holds Save', ['checked', 'pinned'].includes(passwordChecks), passwordChecks);
+    // A list and a switch save themselves: the key alone is sent, the drawer stays, the control
+    // keeps the focus. Two in one section at once both hold; a refused one goes back.
     const settingsSaved = await page.evaluate(async () => {
-        if (document.getElementById('s-default_port')) return 'the retired New servers section is still there';
-        const level = document.getElementById('s-log_level');
-        if (!level || level.disabled) return 'panel level missing or pinned';
-        level.value = level.value === 'WARNING' ? 'INFO' : 'WARNING';
-        level.dispatchEvent(new Event('change', { bubbles: true }));
-        await new Promise((r) => setTimeout(r, 900));
-        const button = document.getElementById('drawerPrimary');
-        if (button.disabled) return `save not armed: ${document.getElementById('checks').textContent}`;
-        document.getElementById('drawerForm').requestSubmit();
-        await new Promise((r) => setTimeout(r, 900));
-        if (window.Ui.isDrawerOpen()) return 'drawer still open';
-        const saved = await amneziaApp.getJson('/api/settings');
-        return saved.values.log_level === level.value ? 'saved' : `stored ${saved.values.log_level}`;
-    });
-    check('saving settings stores the change (and the New servers section is gone)', settingsSaved === 'saved', settingsSaved);
-    // Trusted proxies (2.7.2): checked by the server as typed, saved normalized.
-    const proxiesSaved = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
         await amneziaApp.openSettings();
-        await new Promise((r) => setTimeout(r, 600));
-        const field = document.getElementById('s-trusted_proxies');
-        if (!field || field.disabled) return 'field missing or pinned';
+        await wait(500);
+        if (['s-log_level', 's-ip_check', 's-geoip'].some((id) => el(id).disabled)) return { skipped: true };
+        const stored = async (k) => (await amneziaApp.getJson('/api/settings')).values[k];
+        const pick = (id, value) => { el(id).focus(); el(id).value = value; el(id).dispatchEvent(new Event('change', { bubbles: true })); };
+        const { postJson } = amneziaApp;
+        const sent = [];
+        amneziaApp.postJson = (url, body, ...rest) => { if (url === '/api/settings') sent.push(body); return postJson.call(amneziaApp, url, body, ...rest); };
+        const seen = {};
+        const level = el('s-log_level').value;
+        const other = level === 'WARNING' ? 'INFO' : 'WARNING';
+        pick('s-log_level', other);
+        seen.waits = el('s-log_level').disabled;
+        await wait(700);
+        seen.saved = await stored('log_level') === other && JSON.stringify(sent) === JSON.stringify([{ settings: { log_level: other } }]);
+        seen.stays = window.Ui.isDrawerOpen() && !el('s-log_level').disabled && el('s-log_level').value === other && document.activeElement === el('s-log_level');
+        const every = el('s-ip_check').value;
+        const geoip = el('s-geoip').checked;
+        pick('s-ip_check', every === '1h' ? '12h' : '1h');
+        el('s-geoip').click();
+        await wait(900);
+        seen.both = await stored('ip_check') === el('s-ip_check').value && el('s-ip_check').value !== every && await stored('geoip') === !geoip && el('s-geoip').checked === !geoip;
+        el('s-geoip').click();
+        await wait(500);
+        pick('s-ip_check', every);
+        await wait(700);
+        amneziaApp.postJson = (url, ...rest) => (url === '/api/settings' ? Promise.reject(new Error('no, said the test')) : postJson.call(amneziaApp, url, ...rest));
+        pick('s-log_level', level);
+        await wait(300);
+        el('s-geoip').click();
+        await wait(300);
+        seen.refused = el('s-log_level').value === other && !el('s-log_level').disabled && el('s-geoip').checked === geoip && /no, said the test/.test(document.getElementById('toasts').textContent);
+        delete amneziaApp.postJson;
+        pick('s-log_level', level);
+        await wait(700);
+        seen.back = await stored('log_level') === level && await stored('ip_check') === every;
+        window.Ui.closeDrawer();
+        return seen;
+    });
+    check('⚙ a list and a switch save themselves, keep the focus, hold two at once, and go back when refused',
+        settingsSaved.skipped || Object.values(settingsSaved).every(Boolean), settingsSaved);
+    // Trusted proxies (2.7.2), in a dialog: checked by the server as typed, saved normalized.
+    const proxiesSaved = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        await amneziaApp.openSettings();
+        await wait(500);
+        const button = document.getElementById('s-trusted_proxies-change');
+        if (!button) return 'pinned';
+        button.focus(); // as a real click does
+        button.click();
         const type = async (text) => {
+            const field = /** @type {HTMLInputElement} */ (document.getElementById('s-trusted_proxies'));
             field.value = text;
             field.dispatchEvent(new Event('input', { bubbles: true }));
-            await new Promise((r) => setTimeout(r, 900));
+            await wait(800);
         };
+        const held = () => /** @type {HTMLButtonElement} */ (document.getElementById('setSave')).disabled;
+        if (!held()) return 'Save is armed with nothing changed';
         await type('0.0.0.0/0');
-        if (!document.getElementById('drawerPrimary').disabled) return 'a /0 armed Save';
-        if (!/every address/.test(document.getElementById('checks').textContent)) return 'no error for a /0';
+        if (!held()) return 'a /0 armed Save';
+        if (!/every address/.test(document.getElementById('setChecks').textContent)) return 'no error for a /0';
+        // Closed right after a key: its check finds no field, and says nothing.
+        /** @type {HTMLInputElement} */ (document.getElementById('s-trusted_proxies')).dispatchEvent(new Event('input', { bubbles: true }));
+        window.Ui.closeDialog();
+        await wait(500);
+        button.focus();
+        button.click();
         await type('192.0.2.10/32, 198.51.100.0/24');
-        if (document.getElementById('drawerPrimary').disabled) return `save not armed: ${document.getElementById('checks').textContent}`;
-        document.getElementById('drawerForm').requestSubmit();
-        await new Promise((r) => setTimeout(r, 900));
+        if (held()) return `save not armed: ${document.getElementById('setChecks').textContent}`;
+        /** @type {HTMLFormElement} */ (document.getElementById('setForm')).requestSubmit();
+        await wait(800);
+        if (window.Ui.isDialogOpen() || !window.Ui.isDrawerOpen()) return 'the dialog is still there, or the drawer is gone';
+        if (document.activeElement.id !== 's-trusted_proxies-change') return `the focus is on ${document.activeElement.id || document.activeElement.tagName}`;
+        const row = document.getElementById('settings-access').textContent;
         const saved = await amneziaApp.getJson('/api/settings');
-        return saved.values.trusted_proxies === '192.0.2.10, 198.51.100.0/24' ? 'saved' : `stored ${saved.values.trusted_proxies}`;
+        return saved.values.trusted_proxies === '192.0.2.10, 198.51.100.0/24' && row.includes(saved.values.trusted_proxies) ? 'saved' : `stored ${saved.values.trusted_proxies}`;
     });
-    check('trusted proxies: a /0 is refused as typed, a list is saved normalized', proxiesSaved === 'saved', proxiesSaved);
+    check('trusted proxies: a /0 is refused as typed, a list is saved normalized and shown on its row', ['saved', 'pinned'].includes(proxiesSaved), proxiesSaved);
     // The monitor sign-in (2.11): switching on opens its dialog, which checks as typed,
     // and Cancel leaves it off; off asks first, and Cancel leaves it on. smoke_signin.js
     // saves both. MONITOR_PASSWORD makes the switch read-only.
@@ -1681,134 +1731,121 @@ function check(label, condition, detail) {
         return Object.values(seen).every(Boolean) ? 'ok' : JSON.stringify(seen);
     });
     check('the monitor switch: on opens its password dialog (checked as typed), off asks, Cancel changes nothing', monitorSwitch === 'ok', monitorSwitch);
-    // Telegram (2.14; one switch since 2.14.2): on without a bot opens the token and the chat;
-    // Test needs a token and offers the chats that wrote to the bot. The token is stored and never
-    // comes back to the page. With a bot, Change bot opens the fields again, Cancel takes it back
-    // and Remove bot takes effect at Save. Events are off while one is stored and Test's answers
-    // are stubbed, so nothing is sent anywhere.
+    // Telegram (2.14; rows and a dialog since 2.14.3): on without a bot opens its dialog, and the
+    // switch moves once that is saved. Test needs a token and offers the chats that wrote to the
+    // bot. The token never comes back to the page. Off keeps the bot; Remove bot asks. What would
+    // send (the level, Test) is stubbed, so nothing goes anywhere.
     const telegram = await page.evaluate(async () => {
         const pause = (ms) => new Promise((r) => setTimeout(r, ms));
         const token = '123456789:AAE-smoke_test_tokenABCDEFGHIJKLMNOPQ';
         const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
-        const open = async () => { await amneziaApp.openSettings(); await pause(500); };
         const type = async (id, text) => {
             el(id).value = text;
             el(id).dispatchEvent(new Event('input', { bubbles: true }));
-            await pause(900);
+            await pause(800);
         };
-        const armed = () => !el('drawerPrimary').disabled;
-        const save = async () => { document.querySelector('#drawerForm').requestSubmit(); await pause(900); };
-        const press = async (action) => { document.querySelector(`#drawerBody [data-action="${action}"]`).click(); await pause(400); };
-        await open();
+        const armed = () => !el('setSave').disabled;
+        const press = async (where, action) => { document.querySelector(`${where} [data-action="${action}"]`).click(); await pause(400); };
+        const turn = async () => { el('s-telegram').click(); await pause(700); };
+        const confirmed = async () => { document.querySelector('#dialog [data-confirm]').click(); await pause(700); };
+        await amneziaApp.openSettings();
+        await pause(500);
         const before = await amneziaApp.getJson('/api/settings');
         if (before.secrets.telegram_token || ['token', 'chat', 'events'].some((k) => before.sources[`telegram_${k}`] === 'env')) {
             window.Ui.closeDrawer();
             return { skipped: true };
         }
         const out = {};
-        const shown = (id) => el(id).getClientRects().length > 0;
-        const turn = async () => { el('s-telegram').click(); await pause(900); };
-        const actions = () => [...document.querySelectorAll('#s-telegram-actions button')].map((b) => b.textContent).join();
-        const settings = () => amneziaApp.drawerCtx.collect().settings;
-        out.off = !el('s-telegram').checked && !shown('s-telegram_token') && !shown('s-telegram_events') && !shown('s-telegram-off') && !armed();
-        await turn();
-        out.empty = shown('s-telegram_token') && shown('s-telegram_chat') && shown('s-telegram_events') && !armed()
-            && el('s-telegram_token').type === 'password' && el('s-telegram_token').value === ''
-            && /without a bot token/.test(el('s-telegram-status').textContent) && actions() === 'Test';
-        await press('telegram-test');
-        out.needsToken = /token first/.test(el('s-telegram-test').textContent);
-        await type('s-telegram_chat', 'my chat');
-        out.chatAlone = !armed() && settings().telegram_chat === ''; // no bot without its token
-        await type('s-telegram_token', token);
-        out.badChat = !armed() && /a number/.test(el('checks').textContent);
-        await type('s-telegram_chat', '');
-        out.needsChat = armed() && /Nothing is sent without a chat/.test(el('s-telegram-status').textContent);
-
         const { postJson } = amneziaApp;
         const asked = [];
+        const sent = [];
         let answer = { ok: true, error: null, chats: [{ id: '-100555', name: '<b>Home</b>', type: 'group' }] };
+        // The level the page asked for is what it is told; the server keeps `off`.
+        let level = before.values.telegram_events;
         amneziaApp.postJson = async (url, body, ...rest) => {
-            if (!/telegram-test$/.test(url)) return postJson.call(amneziaApp, url, body, ...rest);
-            asked.push(body);
-            return answer;
-        };
-        await press('telegram-test');
-        out.chats = /<b>Home<\/b>/.test(el('s-telegram-test').textContent) && asked[0].token === token && asked[0].chat === '';
-        await press('telegram-chat');
-        out.picked = el('s-telegram_chat').value === '-100555';
-        answer = { ok: false, error: 'Forbidden: bot was blocked by the user', chats: null };
-        await press('telegram-test');
-        out.refused = /bot was blocked/.test(el('s-telegram-test').textContent) && asked[1].chat === '-100555';
-        answer = { ok: true, error: null, chats: null };
-        await press('telegram-test');
-        out.sent = /Sent/.test(el('s-telegram-test').textContent);
-        delete amneziaApp.postJson;
-
-        // Typed, then switched off: nothing of it is saved.
-        await turn();
-        out.offKeepsOut = !armed() && !shown('s-telegram_token') && !('telegram_token' in settings()) && settings().telegram_chat === '';
-        await turn();
-        out.armed = armed() && settings().telegram_token === token;
-
-        // Saved from the drawer as typed, but for the level: off, so nothing goes out.
-        let sent;
-        amneziaApp.postJson = async (url, body, ...rest) => {
+            if (/telegram-test$/.test(url) && (body.token || body.token === undefined && amneziaApp.settings.secrets.telegram_token)) { asked.push(body); return answer; }
             if (url !== '/api/settings') return postJson.call(amneziaApp, url, body, ...rest);
-            sent = body.settings;
-            return postJson.call(amneziaApp, url, { settings: { ...body.settings, telegram_events: 'off' } }, ...rest);
+            sent.push(body.settings);
+            level = body.settings.telegram_events ?? level;
+            const saved = await postJson.call(amneziaApp, url, { settings: { ...body.settings, telegram_events: 'off' } }, ...rest);
+            saved.values.telegram_events = level;
+            return saved;
         };
-        await save();
-        delete amneziaApp.postJson;
-        out.saves = sent?.telegram_token === token && sent.telegram_chat === '-100555'
-            && sent.telegram_events === (before.values.telegram_events === 'off' ? 'alerts' : before.values.telegram_events);
-        await open();
+        out.off = !el('s-telegram').checked && !el('s-telegram_events') && !el('s-telegram-status');
+        await turn();
+        out.asks = window.Ui.isDialogOpen() && !el('s-telegram').checked && el('s-telegram_token').type === 'password' && el('s-telegram_token').value === ''
+            && document.activeElement === el('s-telegram_token') && !armed() && /without a bot token/.test(el('setChecks').textContent)
+            && !document.querySelector('#dialog [data-action="telegram-remove"]');
+        await press('#dialog', 'telegram-test');
+        out.needsToken = /token first/.test(el('s-telegram-test-typed').textContent);
+        await type('s-telegram_chat', 'my chat');
+        out.badChat = !armed() && /a number/.test(el('setChecks').textContent);
+        await type('s-telegram_chat', '');
+        await type('s-telegram_token', token);
+        out.needsChat = !armed() && /Nothing is sent without a chat/.test(el('setChecks').textContent);
+        await press('#dialog', 'telegram-test');
+        out.chats = /<b>Home<\/b>/.test(el('s-telegram-test-typed').textContent) && asked[0].token === token && asked[0].chat === '';
+        await press('#dialog', 'telegram-chat');
+        await pause(500);
+        out.picked = el('s-telegram_chat').value === '-100555' && armed();
+        answer = { ok: false, error: 'Forbidden: bot was blocked by the user', chats: null };
+        await press('#dialog', 'telegram-test');
+        out.refused = /bot was blocked/.test(el('s-telegram-test-typed').textContent) && asked[1].chat === '-100555';
+        window.Ui.closeDialog();
+        out.cancelled = !el('s-telegram').checked && !sent.length;
+
+        await turn();
+        await type('s-telegram_token', token);
+        await type('s-telegram_chat', '-100555');
+        document.querySelector('#setForm').requestSubmit();
+        await pause(800);
+        out.saves = sent.length === 1 && sent[0].telegram_token === token && sent[0].telegram_chat === '-100555' && !window.Ui.isDialogOpen();
+        out.on = el('s-telegram').checked && el('s-telegram_events').value === 'alerts' && /Sends to -100555/.test(el('s-telegram-status').textContent)
+            && !document.documentElement.outerHTML.includes('smoke_test_token');
         const stored = await amneziaApp.getJson('/api/settings');
         out.stored = stored.secrets.telegram_token === true && stored.values.telegram_chat === '-100555' && !JSON.stringify(stored).includes('smoke_test_token');
-        out.kept = !el('s-telegram').checked && /kept/.test(el('s-telegram-off').textContent) && shown('s-telegram-off') && !armed();
+        answer = { ok: true, error: null, chats: null };
+        await press('#settings-telegram', 'telegram-test');
+        out.rowTest = /Sent/.test(el('s-telegram-test').textContent) && JSON.stringify(asked.at(-1)) === '{}';
+        el('s-telegram_events').value = 'all';
+        el('s-telegram_events').dispatchEvent(new Event('change', { bubbles: true }));
+        await pause(700);
+        out.level = JSON.stringify(sent.at(-1)) === '{"telegram_events":"all"}' && /online and offline/.test(el('settings-telegram').textContent);
         await turn();
-        out.summary = !shown('s-telegram_token') && !shown('s-telegram_chat') && /Sends to -100555 once you save/.test(el('s-telegram-status').textContent)
-            && actions() === 'Test,Change bot' && settings().telegram_events === 'alerts' && !('telegram_token' in settings()) && armed();
-        await press('telegram-change');
-        out.change = shown('s-telegram_token') && el('s-telegram_token').value === '' && el('s-telegram_token').placeholder === 'stored'
-            && document.activeElement === el('s-telegram_token') && el('s-telegram_chat').value === '-100555' && actions() === 'Test,Cancel,Remove bot'
-            && !document.documentElement.outerHTML.includes('smoke_test_token');
+        out.kept = JSON.stringify(sent.at(-1)) === '{"telegram_events":"off"}' && !el('s-telegram').checked && !el('s-telegram-status') && /the bot is kept/.test(el('settings-telegram').textContent);
+        await turn();
+        out.again = JSON.stringify(sent.at(-1)) === '{"telegram_events":"alerts"}' && el('s-telegram').checked && !window.Ui.isDialogOpen();
+        await press('#settings-telegram', 'change-bot');
+        out.change = el('s-telegram_token').value === '' && el('s-telegram_token').placeholder === 'stored' && el('s-telegram_chat').value === '-100555' && !armed();
         await type('s-telegram_chat', '-100777');
-        out.newChat = /Sends to -100777 once you save/.test(el('s-telegram-status').textContent);
-        await press('telegram-cancel');
-        out.cancels = document.activeElement?.textContent === 'Change bot' && !shown('s-telegram_token') && settings().telegram_chat === '-100555';
-        await turn();
-        out.asStored = !armed();
-        await turn();
-        await press('telegram-change');
-        await press('telegram-remove');
-        out.removes = document.activeElement?.textContent === 'Cancel' && /removed when you save/.test(el('s-telegram-status').textContent) && settings().telegram_token === '' && settings().telegram_chat === '' && actions() === 'Test,Cancel'
-            && /removed when you save/.test(el('s-telegram_token').placeholder);
-        await press('telegram-cancel');
-        out.keeps = !('telegram_token' in settings()) && settings().telegram_chat === '-100555' && actions() === 'Test,Change bot';
-        await press('telegram-change');
-        await press('telegram-remove');
-        await turn();
-        out.removedOff = /removed when you save/.test(el('s-telegram-off').textContent) && settings().telegram_token === '' && armed();
-        await save();
+        out.newChat = armed();
+        const saves = sent.length;
+        await press('#dialog', 'telegram-remove');
+        out.removeAsks = /Remove the bot/.test(el('dialog').textContent);
+        window.Ui.closeDialog();
+        await pause(300);
+        out.removeKept = sent.length === saves && !!el('s-telegram-status');
+        await press('#settings-telegram', 'change-bot');
+        await press('#dialog', 'telegram-remove');
+        await confirmed();
         const after = await amneziaApp.getJson('/api/settings');
-        out.removed = after.secrets.telegram_token === false && after.values.telegram_chat === '';
+        out.removed = after.secrets.telegram_token === false && after.values.telegram_chat === '' && !el('s-telegram').checked && !el('s-telegram-status')
+            && document.activeElement === el('s-telegram');
+        delete amneziaApp.postJson;
         await postJson.call(amneziaApp, '/api/settings', { settings: { telegram_events: before.values.telegram_events } });
+        window.Ui.closeDrawer();
         return out;
     });
-    check('Telegram: one switch, Test asks for a token and offers chats, the token never comes back, Change bot, Cancel and Remove bot',
+    check('Telegram: the switch opens the bot\'s dialog, Test offers chats, the token never comes back, off keeps the bot, Remove bot asks',
         telegram.skipped || Object.values(telegram).every(Boolean), telegram);
-    // The same section in the states a demo does not have: GET /api/settings is stubbed. What
-    // the environment pins; a refusal; Test's answer after Cancel; a double click; and ⚙ clicked
-    // twice, which opened a drawer without its state.
+    // The same rows in the states a demo does not have: GET /api/settings is stubbed. What the
+    // environment pins; a refusal; Test's answer after the dialog closed; ⚙ clicked twice.
     const telegramStates = await page.evaluate(async () => {
         const pause = (ms) => new Promise((r) => setTimeout(r, ms));
         const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
-        const shown = (id) => el(id).getClientRects().length > 0;
-        const armed = () => !el('drawerPrimary').disabled;
-        const button = (action) => /** @type {HTMLButtonElement} */ (document.querySelector(`#drawerBody [data-action="telegram-${action}"]`));
-        const actions = () => [...document.querySelectorAll('#s-telegram-actions button')].map((b) => b.textContent).join();
-        const settings = () => amneziaApp.drawerCtx.collect().settings;
-        const line = () => el('s-telegram-status').textContent;
+        const has = (where, action) => /** @type {HTMLButtonElement} */ (document.querySelector(`${where} [data-action="${action}"]`));
+        const row = (action) => has('#settings-telegram', action);
+        const line = () => el('s-telegram-status')?.textContent || '';
         const { getJson, postJson } = amneziaApp;
         const real = await getJson.call(amneziaApp, '/api/settings');
         const open = async ({ stored = true, chat = '-100555', events = 'alerts', pinned = [], status = {} }) => {
@@ -1822,92 +1859,65 @@ function check(label, condition, detail) {
             delete amneziaApp.getJson;
         };
         const out = {};
-
         await open({ events: 'off', pinned: ['events'] });
-        out.pinnedOff = el('s-telegram').disabled && !shown('s-telegram-on') && /kept/.test(el('s-telegram-off').textContent) && !!button('remove');
-        button('remove').click();
-        await pause(900);
-        out.pinnedOffRemoves = armed() && settings().telegram_token === '' && !('telegram_events' in settings())
-            && /removed when you save/.test(el('s-telegram-off').textContent) && !!button('cancel') && !button('remove');
-        button('cancel').click();
-        await pause(900);
-        out.pinnedOffKeeps = !armed() && !!button('remove');
+        out.pinnedOff = el('s-telegram').disabled && !el('s-telegram').checked && !el('s-telegram_events') && /kept/.test(line()) && !row('telegram-test');
+        row('change-bot').click();
+        out.pinnedOffRemoves = !!has('#dialog', 'telegram-remove');
+        window.Ui.closeDialog();
         await open({ pinned: ['token', 'chat'] });
-        out.pinnedBot = actions() === 'Test' && /TELEGRAM_TOKEN, TELEGRAM_CHAT/.test(el('s-telegram-on').textContent) && /Sends to -100555/.test(line());
+        out.pinnedBot = !!row('telegram-test') && !row('change-bot') && /TELEGRAM_TOKEN, TELEGRAM_CHAT/.test(el('settings-telegram').textContent) && /Sends to -100555/.test(line());
         await open({ pinned: ['token'] });
-        button('change').click();
-        out.pinnedToken = el('s-telegram_token').disabled && document.activeElement === el('s-telegram_chat') && actions() === 'Test,Cancel';
+        row('change-bot').click();
+        out.pinnedToken = el('s-telegram_token').disabled && document.activeElement === el('s-telegram_chat') && !has('#dialog', 'telegram-remove');
+        window.Ui.closeDialog();
         await open({ stored: false, chat: '-100555', pinned: ['chat'] });
-        out.pinnedChatAlone = !el('s-telegram').checked && !shown('s-telegram-off');
+        out.pinnedChatAlone = !el('s-telegram').checked && !line();
         await open({ stored: false, chat: '', pinned: ['events'] });
-        out.pinnedLevelAlone = el('s-telegram').checked && el('s-telegram').disabled && shown('s-telegram_token');
-
-        const refused = { last_error: 'Forbidden: bot was blocked by the user', last_error_at: Date.now() / 1000, stopped: true };
-        await open({ status: refused });
+        out.pinnedLevelAlone = el('s-telegram').checked && el('s-telegram').disabled && /No bot yet/.test(line()) && !!row('change-bot');
+        await open({ status: { last_error: 'Forbidden: bot was blocked by the user', last_error_at: Date.now() / 1000, stopped: true } });
         out.refused = /Failed .*bot was blocked by the user\. Nothing more is sent/.test(line());
-        await open({ events: 'off', status: refused });
-        el('s-telegram').click();
-        out.refusedThenOn = /Sends to -100555 once you save/.test(line());
+        await open({ status: { last_sent: Date.now() / 1000 - 300 } });
+        out.sentAgo = /Sends to -100555 · last message 5 min ago$/.test(line());
 
-        let answer;
-        let asked = 0;
-        amneziaApp.postJson = (url, ...rest) => {
-            if (!/telegram-test$/.test(url)) return postJson.call(amneziaApp, url, ...rest);
-            asked += 1;
-            return new Promise((r) => { answer = r; });
-        };
-        await open({});
-        button('change').click();
-        el('s-telegram_chat').value = '';
-        button('test').click();
-        button('cancel').click();
-        const waits = button('test').disabled;
-        button('test').click();
-        answer({ ok: true, error: null, chats: [{ id: '-100999', name: 'Late', type: 'group' }] });
-        await pause(900);
-        out.late = waits && asked === 1 && !shown('s-telegram-test') && !button('chat') && !button('test').disabled
-            && settings().telegram_chat === '-100555' && !armed();
+        // An answer to a Test from a dialog that is gone is shown nowhere.
+        let reply;
+        amneziaApp.postJson = (url, ...rest) => (/telegram-test$/.test(url) ? new Promise((r) => { reply = r; }) : postJson.call(amneziaApp, url, ...rest));
+        row('change-bot').click();
+        has('#dialog', 'telegram-test').click();
+        window.Ui.closeDialog();
+        row('change-bot').click();
+        reply({ ok: true, error: null, chats: [{ id: '-100999', name: 'Late', type: 'group' }] });
+        await pause(300);
+        out.late = !has('#dialog', 'telegram-chat') && !has('#dialog', 'telegram-test').disabled && el('s-telegram_chat').value === '-100555';
+        window.Ui.closeDialog();
         delete amneziaApp.postJson;
 
-        const twice = (action) => {
-            const { x, y, width, height } = button(action).getBoundingClientRect();
-            [1, 2].forEach((detail) => document.elementFromPoint(x + width / 2, y + height / 2)
-                ?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })));
-        };
-        button('change').scrollIntoView({ block: 'center' });
-        twice('change');
-        out.changeTwice = shown('s-telegram_token') && actions() === 'Test,Cancel,Remove bot';
-        button('remove').scrollIntoView({ block: 'center' });
-        twice('remove');
-        out.removeTwice = settings().telegram_token === '' && actions() === 'Test,Cancel';
-        window.Ui.closeDrawer();
-
         await Promise.all([amneziaApp.openSettings(), amneziaApp.openSettings()]);
-        await pause(900);
-        const geoip = el('s-geoip');
-        const before = armed();
-        geoip.click();
-        await pause(900);
-        out.settingsTwice = !before && armed() && !shown('s-telegram-on') && el('s-iptables').childElementCount > 0;
+        await pause(700);
+        out.settingsTwice = window.Ui.isDrawerOpen() && !el('s-telegram').checked && el('s-iptables').childElementCount > 0 && document.querySelectorAll('#settings-access').length === 1;
         window.Ui.closeDrawer();
         return out;
     });
-    check('Telegram: what the environment pins, a refusal, a late answer, double clicks, and ⚙ clicked twice',
+    check('Telegram: what the environment pins, a refusal, a late answer, and ⚙ clicked twice',
         Object.values(telegramStates).every(Boolean), telegramStates);
-    // GeoIP provider (2.9): a line says how its source has done, and Test asks the URL as
-    // typed, unsaved (the demo answers from its table; a container asks the real one).
+    // GeoIP provider (2.9): its row says how the source has done; the dialog's Test asks the URL
+    // as typed, unsaved (the demo answers from its table; a container asks the real one). With the
+    // lookups off there is no provider's row, and the IP checks stay.
     const geoipTest = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         await amneziaApp.openSettings();
-        await new Promise((r) => setTimeout(r, 600));
-        const status = document.getElementById('s-geoip-status');
-        const field = document.getElementById('s-geoip_provider');
-        const button = document.querySelector('#drawerBody [data-action="geoip-test"]');
+        await wait(500);
+        const button = () => document.getElementById('s-geoip_provider-change');
+        const box = () => /** @type {HTMLInputElement} */ (document.getElementById('s-geoip'));
+        if (!button()) return box().checked ? 'no provider row' : 'answered in (off)';
+        if (!/ · /.test(document.getElementById('settings-privacy').textContent)) return 'the row does not say how it has done';
+        button().click();
+        const field = /** @type {HTMLInputElement} */ (document.getElementById('s-geoip_provider'));
         const line = document.getElementById('s-geoip-test');
-        if (!status || !/ipapi\.co|\./.test(status.textContent)) return `no status line: ${status?.textContent}`;
-        if (!field || !button || !line) return 'no field, Test button or result line';
+        if (!/ipapi\.co|\./.test(document.getElementById('s-geoip-status').textContent)) return 'no status line';
         const test = async () => {
-            button.click();
-            for (let i = 0; i < 80 && (line.hidden || /Asking/.test(line.textContent)); i += 1) await new Promise((r) => setTimeout(r, 100));
+            /** @type {HTMLElement} */ (document.querySelector('#dialog [data-action="geoip-test"]')).click();
+            for (let i = 0; i < 80 && (line.hidden || /Asking/.test(line.textContent)); i += 1) await wait(100);
             return line.textContent;
         };
         if (!field.disabled) {
@@ -1918,65 +1928,67 @@ function check(label, condition, detail) {
             if (!/https:\/\//.test(refused)) return `an http URL was not refused: ${refused}`;
         }
         const answer = await test();
+        window.Ui.closeDialog();
+        if (!box().disabled) {
+            box().click();
+            await wait(700);
+            const off = !button() && !(/** @type {HTMLInputElement} */ (document.getElementById('s-ip_check')).disabled);
+            box().click();
+            await wait(700);
+            if (!off || !button()) return `off left the provider's row, or on did not bring it back: ${off}`;
+        }
         window.Ui.closeDrawer();
         return answer;
     });
-    check('GeoIP: the line under the provider, and Test refusing an http URL and asking the typed one',
+    check('GeoIP: the provider\'s row, Test refusing an http URL and asking the typed one, and no row with the lookups off',
         /answered in|gave no place/.test(geoipTest), geoipTest);
-    // With the lookups off, the provider's field and Test are too; on again, they are back
-    // and the form has nothing to save.
-    const lookups = await page.evaluate(async () => {
+    // How often the IPs are checked (2.13): one list, and the page follows it.
+    const ipCheck = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         await amneziaApp.openSettings();
         await wait(500);
-        const box = document.getElementById('s-geoip');
-        const field = document.getElementById('s-geoip_provider');
-        const button = document.querySelector('#drawerBody [data-action="geoip-test"]');
-        const list = document.getElementById('s-ip_check');
-        const state = () => `${field.disabled}/${button.disabled}/${list.disabled}`;
-        const seen = { pinned: box.disabled || !box.checked || field.disabled, on: state() };
+        const list = () => /** @type {HTMLSelectElement} */ (document.getElementById('s-ip_check'));
+        const seen = { was: list().value, options: [...list().options].map((o) => o.value).join(), pinned: list().disabled };
+        const choose = async (value) => { list().value = value; list().dispatchEvent(new Event('change', { bubbles: true })); await wait(900); };
         if (!seen.pinned) {
-            box.click();
-            seen.off = state();
-            await wait(900);
-            box.click();
-            seen.again = state();
-            await wait(900);
-            seen.save = document.getElementById('drawerPrimary').disabled;
+            await choose('1h');
+            seen.hour = amneziaApp.ipCheckSeconds;
+            await choose(seen.was);
+            seen.back = (await amneziaApp.getJson('/api/settings')).values.ip_check;
         }
         window.Ui.closeDrawer();
-        await wait(300);
         return seen;
     });
-    check('⚙ with the GeoIP lookups off the provider and Test are off too, the IP checks not', lookups.pinned
-        || (lookups.on === 'false/false/false' && lookups.off === 'true/true/false' && lookups.again === lookups.on && lookups.save), lookups);
-
-    // How often the IPs are checked (2.13): one list, saved, and the page follows it.
-    const ipCheck = await page.evaluate(async () => {
+    check('⚙ how often the IPs are checked: one list, and the page follows', ipCheck.options === 'off,15m,30m,1h,6h,12h,1d'
+        && (ipCheck.pinned || (ipCheck.hour === 3600 && ipCheck.back === ipCheck.was)), ipCheck);
+    // Firewall rules: a line a server; Show opens its rules and Reload keeps them open; a
+    // server whose count is wrong is open by itself.
+    const rules = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-        const choose = async (value) => {
-            await amneziaApp.openSettings();
-            await wait(500);
-            const list = document.getElementById('s-ip_check');
-            const seen = { was: list.value, options: [...list.options].map((o) => o.value).join(), pinned: list.disabled };
-            if (value && !list.disabled) {
-                list.value = value;
-                list.dispatchEvent(new Event('change', { bubbles: true }));
-                await wait(900);
-                document.getElementById('drawerPrimary').click();
-                await wait(900);
-            }
-            window.Ui.closeDrawer();
-            await wait(200);
-            return seen;
+        const { getJson } = amneziaApp;
+        const [first, second] = amneziaApp.lastServers;
+        amneziaApp.getJson = async (url, ...rest) => {
+            const s = amneziaApp.lastServers.find((x) => url.includes(`iptables-test?server_id=${encodeURIComponent(x.id)}`));
+            return s ? { interface: s.interface, running: true, rules: ['-A FORWARD -m comment --comment "awg:x" -j ACCEPT'], expected: s === second ? 5 : 1, errors: [] } : getJson.call(amneziaApp, url, ...rest);
         };
-        const first = await choose('1h');
-        const hour = amneziaApp.ipCheckSeconds;
-        const second = await choose(first.was);
-        return { ...first, hour, kept: second.was, back: (await amneziaApp.getJson('/api/settings')).values.ip_check };
+        await amneziaApp.openSettings();
+        await wait(500);
+        const button = (s) => document.querySelector(`[aria-controls="rules-of-${s.id}"]`);
+        const shown = (s) => !document.getElementById(`rules-of-${s.id}`).hidden;
+        const seen = { folded: !shown(first) && button(first).textContent === 'Show', wrong: !second || (shown(second) && /1 of 5 rules/.test(document.getElementById('s-iptables').textContent)) };
+        button(first).click();
+        seen.show = shown(first) && button(first).textContent === 'Hide' && /-j ACCEPT/.test(document.getElementById(`rules-of-${first.id}`).textContent)
+            && !/awg:x/.test(document.getElementById(`rules-of-${first.id}`).textContent);
+        document.querySelector('[data-action="iptables-check"]').click();
+        await wait(400);
+        seen.reload = shown(first);
+        button(first).click();
+        seen.hide = !shown(first);
+        delete amneziaApp.getJson;
+        window.Ui.closeDrawer();
+        return seen;
     });
-    check('⚙ how often the IPs are checked: one list, saved, and the page follows', ipCheck.options === 'off,15m,30m,1h,6h,12h,1d'
-        && (ipCheck.pinned || (ipCheck.hour === 3600 && ipCheck.kept === '1h' && ipCheck.back === ipCheck.was)), ipCheck);
+    check('⚙ firewall rules: a line a server, Show and Hide, kept by Reload, a wrong count open by itself', Object.values(rules).every(Boolean), rules);
     // With NGINX_PASSWORD set (the container command in CLAUDE.md) there is nothing to
     // type into: the field must be read-only instead.
     const passwordPinned = await page.evaluate(async () => (await amneziaApp.getJson('/api/settings')).access.password_source === 'env');

@@ -56,14 +56,61 @@
             focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200
             dark:bg-[#111827] dark:border-[#3b4a60] dark:text-[#e5e7eb] dark:placeholder-[#98a6ba] dark:focus:ring-[#4c1d95];
     }
-    .field-area { @apply h-auto py-1.5 font-mono text-xs leading-5; }
+    .field-area { @apply h-auto py-1 font-mono leading-5; }
+    /* A list's arrow, drawn alike in every browser and set in from the edge as the text is. */
+    select.field {
+        @apply appearance-none pr-7 bg-no-repeat;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234b5563' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+        background-position: right 9px center;
+        background-size: 13px;
+    }
+    .dark select.field { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a6ba' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+    .field[type="number"] { appearance: textfield; }
+    .field[type="number"]::-webkit-inner-spin-button { display: none; }
     /* A field that cannot change here (pinned by an environment variable, or nothing to
        change): dashed and muted, so it does not read as an empty input. */
     .field:disabled {
         @apply cursor-not-allowed border-dashed border-gray-400 bg-gray-200 text-gray-600
             dark:border-[#475569] dark:bg-[#1f2937] dark:text-[#98a6ba];
     }
-    .label { @apply block mb-1 text-xs font-medium text-gray-900 dark:text-[#e5e7eb]; }
+    .label { @apply block mb-1 text-[13px] leading-[18px] font-medium text-gray-900 dark:text-[#e5e7eb]; }
+    /* A form's field (FormUi.formField): one box with its name inside, regular and quiet, then the value,
+       a little stronger, then a unit. The three stand on one line of text whatever their fonts, so every
+       box in a drawer starts and ends on the same edges. 13 px for names and values, 12 px for hints. */
+    .field-box {
+        @apply flex items-baseline w-full min-h-[30px] rounded-md border border-gray-500 bg-white
+            focus-within:border-purple-500 focus-within:ring-2 focus-within:ring-purple-200
+            dark:bg-[#111827] dark:border-[#3b4a60] dark:focus-within:ring-[#4c1d95];
+    }
+    .field-box > .label { @apply flex-none mb-0 pl-2.5 font-normal whitespace-nowrap cursor-text text-gray-500 dark:text-[#8b9ab0]; }
+    .field-box > .field { @apply flex-1 min-w-0 h-7 pl-2 border-0 bg-transparent font-medium focus:ring-0 dark:bg-transparent; }
+    .field-box > .field:placeholder-shown { @apply font-normal; }
+    .field-box > .field::placeholder { @apply text-gray-400 dark:text-[#64748b]; }
+    .field-box > .field-unit { @apply flex-none pr-2.5 text-xs text-gray-700 dark:text-[#bac5d4]; }
+    /* A textarea gives no baseline to line up with (the browsers differ), so its name stands on a strut
+       of the value's own font and line. */
+    .field-box:has(> .field-area) { @apply items-start; }
+    .field-box > .field-area { @apply h-auto; }
+    .field-box:has(> .field-area) > .label { @apply pt-1 leading-[0]; }
+    .field-box:has(> .field-area) > .label::before { content: "\200b"; @apply font-mono text-[13px] leading-5; }
+    /* On a phone a long value takes the line under its name. */
+    @media (max-width: 639px) {
+        .field-box-long { @apply flex-wrap; }
+        .field-box-long > .label { @apply basis-full pt-1; }
+        .field-box-long > .field { @apply pl-2.5; }
+    }
+    .field-box:has(> .field:disabled) { @apply border-dashed border-gray-400 bg-gray-200 dark:border-[#475569] dark:bg-[#1f2937]; }
+    /* Changed and not saved yet, in Save's own colour (FormUi.markChanged): the box, or the name of a
+       switch that waits for Save. */
+    .field-box.is-changed, .field.is-changed { @apply border-purple-600 bg-purple-100 dark:border-[#a78bfa] dark:bg-[#33285a]; }
+    .field-box.is-changed > .label { @apply text-gray-600 dark:text-[#bac5d4]; }
+    .is-changed .row-name, summary.is-changed { @apply text-purple-700 dark:text-[#d8b4fe]; }
+    /* A setting's name, on a row or over a group. */
+    .row-name { @apply text-[13px] leading-[18px] font-medium text-gray-900 dark:text-[#e5e7eb]; }
+    /* Shown here, changed elsewhere (what a client takes from its server): a grey edge and quiet text. */
+    .read-only { @apply rounded-[3px] border-l-[3px] border-gray-400 bg-gray-100 px-3 py-[7px] text-xs leading-[18px] text-gray-600
+        dark:border-[#64748b] dark:bg-[#232e3f] dark:text-[#98a6ba]; }
+    .drawer-body .btn { @apply px-[9px]; }
     /* The title of a disabled field (the label comes right before it) is muted too. */
     .label:has(+ .field:disabled) { @apply text-gray-500 dark:text-[#7b8aa1]; }
     .hint { @apply mt-1 text-xs text-gray-700 dark:text-[#bac5d4]; }

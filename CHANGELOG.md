@@ -14,6 +14,20 @@
 - The graph has a tip with the last hour's peak and average.
 - A tip over the totals no longer closes at each update.
 
+### Panel settings
+- **⚙ is half as long**: a row per setting, with its state or what it does in a few words. The rest is
+  in the row's tip or in the dialog that changes it.
+- **There is no Save.** A switch or a list applies at once and goes back if the panel refuses it. The
+  trusted proxies, the GeoIP provider and the Telegram bot have a dialog each, with their own Save.
+- **Telegram**: switching it on without a bot opens the bot's dialog, and it is on once that is saved.
+  **Change** replaces the bot or removes it.
+- **Firewall rules** are a line per server with its count, and Show opens them. A server whose count is
+  wrong opens by itself.
+
+### Fields
+- **Every field is one box with its name inside**, so the boxes of a form line up. Names, values and
+  buttons have one size, and what a machine reads is in the fixed-width font.
+
 ## Version 2.14.2 (2026-12-25)
 
 - **"new version, reload"** beside the build label, when the panel runs another build than the

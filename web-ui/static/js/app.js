@@ -59,6 +59,13 @@ class AmneziaApp {
         this.geo = new Map();
         this.geoPending = new Set();
         this.currentPublicIp = '';
+        // ⚙: the last answer of /api/settings, the values being saved ({key: value}), and the
+        // saves in turn (forms.js, openSettings).
+        /** @type {any} */
+        this.settings = null;
+        this.settingsWaiting = new Map();
+        /** @type {Promise<any>} */
+        this.settingsQueue = Promise.resolve();
         this.currentPublicIpCountryCode = '';
         this.init();
     }
@@ -259,12 +266,15 @@ class AmneziaApp {
             'open-activity': () => this.showActivity(),
             'server-activity': (el) => this.showActivity(el.dataset.server),
             'iptables-check': () => this.checkIptables(),
+            'toggle-rules': (el) => this.toggleRules(el),
+            'change-proxies': () => this.openProxiesDialog(),
+            'change-geoip': () => this.openGeoipDialog(),
+            'change-bot': () => this.openBotDialog(),
+            'toggle-telegram': (el) => this.toggleTelegram(el),
             'geoip-test': (el) => this.testGeoipProvider(el),
             'telegram-test': (el) => this.testTelegram(el),
             'telegram-chat': (el) => this.pickTelegramChat(el),
-            'telegram-change': (_, event) => this.editTelegram('change', event),
-            'telegram-remove': (_, event) => this.editTelegram('remove', event),
-            'telegram-cancel': (_, event) => this.editTelegram('cancel', event),
+            'telegram-remove': () => this.removeTelegramBot(),
         };
         const run = (event) => {
             const el = event.target.closest('[data-action]');

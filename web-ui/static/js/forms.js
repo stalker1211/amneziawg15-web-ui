@@ -12,57 +12,70 @@
 // (the prefix toggleProtocolFields works with), s-* settings, c-* client.
 class FormUi {
     // --- markup helpers -----------------------------------------------------------
+    // A field: one box (.field-box) with its name inside, then the value and, if given, a
+    // unit; the hint under it. `long`: on a phone the value takes the line under its name.
     /** @this {AmneziaApp} */
-    formField(id, label, value, { type = 'text', hint = '', cls = '', mono = false, placeholder = '', attrs = '' } = {}) {
+    formField(id, label, value, { type = 'text', hint = '', cls = '', mono = false, placeholder = '', attrs = '', unit = '', long = false } = {}) {
         const safe = (v) => this.escapeHtml(v ?? '');
+        return this.fieldBox(id, label,
+            `<input id="${id}" type="${type}" class="field ${mono ? 'font-mono' : ''}" value="${safe(value)}" placeholder="${safe(placeholder)}" ${attrs}>`,
+            { hint, cls, unit, long });
+    }
+
+    // The box itself, for any control: an input, a list, a textarea.
+    /** @this {AmneziaApp} */
+    fieldBox(id, label, control, { hint = '', cls = '', unit = '', long = false } = {}) {
         return `
             <div class="${cls}">
-                <label class="label" for="${id}">${label}</label>
-                <input id="${id}" type="${type}" class="field ${mono ? 'font-mono' : ''}" value="${safe(value)}" placeholder="${safe(placeholder)}" ${attrs}>
+                <span class="field-box${long ? ' field-box-long' : ''}"><label class="label" for="${id}">${label}</label>${control}${unit ? `<span class="field-unit">${unit}</span>` : ''}</span>
                 ${hint ? `<p class="hint">${hint}</p>` : ''}
             </div>`;
+    }
+
+    // A row: a name, its lines, one control at the end. `forId` makes the name that control's
+    // label. With `whole` the row itself is the label (a switch's): a tap anywhere on it
+    // counts, so a title on its lines would show no tip to a finger.
+    /** @this {AmneziaApp} */
+    formRow(name, lines, control, { forId = '', whole = false, cls = '' } = {}) {
+        const tag = whole ? 'label' : 'div';
+        const title = forId && !whole ? `<label class="row-name block" for="${forId}">${name}</label>` : `<span class="row-name block">${name}</span>`;
+        return `
+            <${tag} class="flex items-center justify-between gap-4 py-[3px] ${cls}"${whole && forId ? ` for="${forId}"` : ''}>
+                <span class="min-w-0">${title}${[].concat(lines).filter(Boolean).join('')}</span>
+                <span class="flex flex-none items-center gap-2">${control}</span>
+            </${tag}>`;
+    }
+
+    // A line under a row's name, in a tone of toneClass; `title` is its tip.
+    /** @this {AmneziaApp} */
+    rowLine(html, { tone = '', title = '', id = '' } = {}) {
+        return `<span class="block text-xs ${this.toneClass(tone)}"${id ? ` id="${id}"` : ''}${title ? ` title="${this.escapeHtml(title)}"` : ''}>${html}</span>`;
     }
 
     /** @this {AmneziaApp} */
     formSwitch(id, title, description, checked, disabled = false, attrs = '') {
-        return `
-            <label class="flex items-start justify-between gap-4 py-1.5 ${disabled ? 'opacity-60' : 'cursor-pointer'}" for="${id}">
-                <span>
-                    <span class="block text-sm font-medium text-gray-900 dark:text-[#e5e7eb]">${title}</span>
-                    <span class="block text-xs text-gray-700 dark:text-[#bac5d4]">${description}</span>
-                </span>
-                <span class="switch mt-0.5"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} ${attrs}><span class="track"></span></span>
-            </label>`;
+        return this.formRow(title, this.rowLine(description),
+            `<span class="switch"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} ${attrs}><span class="track"></span></span>`,
+            { forId: id, whole: true, cls: disabled ? 'opacity-60' : 'cursor-pointer' });
+    }
+
+    // A list as a field (formSelect) or alone, for a row (selectHtml).
+    /** @this {AmneziaApp} */
+    selectHtml(id, options, selected, { disabled = false, cls = '', attrs = '' } = {}) {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        return `<select id="${id}" class="field ${cls}" ${disabled ? 'disabled' : ''} ${attrs}>${options.map(([value, text]) =>
+            `<option value="${safe(value)}"${String(value) === String(selected) ? ' selected' : ''}>${safe(text)}</option>`).join('')}</select>`;
     }
 
     /** @this {AmneziaApp} */
-    formSelect(id, label, options, selected, { hint = '', disabled = false, inline = false } = {}) {
-        const safe = (v) => this.escapeHtml(v ?? '');
-        const list = `<select id="${id}" class="field${inline ? ' w-auto flex-none' : ''}" ${disabled ? 'disabled' : ''}>${options.map(([value, text]) =>
-            `<option value="${safe(value)}"${String(value) === String(selected) ? ' selected' : ''}>${safe(text)}</option>`).join('')}</select>`;
-        // `inline`: a row as a switch's (formSwitch), the list in the switch's place, the
-        // hint under both.
-        if (inline) {
-            return `
-            <div class="py-1.5">
-                <div class="flex items-center justify-between gap-3">
-                    <label class="text-sm font-medium text-gray-900 dark:text-[#e5e7eb]" for="${id}">${label}</label>${list}
-                </div>
-                ${hint ? `<p class="hint">${hint}</p>` : ''}
-            </div>`;
-        }
-        return `
-            <div>
-                <label class="label" for="${id}">${label}</label>
-                ${list}
-                ${hint ? `<p class="hint">${hint}</p>` : ''}
-            </div>`;
+    formSelect(id, label, options, selected, { hint = '', cls = '', disabled = false } = {}) {
+        return this.fieldBox(id, label, this.selectHtml(id, options, selected, { disabled }), { hint, cls });
     }
 
     /** @this {AmneziaApp} */
     formSection(title, inner, extra = '') {
         return `
-            <section class="flex flex-col gap-3">
+            <section class="flex flex-col gap-2">
                 <div class="flex items-center justify-between gap-3"><h3 class="section-title">${title}</h3>${extra}</div>
                 ${inner}
             </section>`;
@@ -85,8 +98,8 @@ class FormUi {
             ${first}
             <p id="restLine" class="text-xs text-gray-700 dark:text-[#bac5d4]"></p>
             <details id="advanced" class="help text-sm text-gray-900 dark:text-[#e5e7eb]">
-                <summary class="font-medium">Advanced</summary>
-                <div class="mt-4 flex flex-col gap-6">${rest}</div>
+                <summary class="row-name">Advanced</summary>
+                <div class="mt-2.5 flex flex-col gap-4">${rest}</div>
             </details>`;
     }
 
@@ -131,18 +144,14 @@ class FormUi {
         ].filter(Boolean);
         return `
             <details class="help text-xs text-gray-900 dark:text-[#e5e7eb]">
-                <summary class="font-medium">What these values do</summary>
+                <summary class="row-name">What these values do</summary>
                 <div class="mt-2 flex flex-col gap-1 leading-5">${lines.map((l) => `<p>${this.escapeHtml(l)}</p>`).join('')}</div>
             </details>`;
     }
 
     /** @this {AmneziaApp} */
     protocolFieldHtml(protocol) {
-        return `
-            <div>
-                <label class="label" for="t-protocol">Protocol</label>
-                <select id="t-protocol" class="field">${window.Protocols.optionsHtml(protocol)}</select>
-            </div>`;
+        return this.fieldBox('t-protocol', 'Protocol', `<select id="t-protocol" class="field">${window.Protocols.optionsHtml(protocol)}</select>`);
     }
 
     /** @this {AmneziaApp} */
@@ -150,14 +159,14 @@ class FormUi {
         const num = (k) => this.formField(`t-${k}`, k, t[k] ?? '', { type: 'number', mono: true, attrs: 'min="0" inputmode="numeric"' });
         return `
             <div id="t-Description"></div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${num('S1')}${num('S2')}${num('S3')}${num('S4')}</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-2">${num('S1')}${num('S2')}${num('S3')}${num('S4')}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2">
                 ${['H1', 'H2', 'H3', 'H4'].map((k) => this.formField(`t-${k}`, k, t[k] ?? '', { mono: true })).join('')}
             </div>
             <div id="t-HeaderProtectionKeyRow">
-                <label class="label" for="t-HeaderProtectionKey">Header protection key <span class="font-normal text-gray-600 dark:text-[#98a6ba]">optional</span></label>
+                <label class="label" for="t-HeaderProtectionKey">Header protection key <span class="text-xs font-normal text-gray-600 dark:text-[#98a6ba]">optional</span></label>
                 <div class="flex gap-2">
-                    <input id="t-HeaderProtectionKey" class="field font-mono text-xs" value="${this.escapeHtml(t.HeaderProtectionKey || '')}" placeholder="empty: header protection off">
+                    <input id="t-HeaderProtectionKey" class="field font-mono" value="${this.escapeHtml(t.HeaderProtectionKey || '')}" placeholder="empty: header protection off">
                     <button type="button" class="btn btn-secondary" data-action="generate-key">Generate</button>
                 </div>
                 <p class="hint">Encrypts packet headers. Needs S1-S4 each 12 or more; written into every client config.</p>
@@ -409,6 +418,10 @@ class FormUi {
         };
         body.addEventListener('input', onEdit);
         body.addEventListener('change', onEdit);
+        body.addEventListener('change', (e) => {
+            const el = /** @type {HTMLInputElement} */ (e.target);
+            if (el.dataset.setting) this.saveSetting(el); // ⚙: no form, no Save
+        });
         // A folded textarea has no height to measure: size it when its section opens
         // (toggle does not bubble, hence the capture).
         body.addEventListener('toggle', (e) => {
@@ -988,319 +1001,403 @@ class FormUi {
     }
 
     // --- panel settings (⚙ in the header) -------------------------------------------------
-    // GET /api/settings, checked through /api/validate, saved by POST /api/settings. A
-    // field whose environment variable is set is read-only ("set by LOG_LEVEL").
+    // Rows: a setting's name, a short line with its state or what it does, one control, and
+    // no Save. A switch or a list sends its own key when it changes (saveSetting); what is
+    // typed has a dialog over the drawer with its own Save (settingDialog). Each section is
+    // drawn on its own from `this.settings`, the last answer of /api/settings, so a save
+    // redraws only its section. A setting whose environment variable is set is read-only.
     /** @this {AmneziaApp} */
     async openSettings() {
-        let data;
         try {
-            data = await this.getJson('/api/settings');
+            this.settings = await this.getJson('/api/settings');
         } catch (error) {
             this.showTempMessage(`Could not load the settings: ${error.message}`, 'error');
             return;
         }
-        const values = data.values;
-        const access = data.access;
-        const banner = document.getElementById('passwordBanner');
-        if (banner) banner.hidden = !access.password_is_default;
-        this.renderAttention();
-        const safe = (v) => this.escapeHtml(v ?? '');
-        const pinned = (k) => data.sources[k] === 'env';
-        const hint = (k, text = '') => (pinned(k) ? this.pinnedHint(data.env[k]) : text);
-        const toggle = (k, title, text) => this.formSwitch(`s-${k}`, title, hint(k, text), values[k], pinned(k));
-        const choose = (k, label, options, text, inline = false) => this.formSelect(`s-${k}`, label, options, values[k], { hint: hint(k, text), disabled: pinned(k), inline });
-        const userPinned = access.user_source === 'env';
-        const passwordPinned = access.password_source === 'env';
-        const row = (k, v) => `<dt class="text-gray-700 dark:text-[#bac5d4]">${k}</dt><dd class="font-mono text-xs text-gray-900 dark:text-[#e5e7eb] min-w-0 break-all">${safe(v || '—')}</dd>`;
-        const geoipStatus = this.geoipStatusMessage(data.geoip_status, values.geoip);
-
-        const collectSettings = () => {
-            const out = {};
-            Object.keys(values).forEach((k) => {
-                const el = this.control(`s-${k}`);
-                if (!el || el.disabled) return;
-                out[k] = el.type === 'checkbox' ? el.checked : (el.type === 'number' ? this.numberOrText(el.id) : el.value.trim());
-            });
-            this.collectTelegram(out);
-            return out;
-        };
-        // The sign-ins are not part of this form: their own dialogs change them
-        // (openPasswordDialog, toggleMonitor).
-        const ctx = {
-            snapshot: null,
-            saveLabel: 'Save settings',
-            telegram: this.telegramState(data),
-            mount: () => this.paintTelegram(),
-            collect: () => ({ settings: collectSettings() }),
-            validateBody: () => ({ settings: collectSettings() }),
-            localErrors: () => [],
-            submit: async () => {
-                const saved = await this.postJson('/api/settings', { settings: collectSettings() });
-                window.Ui.closeDrawer();
-                this.applySettings(saved);
-                this.showTempMessage(saved.changed.length ? 'Settings saved' : 'Nothing changed', 'success');
-                if (saved.changed.includes('geoip_provider') && saved.values.geoip_provider) this.toastGeoipTest(saved.values.geoip_provider);
-                if (saved.restart_needed) await this.offerDaemonRestart(saved.restart_needed);
-            },
-        };
-
-        this.openFormDrawer({
+        this.showPasswordBanner();
+        window.Ui.openDrawer({
             title: 'Panel settings',
-            sub: 'Stored with the servers; a field set by an environment variable is read-only.',
-            body: `
-                ${this.formSection('Access', `
-                    ${access.password_is_default ? this.formCallout(passwordPinned
-                        ? 'The password is still <span class="font-mono">changeme</span>, and <span class="font-mono">NGINX_PASSWORD</span> sets it. '
-                            + 'Give the variable a new value and restart the container, or remove it, restart, and change the password here.'
-                        : 'This panel still signs in with the default password <span class="font-mono">changeme</span>. Change it with Change password.') : ''}
-                    <div class="flex flex-wrap items-end justify-between gap-3">
-                        <div class="min-w-0">
-                            <span class="label">User name</span>
-                            <span id="s-user-name" class="block font-mono text-sm text-gray-900 dark:text-[#e5e7eb] break-all">${safe(access.user)}</span>
-                        </div>
-                        <button type="button" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>
-                    </div>
-                    ${!access.editable ? '<p class="hint">Nothing to change here: the user name and the password are set by environment variables.</p>'
-                        : userPinned ? `<p class="hint">${this.pinnedHint('NGINX_USER')}</p>`
-                        : passwordPinned ? `<p class="hint">${this.pinnedHint('NGINX_PASSWORD')}</p>` : ''}
-                    <div id="s-monitor-box">${this.monitorHtml(access.monitor)}</div>
-                    ${this.formField('s-trusted_proxies', 'Trusted proxies', values.trusted_proxies, { mono: true,
-                        placeholder: 'none', attrs: `spellcheck="false" autocomplete="off" ${pinned('trusted_proxies') ? 'disabled' : ''}`,
-                        hint: hint('trusted_proxies', 'Reverse proxies in front of the panel, IPs or CIDRs separated by commas. Their X-Forwarded-For names the client, '
-                            + 'so the logs and failed sign-ins show who connected, not the proxy.') })}`)}
-                ${this.formSection('Logging', `
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        ${choose('awg_log_level', 'AWG daemon', [['off', 'Off'], ['error', 'Errors only'], ['debug', 'Debug']],
-                            'Debug adds every handshake and "unknown type" packets: the trace of a client with outdated parameters. Applies when a server starts.')}
-                        ${choose('log_level', 'Web panel', [['ERROR', 'Errors'], ['WARNING', 'Warnings'], ['INFO', 'Info'], ['DEBUG', 'Debug']],
-                            'Applies at once, to nginx\'s request lines too: Debug logs every request, Info and Warnings the failed ones, Errors only server errors.')}
-                    </div>`)}
-                ${this.formSection('Privacy', `
-                    <div class="flex flex-col">
-                        ${toggle('geoip', 'Show each IP\'s country, city and owner', 'Asked at ipapi.co, or at the GeoIP provider below. Off hides only these: the IPs still show and are still checked.')}
-                    </div>
-                    <div>
-                        <label class="label" for="s-geoip_provider">GeoIP provider</label>
-                        <div class="flex gap-2">
-                            <input id="s-geoip_provider" type="text" class="field font-mono" value="${safe(values.geoip_provider)}" placeholder="ipapi.co"
-                                spellcheck="false" autocomplete="off" ${pinned('geoip_provider') || !values.geoip ? 'disabled' : ''}>
-                            <button type="button" class="btn btn-secondary" data-action="geoip-test"${values.geoip ? '' : ' disabled'}>Test</button>
-                        </div>
-                        <p class="hint">${hint('geoip_provider', 'Empty for ipapi.co, or an https base URL answering <span class="font-mono">&lt;url&gt;/&lt;ip&gt;/json/</span> '
-                            + 'in ipapi.co\'s shape, so addresses stay on your network. When it fails, ipapi.co answers instead. '
-                            + 'Test asks it, as typed, where this server\'s public IP is.')}</p>
-                        <p id="s-geoip-status" class="mt-1 text-xs ${this.geoipToneClass(geoipStatus.tone)}"
-                            title="Lookups\nCounted since the panel started or the provider changed">${safe(geoipStatus.text)}</p>
-                        <p id="s-geoip-test" class="mt-1 text-xs" role="status" hidden></p>
-                    </div>
-                    ${choose('ip_check', 'Check public and egress IPs', [['off', 'Off'], ['15m', 'Every 15 minutes'], ['30m', 'Every 30 minutes'],
-                        ['1h', 'Every hour'], ['6h', 'Every 6 hours'], ['12h', 'Every 12 hours'], ['1d', 'Every day']],
-                        'Asks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server, and each server\'s '
-                            + 'DNS for whoami.ds.akahelp.net (Akamai), whose answer names the resolver behind it. '
-                            + 'A new public IP goes into the client configs at once. Off checks at a start and when you press ↻.', true)}`)}
-                ${this.formSection('Telegram', this.telegramHtml(data, ctx.telegram))}
-                ${this.formSection('About', `
-                    <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
-                        ${row('Panel', data.about.build_label)}${row('Daemon', data.about.daemon)}${row('Tools', data.about.tools)}
-                    </dl>
-                    <div class="flex flex-col gap-2">
-                        <div class="flex items-center justify-between gap-3">
-                            <span class="label mb-0">Firewall rules</span>
-                            <button type="button" class="btn btn-ghost btn-sm" data-action="iptables-check">${window.Ui.icon('refresh', 'w-3.5 h-3.5')}Reload</button>
-                        </div>
-                        <div id="s-iptables" class="flex flex-col gap-3 text-xs"></div>
-                    </div>`)}`,
-            primaryLabel: 'No changes',
-            ctx,
+            sub: 'Changes apply at once; a field set by an environment variable is read-only.',
+            body: ['access', 'logging', 'privacy', 'telegram', 'about'].map((name) =>
+                `<div id="settings-${name}" data-section="${name}">${this.settingsSection(name)}</div>`).join(''),
+            foot: '',
         });
-        // With the lookups off the provider is not asked: its field and Test follow the switch.
-        const geoip = this.control('s-geoip');
-        geoip.addEventListener('change', () => {
-            this.control('s-geoip_provider').disabled = !geoip.checked || pinned('geoip_provider');
-            /** @type {HTMLButtonElement} */ (document.querySelector('#drawerBody [data-action="geoip-test"]')).disabled = !geoip.checked;
-        });
-        this.control('s-telegram').addEventListener('change', () => this.paintTelegram());
-        ['s-telegram_token', 's-telegram_chat'].forEach((id) => this.control(id).addEventListener('input', () => this.paintTelegramLine()));
         this.checkIptables();
     }
 
-    // ⚙ → Telegram: the Activity events sent to a chat (services/telegram.py), behind one
-    // switch, which is the level's `off`. Without a bot it opens the token and the chat; with
-    // one, a line says where it sends, and Change bot opens them again. The token is never
-    // sent to the page. The state is the drawer's own: `changing` and `removed` until Save,
-    // `tests` counts what Test has been asked and `testing` is while it waits for an answer.
+    // Draws a section again. The focus stays on its control, which is a new element.
     /** @this {AmneziaApp} */
-    telegramState(data) {
-        const { telegram_chat: chat, telegram_events: events } = data.values;
-        const pinned = (k) => data.sources[k] === 'env';
-        const stored = !!data.secrets.telegram_token;
+    paintSettings(name) {
+        const box = document.getElementById(`settings-${name}`);
+        if (!box) return;
+        const focused = box.contains(document.activeElement) ? document.activeElement.id : '';
+        box.innerHTML = this.settingsSection(name);
+        if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    }
+
+    /** @this {AmneziaApp} */
+    settingsSection(name) {
+        const { access, about, geoip_status: geoipStatus } = this.settings;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const mono = (v) => `<span class="font-mono">${safe(v)}</span>`;
+        const pinned = (key) => this.settingPinned(key);
+        const line = (text, options = {}) => this.rowLine(text, options);
+        const own = (key, text, options) => (pinned(key) ? this.pinnedLine(key) : line(text, options));
+        const now = (key) => this.settingNow(key);
+        const off = (key) => pinned(key) || this.settingsWaiting.has(key);
+        const list = (key, label, options, text, tip) => this.formRow(label, own(key, text, { title: tip }),
+            this.selectHtml(`s-${key}`, options, now(key), { disabled: off(key), cls: 'w-auto', attrs: `data-setting="${key}"` }), { forId: `s-${key}` });
+        const rows = (...html) => `<div class="flex flex-col gap-[5px]">${html.join('')}</div>`;
+        if (name === 'access') {
+            const pins = [access.user_source === 'env' && 'NGINX_USER', access.password_source === 'env' && 'NGINX_PASSWORD'].filter(Boolean).join(', ');
+            return this.formSection('Access', rows(
+                access.password_is_default ? this.formCallout(access.password_source === 'env'
+                    ? 'The password is still <span class="font-mono">changeme</span>, and <span class="font-mono">NGINX_PASSWORD</span> sets it. '
+                        + 'Give the variable a new value and restart the container, or remove it, restart, and change the password here.'
+                    : 'This panel still signs in with the default password <span class="font-mono">changeme</span>. Change it with Change password.') : '',
+                this.formRow('Sign-in', [line(mono(access.user), { id: 's-user-name' }), pins && this.pinnedLine('', pins)],
+                    `<button type="button" id="s-password-change" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>`),
+                this.formSwitch('s-monitor', 'Monitor sign-in', access.monitor.pinned ? this.pinnedShort('MONITOR_PASSWORD')
+                    : `For a dashboard: user ${mono('monitor')} reads ${mono('/api/summary')}, nothing else.`,
+                access.monitor.enabled, access.monitor.pinned, 'data-action="toggle-monitor"'),
+                this.formRow('Trusted proxies', [line(now('trusted_proxies') ? mono(now('trusted_proxies')) : 'none'),
+                    own('trusted_proxies', 'Reverse proxies in front of the panel, so the logs show who connected.')],
+                pinned('trusted_proxies') ? '' : '<button type="button" id="s-trusted_proxies-change" class="btn btn-secondary" data-action="change-proxies">Change</button>')));
+        }
+        if (name === 'logging') {
+            return this.formSection('Logging', rows(
+                list('awg_log_level', 'AWG daemon', [['off', 'Off'], ['error', 'Errors only'], ['debug', 'Debug']],
+                    'Debug logs every handshake: about 100 KB a day for a busy server.',
+                    'AWG daemon\nDebug adds every handshake and "unknown type" packets: the trace of a client with outdated parameters.\nIt applies when a server starts.'),
+                list('log_level', 'Web panel', [['ERROR', 'Errors'], ['WARNING', 'Warnings'], ['INFO', 'Info'], ['DEBUG', 'Debug']],
+                    'Info logs failed requests, Debug every one.',
+                    'Web panel\nIt applies at once, to nginx\'s request lines too: Debug logs every request, Info and Warnings the failed ones, Errors only server errors.')));
+        }
+        if (name === 'privacy') {
+            const geoip = this.geoipLine(geoipStatus);
+            return this.formSection('Privacy', rows(
+                list('ip_check', 'Check IPs and DNS', [['off', 'Off'], ['15m', 'Every 15 minutes'], ['30m', 'Every 30 minutes'],
+                    ['1h', 'Every hour'], ['6h', 'Every 6 hours'], ['12h', 'Every 12 hours'], ['1d', 'Every day']],
+                'The public IP, and each running server\'s egress and DNS.',
+                'Check IPs and DNS\nAsks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server, and each server\'s '
+                    + 'DNS for whoami.ds.akahelp.net (Akamai), whose answer names the resolver behind it.\n'
+                    + 'A new public IP goes into the client configs at once.\nOff checks at a start and when you press ↻.'),
+                this.formSwitch('s-geoip', 'Show each IP\'s country, city and owner', pinned('geoip') ? this.pinnedShort(this.settings.env.geoip)
+                    : 'Off hides only these: the IPs are still checked.', now('geoip'), off('geoip'), 'data-setting="geoip"'),
+                now('geoip') ? this.formRow('GeoIP provider', [line(safe(geoip.text), { tone: geoip.tone }), pinned('geoip_provider') && this.pinnedLine('geoip_provider')],
+                    '<button type="button" id="s-geoip_provider-change" class="btn btn-secondary" data-action="change-geoip">Change</button>') : ''));
+        }
+        if (name === 'telegram') return this.formSection('Telegram', rows(...this.telegramRows()));
+        const fact = (k, v) => `<dt class="text-gray-700 dark:text-[#bac5d4]">${k}</dt><dd class="font-mono text-gray-900 dark:text-[#e5e7eb] min-w-0 break-all">${safe(v || '—')}</dd>`;
+        return this.formSection('About', `
+            <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-[3px] text-[13px]">
+                ${fact('Panel', about.build_label)}${fact('Daemon', about.daemon)}${fact('Tools', about.tools)}
+            </dl>
+            <div class="mt-1.5 flex items-center justify-between gap-3">
+                <span class="row-name">Firewall rules</span>
+                <button type="button" class="btn btn-ghost" data-action="iptables-check">${window.Ui.icon('refresh', 'w-3.5 h-3.5')}Reload</button>
+            </div>
+            <div id="s-iptables" class="flex flex-col gap-1 text-xs"></div>`);
+    }
+
+    // A setting as its control shows it: the value just picked while that is being saved.
+    /** @this {AmneziaApp} */
+    settingNow(key) {
+        return this.settingsWaiting.has(key) ? this.settingsWaiting.get(key) : this.settings.values[key];
+    }
+
+    /** @this {AmneziaApp} */
+    settingPinned(key) {
+        return this.settings.sources[key] === 'env';
+    }
+
+    // One save after another, so no answer brings back what a later one changed.
+    /** @this {AmneziaApp} */
+    postSettings(settings) {
+        const turn = this.settingsQueue.then(() => this.postJson('/api/settings', { settings }));
+        this.settingsQueue = turn.catch(() => {});
+        return turn;
+    }
+
+    // A switch or a list was changed: its key alone is sent. Disabled until the answer; one
+    // that is refused goes back to what is stored. The focus stays on it, unless it moved on.
+    /** @this {AmneziaApp} */
+    async saveSetting(el, key = el.dataset.setting, value = el.type === 'checkbox' ? el.checked : el.value) {
+        const { section } = el.closest('[data-section]').dataset;
+        const focused = document.activeElement === el;
+        this.settingsWaiting.set(key, value);
+        el.disabled = true;
+        let saved = null;
+        try {
+            saved = await this.postSettings({ [key]: value });
+        } catch (error) {
+            this.showTempMessage(error.message, 'error');
+        }
+        this.settingsWaiting.delete(key);
+        if (saved) this.applySettings(saved, section);
+        else this.paintSettings(section);
+        if (focused && (!document.activeElement || document.activeElement === document.body)) {
+            document.getElementById(el.id)?.focus({ preventScroll: true });
+        }
+        if (saved) await this.settingsSaved(saved);
+    }
+
+    // After a save: the drawer's section, and what else of the page follows the settings.
+    /** @this {AmneziaApp} */
+    applySettings(saved, section) {
+        this.settings = saved;
+        this.paintSettings(section);
+        this.showPasswordBanner();
+        this.loadPublicIp(); // how often the IPs are checked colours their ↻
+    }
+
+    /** @this {AmneziaApp} */
+    async settingsSaved(saved) {
+        this.showTempMessage(saved.changed.length ? 'Settings saved' : 'Nothing changed', 'success');
+        if (saved.changed.includes('geoip_provider') && saved.values.geoip_provider) this.toastGeoipTest(saved.values.geoip_provider);
+        if (saved.restart_needed) await this.offerDaemonRestart(saved.restart_needed);
+    }
+
+    // The banner follows the credential.
+    /** @this {AmneziaApp} */
+    showPasswordBanner() {
+        const banner = document.getElementById('passwordBanner');
+        if (banner) banner.hidden = !this.settings.access.password_is_default;
+        this.renderAttention();
+    }
+
+    // What is typed, in a dialog over the drawer, checked by the server as typed and saved
+    // on its own. `collect` gives the settings a Save would send, {} when nothing changed;
+    // `missing` says what is still to be typed (no error: nothing is wrong yet).
+    /** @this {AmneziaApp} */
+    settingDialog({ title, sub = '', body, left = '', section, collect, missing = () => '' }) {
+        const box = window.Ui.openDialog(`
+            ${window.Ui.dialogHeader(title, sub)}
+            <form id="setForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
+                ${body}
+                <p id="setChecks" class="text-xs" role="status"></p>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                    ${left}<span class="flex-1"></span>
+                    <button type="button" class="btn btn-secondary" data-close="dialog">Cancel</button>
+                    <button type="submit" id="setSave" class="btn btn-primary" disabled>Save</button>
+                </div>
+            </form>`, { size: 'max-w-md' });
+        const form = box.querySelector('#setForm');
+        const checks = box.querySelector('#setChecks');
+        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#setSave'));
+        const say = (text, tone) => {
+            checks.className = `text-xs ${this.toneClass(tone)}`;
+            checks.textContent = text;
+        };
+        let asked = 0;
+        const check = async () => {
+            if (!form.isConnected) return; // closed since the last key
+            const ask = ++asked;
+            const settings = collect();
+            const changed = Object.keys(settings).length > 0;
+            let errors = [];
+            if (changed) {
+                try {
+                    errors = (await this.postJson('/api/validate', { settings })).errors || [];
+                } catch (error) {
+                    errors = [error.message];
+                }
+                if (ask !== asked || !form.isConnected) return;
+            }
+            say(errors.join(' ') || missing(), errors.length ? 'bad' : '');
+            save.disabled = !changed || errors.length > 0 || !!missing();
+        };
+        let timer = 0;
+        form.addEventListener('input', () => {
+            save.disabled = true;
+            asked += 1;
+            clearTimeout(timer);
+            timer = window.setTimeout(check, 300);
+        });
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (save.disabled) return;
+            save.disabled = true;
+            let saved;
+            try {
+                saved = await this.postSettings(collect());
+            } catch (error) {
+                say(error.message, 'bad');
+                save.disabled = false; // it may go through the next time
+                return;
+            }
+            if (form.isConnected) window.Ui.closeDialog();
+            this.applySettings(saved, section);
+            await this.settingsSaved(saved);
+        });
+        say(missing(), '');
+    }
+
+    /** @this {AmneziaApp} */
+    openProxiesDialog() {
+        const stored = this.settings.values.trusted_proxies;
+        const typed = () => this.control('s-trusted_proxies').value.trim();
+        this.settingDialog({
+            title: 'Trusted proxies',
+            section: 'access',
+            body: this.formField('s-trusted_proxies', 'Trusted proxies', stored, { mono: true, placeholder: 'none', attrs: 'spellcheck="false" autocomplete="off" data-autofocus',
+                hint: 'Reverse proxies in front of the panel, IPs or CIDRs separated by commas. Their X-Forwarded-For names the client, '
+                    + 'so the logs and failed sign-ins show who connected, not the proxy.' }),
+            collect: () => (typed() === stored ? {} : { trusted_proxies: typed() }),
+        });
+    }
+
+    /** @this {AmneziaApp} */
+    openGeoipDialog() {
+        const stored = this.settings.values.geoip_provider;
+        const pinned = this.settingPinned('geoip_provider');
+        const typed = () => this.control('s-geoip_provider').value.trim();
+        const status = this.geoipStatusMessage(this.settings.geoip_status, true);
+        this.settingDialog({
+            title: 'GeoIP provider',
+            section: 'privacy',
+            body: `
+                ${this.formField('s-geoip_provider', 'GeoIP provider', stored, { mono: true, long: true, placeholder: 'ipapi.co', attrs: `spellcheck="false" autocomplete="off" ${pinned ? 'disabled' : 'data-autofocus'}`,
+                    hint: `${pinned ? this.pinnedHint(this.settings.env.geoip_provider) : ''}Empty for ipapi.co, or an https base URL answering <span class="font-mono">&lt;url&gt;/&lt;ip&gt;/json/</span> `
+                        + 'in ipapi.co\'s shape, so addresses stay on your network. When it fails, ipapi.co answers instead. '
+                        + 'Test asks it, as typed, where this server\'s public IP is.' })}
+                <p id="s-geoip-status" class="text-xs ${this.toneClass(status.tone)}">${this.escapeHtml(status.text)}</p>
+                <p id="s-geoip-test" class="text-xs" role="status" hidden></p>`,
+            left: '<button type="button" class="btn btn-secondary" data-action="geoip-test">Test</button>',
+            collect: () => (pinned || typed() === stored ? {} : { geoip_provider: typed() }),
+        });
+    }
+
+    // ⚙ → Telegram: the Activity events sent to a chat (services/telegram.py), behind one
+    // switch, which is the level's `off`. The token is never sent to the page.
+    /** @this {AmneziaApp} */
+    telegramState() {
+        const { secrets, telegram_status: status, env } = this.settings;
+        const events = this.settingNow('telegram_events');
+        const chat = this.settings.values.telegram_chat;
+        const stored = !!secrets.telegram_token;
+        const [tokenPinned, chatPinned, eventsPinned] = ['token', 'chat', 'events'].map((k) => this.settingPinned(`telegram_${k}`));
         return {
-            chat,
-            events,
-            stored,
+            chat, events, stored, status, env, tokenPinned, chatPinned, eventsPinned,
             // The level is "alerts" before there is any bot: that is not switched on.
-            on: events !== 'off' && (stored || pinned('telegram_events')),
+            on: events !== 'off' && (stored || eventsPinned),
             configured: stored && !!chat,
-            status: data.telegram_status,
-            tokenPinned: pinned('telegram_token'),
-            chatPinned: pinned('telegram_chat'),
-            eventsPinned: pinned('telegram_events'),
-            changing: false,
-            removed: false,
-            tests: 0,
-            testing: false,
         };
     }
 
+    // The switch; when on, what is sent and the bot. A level the environment pins to off
+    // still shows a stored bot, so that it can be removed.
     /** @this {AmneziaApp} */
-    telegramHtml(data, state) {
-        const safe = (v) => this.escapeHtml(v ?? '');
+    telegramRows() {
+        const state = this.telegramState();
+        const waiting = this.settingsWaiting.has('telegram_events');
+        const { tone, text } = this.telegramStatusMessage(state);
+        const lines = {
+            alerts: 'Health, IP changes, Old config, Maybe blocked, failed sign-ins.',
+            changes: 'The alerts, and what is changed in the panel.',
+            all: 'The alerts, the changes, and clients online and offline.',
+        };
+        const level = state.events === 'off' ? 'alerts' : state.events;
+        const pins = [state.tokenPinned && state.env.telegram_token, state.chatPinned && state.env.telegram_chat].filter(Boolean).join(', ');
+        const rows = [this.formSwitch('s-telegram', 'Send Activity events to Telegram',
+            state.eventsPinned ? this.pinnedShort(state.env.telegram_events)
+                : !state.on && state.stored ? 'Nothing is sent; the bot is kept for the next time.' : 'To one chat, through a bot of your own.',
+            state.on, state.eventsPinned || waiting, 'data-action="toggle-telegram"')];
+        if (state.on) {
+            rows.push(this.formRow('Send', this.rowLine(lines[level], { title: 'What is sent\nAlerts: health problems, a new public or egress IP, Old config, Maybe blocked and failed sign-ins, and their end.\n'
+                + 'Everything adds clients online and offline.\nThe names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only).\nA panel that is down sends nothing.' }),
+            this.selectHtml('s-telegram_events', [['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']], level,
+                { disabled: state.eventsPinned || waiting, cls: 'w-auto', attrs: 'data-setting="telegram_events"' }), { forId: 's-telegram_events' }));
+        }
+        if (state.on || (state.eventsPinned && state.stored)) {
+            rows.push(this.formRow('Bot', [this.rowLine(this.escapeHtml(text), { tone, id: 's-telegram-status' }), pins && this.pinnedLine('', pins)],
+                (state.on && state.configured ? '<button type="button" id="s-telegram-try" class="btn btn-secondary" data-action="telegram-test">Test</button>' : '')
+                    + (state.tokenPinned && state.chatPinned ? '' : '<button type="button" id="s-telegram-change" class="btn btn-secondary" data-action="change-bot">Change</button>')),
+            '<div id="s-telegram-test" class="text-xs" role="status" hidden></div>');
+        }
+        return rows;
+    }
+
+    // On without a bot opens its dialog, and the switch moves once that is saved. Off keeps
+    // the bot and forgets the level.
+    /** @this {AmneziaApp} */
+    toggleTelegram(el) {
+        if (el.checked && !this.telegramState().configured) {
+            el.checked = false;
+            this.openBotDialog(true);
+            return;
+        }
+        this.saveSetting(el, 'telegram_events', el.checked ? 'alerts' : 'off');
+    }
+
+    // Over the drawer: the token, the chat, Test, and Remove bot. `turnOn`: from the switch.
+    /** @this {AmneziaApp} */
+    openBotDialog(turnOn = false) {
+        const state = this.telegramState();
         const mono = (v) => `<span class="font-mono">${v}</span>`;
-        const pinned = (k) => data.sources[k] === 'env';
-        const hint = (k, text) => (pinned(k) ? this.pinnedHint(data.env[k]) : text);
-        return `
-            <div>
-                ${this.formSwitch('s-telegram', 'Send Activity events to Telegram',
-                    hint('telegram_events', 'To one chat, through a bot of your own, which takes no commands.'), state.on, pinned('telegram_events'))}
-                <div role="status"><p id="s-telegram-off" class="hint" hidden></p></div>
-                <div id="s-telegram-off-actions"></div>
-            </div>
-            <div id="s-telegram-on" hidden><div class="flex flex-col gap-3">
-                <div id="s-telegram-bot" hidden><div class="flex flex-col gap-3">
-                    <div>
-                        <label class="label" for="s-telegram_token">Bot token</label>
-                        <input id="s-telegram_token" type="password" class="field font-mono" value=""
-                            spellcheck="false" autocomplete="new-password" ${state.tokenPinned ? 'disabled' : ''}>
-                        <p class="hint">${hint('telegram_token', `From ${mono('@BotFather')}. Kept with the servers' keys and never shown again.`)}</p>
-                    </div>
-                    <div>
-                        <label class="label" for="s-telegram_chat">Chat</label>
-                        <input id="s-telegram_chat" type="text" class="field font-mono" value="${safe(state.chat)}" placeholder="none"
-                            spellcheck="false" autocomplete="off" ${state.chatPinned ? 'disabled' : ''}>
-                        <p class="hint">${hint('telegram_chat', `A number, negative for a group, or a channel's ${mono('@name')}. Don't know it? Write to the bot, leave this empty and press Test.`)}</p>
-                    </div>
-                </div></div>
-                <div>
-                    <p id="s-telegram-status" title="Messages\nSince the panel started or the token or the chat changed"></p>
-                    ${state.tokenPinned && state.chatPinned ? `<p class="hint">${this.pinnedHint(`${data.env.telegram_token}, ${data.env.telegram_chat}`)}</p>` : ''}
-                    <div id="s-telegram-actions" class="mt-2 flex flex-wrap gap-2"></div>
-                    <div id="s-telegram-test" class="mt-1 text-xs" role="status" hidden></div>
-                </div>
-                ${this.formSelect('s-telegram_events', 'Send', [['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']],
-                    state.events === 'off' ? 'alerts' : state.events, { disabled: pinned('telegram_events'), inline: true, hint:
-                        'Alerts: health problems, a new public or egress IP, Old config, Maybe blocked and failed sign-ins, and their end. Everything adds clients online and offline. '
-                        + 'The names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only); a panel that is down sends nothing.' })}
-            </div></div>`;
-    }
-
-    // What the switch and the buttons leave on show.
-    /** @this {AmneziaApp} */
-    paintTelegram() {
-        const state = this.drawerCtx.telegram;
-        const on = this.control('s-telegram').checked;
-        const editing = state.changing || state.removed || !state.configured;
-        const removable = state.stored && !state.tokenPinned && !state.removed;
-        const remove = '<button type="button" class="btn btn-secondary" data-action="telegram-remove">Remove bot</button>';
-        const cancel = '<button type="button" class="btn btn-secondary" data-action="telegram-cancel" aria-label="Cancel the change of bot">Cancel</button>';
-        document.getElementById('s-telegram-on').hidden = !on;
-        document.getElementById('s-telegram-bot').hidden = !editing;
-        const off = document.getElementById('s-telegram-off');
-        off.hidden = on || !state.stored;
-        off.textContent = state.removed ? 'The bot is removed when you save.' : 'Nothing is sent; the bot is kept for the next time.';
-        this.control('s-telegram_token').placeholder = state.removed ? 'removed when you save' : (state.stored ? 'stored' : 'none');
-        // Remove bot comes last, so nothing takes its place under a second tap.
-        document.getElementById('s-telegram-actions').innerHTML = !on ? '' : [
-            `<button type="button" class="btn btn-secondary" data-action="telegram-test"${state.testing ? ' disabled' : ''}>Test</button>`,
-            !editing && !(state.tokenPinned && state.chatPinned)
-                ? '<button type="button" class="btn btn-secondary" data-action="telegram-change">Change bot</button>' : '',
-            state.changing || state.removed ? cancel : '',
-            editing && removable ? remove : '',
-        ].join('');
-        // A switch pinned off never opens the rest, and the stored bot can still go.
-        document.getElementById('s-telegram-off-actions').innerHTML = on || !state.eventsPinned ? ''
-            : `<div class="mt-2">${state.removed ? cancel : (removable ? remove : '')}</div>`;
-        this.paintTelegramLine();
+        const value = (id) => this.control(id).value.trim();
+        const plain = 'spellcheck="false"';
+        this.settingDialog({
+            title: 'Telegram bot',
+            sub: 'The bot only sends; it takes no commands.',
+            section: 'telegram',
+            body: `
+                ${this.formField('s-telegram_token', 'Bot token', '', { type: 'password', mono: true, placeholder: state.stored ? 'stored' : 'none',
+                    attrs: `${plain} autocomplete="new-password" ${state.tokenPinned ? 'disabled' : 'data-autofocus'}`,
+                    hint: state.tokenPinned ? this.pinnedHint(state.env.telegram_token) : `From ${mono('@BotFather')}. Kept with the servers' keys and never shown again.` })}
+                ${this.formField('s-telegram_chat', 'Chat', state.chat, { mono: true, placeholder: 'none',
+                    attrs: `${plain} autocomplete="off" ${state.chatPinned ? 'disabled' : state.tokenPinned ? 'data-autofocus' : ''}`,
+                    hint: state.chatPinned ? this.pinnedHint(state.env.telegram_chat)
+                        : `A number, negative for a group, or a channel's ${mono('@name')}. Don't know it? Write to the bot, leave this empty and press Test.` })}
+                <div id="s-telegram-test-typed" class="text-xs" role="status" hidden></div>`,
+            left: `${state.stored && !state.tokenPinned ? '<button type="button" class="btn btn-secondary" data-action="telegram-remove">Remove bot</button>' : ''}
+                <button type="button" class="btn btn-secondary" data-action="telegram-test">Test</button>`,
+            missing: () => (!state.stored && !value('s-telegram_token') ? 'Nothing is saved or sent without a bot token.'
+                : !value('s-telegram_chat') ? 'Nothing is sent without a chat.' : ''),
+            collect: () => ({
+                ...(!state.tokenPinned && value('s-telegram_token') ? { telegram_token: value('s-telegram_token') } : {}),
+                ...(!state.chatPinned && value('s-telegram_chat') !== state.chat ? { telegram_chat: value('s-telegram_chat') } : {}),
+                ...(turnOn && !state.eventsPinned && state.events === 'off' ? { telegram_events: 'alerts' } : {}),
+            }),
+        });
     }
 
     /** @this {AmneziaApp} */
-    paintTelegramLine() {
-        const line = document.getElementById('s-telegram-status');
-        const { tone, text } = this.telegramStatusMessage(this.drawerCtx.telegram, this.telegramToken(), this.control('s-telegram_chat').value.trim());
-        line.className = `text-xs ${this.geoipToneClass(tone)}`;
-        line.textContent = text;
-    }
-
-    // Change bot opens the fields, Remove bot empties them (Save removes it), Cancel takes
-    // either back. The second click of a double one is not for the button that took the
-    // first's place, and an answer to a Test before it is not for what is on show now.
-    /** @this {AmneziaApp} */
-    editTelegram(action, event) {
-        if (event.detail > 1) return;
-        const state = this.drawerCtx.telegram;
-        const token = this.control('s-telegram_token');
-        const chat = this.control('s-telegram_chat');
-        state.changing = action === 'change';
-        state.removed = action === 'remove';
-        if (action !== 'change') {
-            token.value = '';
-            if (!state.chatPinned) chat.value = state.removed ? '' : state.chat;
+    async removeTelegramBot() {
+        const { chatPinned } = this.telegramState();
+        const ok = await window.Ui.confirm({
+            title: 'Remove the bot?',
+            body: `Its token${chatPinned ? '' : ' and the chat'} are deleted from the panel, and nothing more is sent to Telegram.`,
+            confirmLabel: 'Remove bot',
+        });
+        if (!ok) return;
+        try {
+            this.applySettings(await this.postSettings({ telegram_token: '', ...(chatPinned ? {} : { telegram_chat: '' }) }), 'telegram');
+            this.showTempMessage('The bot is removed', 'success');
+        } catch (error) {
+            this.showTempMessage(`Could not remove the bot: ${error.message}`, 'error');
         }
-        state.tests += 1;
-        document.getElementById('s-telegram-test').hidden = true;
-        this.paintTelegram();
-        // The button pressed is gone: the focus goes on, but never to Test, which sends.
-        const button = (name) => /** @type {HTMLElement | null} */ (document.querySelector(`#drawerBody [data-action="telegram-${name}"]`));
-        const field = state.tokenPinned ? chat : token;
-        const next = { change: field, remove: button('cancel'), cancel: button('change') || button('remove') || field }[action];
-        next.focus();
-        token.dispatchEvent(new Event('input', { bubbles: true }));
+        this.control('s-telegram')?.focus({ preventScroll: true });
     }
 
-    // The section's part of Save, over what the fields say. Switched off, what was typed for
-    // a bot stays out: it would start sending. So it does without a token: there is no bot,
-    // and the switch would be off again the next time.
-    /** @this {AmneziaApp} */
-    collectTelegram(out) {
-        const state = this.drawerCtx.telegram;
-        const on = this.control('s-telegram').checked;
-        let token = this.telegramToken();
-        if (!on || !(token || (state.stored && !state.removed))) {
-            if ('telegram_events' in out) out.telegram_events = !on && state.on ? 'off' : state.events;
-            if ('telegram_chat' in out) out.telegram_chat = state.removed ? '' : state.chat;
-            token = state.removed ? '' : undefined;
-        }
-        if (token !== undefined) out.telegram_token = token;
-    }
-
-    // The token as the form has it: undefined leaves the stored one alone, '' removes it.
-    /** @this {AmneziaApp} */
-    telegramToken() {
-        const field = this.control('s-telegram_token');
-        if (field.disabled) return undefined;
-        return field.value.trim() || (this.drawerCtx.telegram.removed ? '' : undefined);
-    }
-
-    // Test: one message with the fields as typed (saved or not). Without a chat, the chats
-    // that wrote to the bot, each a button that fills the field in.
+    // Test: one message, from the row with what is stored, from the dialog with the fields as
+    // typed. Without a chat, the chats that wrote to the bot, each a button that fills the
+    // field in. An answer whose place is gone meanwhile is dropped.
     /** @this {AmneziaApp} */
     async testTelegram(button) {
-        const box = document.getElementById('s-telegram-test');
-        const state = this.drawerCtx?.telegram;
-        if (!box || !state || state.testing) return;
-        const asked = ++state.tests;
+        const typed = !!button.closest('#dialog');
+        const box = document.getElementById(typed ? 's-telegram-test-typed' : 's-telegram-test');
         const safe = (v) => this.escapeHtml(v ?? '');
-        // Nothing for an answer that comes after Change bot, Remove bot or Cancel.
         const show = (tone, html) => {
-            if (asked !== state.tests) return;
-            box.className = `mt-1 text-xs ${this.geoipToneClass(tone)}`;
+            box.className = `text-xs ${this.toneClass(tone)}`;
             box.innerHTML = html;
             box.hidden = false;
         };
-        show('muted', 'Sending…');
-        state.testing = button.disabled = true;
+        show('', 'Sending…');
+        button.disabled = true;
         try {
-            const chat = this.control('s-telegram_chat').value.trim();
-            const { ok, error, chats } = await this.postJson('/api/settings/telegram-test', { token: this.telegramToken(), chat });
+            const { ok, error, chats } = await this.postJson('/api/settings/telegram-test', typed
+                ? { token: this.control('s-telegram_token').value.trim() || undefined, chat: this.control('s-telegram_chat').value.trim() } : {});
             if (!ok) {
                 show('bad', `Telegram: ${safe(error)}`);
             } else if (!chats) {
@@ -1308,46 +1405,39 @@ class FormUi {
             } else if (!chats.length) {
                 show('warn', 'No one has written to this bot of late. Write to it, or add it to the group and write there, then press Test again.');
             } else {
-                show('muted', `Chats that wrote to it: <span class="inline-flex flex-wrap gap-1.5">${chats.map((c) =>
+                show('', `Chats that wrote to it: <span class="inline-flex flex-wrap gap-1.5">${chats.map((c) =>
                     `<button type="button" class="btn btn-secondary btn-sm" data-action="telegram-chat" data-chat="${safe(c.id)}">${safe(c.name || c.id)} <span class="font-normal opacity-70">${safe(c.type)}</span></button>`).join('')}</span>`);
             }
         } catch (error) {
             show('bad', safe(error.message));
         } finally {
-            state.testing = false;
-            // Not `button`: the row may have been drawn again meanwhile.
-            const test = /** @type {HTMLButtonElement | null} */ (document.querySelector('#s-telegram-actions [data-action="telegram-test"]'));
-            if (test && this.drawerCtx?.telegram === state) test.disabled = false;
+            button.disabled = false;
         }
     }
 
     /** @this {AmneziaApp} */
     pickTelegramChat(button) {
         const field = this.control('s-telegram_chat');
-        if (field.disabled || document.getElementById('s-telegram-bot').hidden) return;
+        if (!field || field.disabled) return;
         field.value = button.dataset.chat;
         field.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
-    // The section's line, as { tone, text }: what Save would do with the fields as they are
-    // (`token` as telegramToken gives it), and with nothing changed how it has gone
-    // (telegram_status in GET /api/settings).
+    // The Bot row's line, as { tone, text }: how sending has gone (telegram_status).
     /** @this {AmneziaApp} */
-    telegramStatusMessage(state, token, chat) {
+    telegramStatusMessage({ status, stored, chat, on }) {
         const ago = (t) => window.ServerUi.ago(t);
-        const { status } = state;
-        if (token === '') return { tone: 'muted', text: 'The bot is removed when you save.' };
-        if (!token && !state.stored) return { tone: 'muted', text: 'Nothing is saved or sent without a bot token.' };
-        if (!chat) return { tone: 'muted', text: 'Nothing is sent without a chat.' };
-        if (token || chat !== state.chat || !state.on) return { tone: 'muted', text: `Sends to ${chat} once you save.` };
+        if (!stored) return { tone: 'warn', text: 'No bot yet, so nothing is sent.' };
+        if (!on) return { tone: '', text: 'Nothing is sent; the bot is kept.' };
+        if (!chat) return { tone: 'warn', text: 'Nothing is sent without a chat.' };
         const waiting = status.waiting ? ` ${status.waiting} event${status.waiting === 1 ? '' : 's'} waiting.` : '';
         if (status.last_error) {
             const error = String(status.last_error).replace(/\.$/, '');
             return { tone: 'bad', text: `Failed ${ago(status.last_error_at)}: ${error}.${
                 status.stopped ? ' Nothing more is sent until the token or the chat changes, or Test passes.' : ' It is tried again.'}${waiting}` };
         }
-        return status.last_sent ? { tone: 'good', text: `Sends to ${chat} · last message ${ago(status.last_sent)}.${waiting}` }
-            : { tone: 'muted', text: `Sends to ${chat} · nothing sent yet.${waiting}` };
+        return status.last_sent ? { tone: 'good', text: `Sends to ${chat} · last message ${ago(status.last_sent)}${waiting && `.${waiting}`}` }
+            : { tone: '', text: `Sends to ${chat} · nothing sent yet${waiting && `.${waiting}`}` };
     }
 
     // "Set by X": a field an environment variable pins, in a colour that stands out.
@@ -1357,17 +1447,20 @@ class FormUi {
             + 'remove the variable (and restart) to change it here.</span>';
     }
 
-    // ⚙ → Access: the monitor sign-in (GET /api/summary only). Its switch acts at once,
-    // not with Save: on asks for a password, off removes it.
+    // The same on a row: its name alone, the rest in the tip.
     /** @this {AmneziaApp} */
-    monitorHtml(monitor) {
-        const mono = (v) => `<span class="font-mono">${v}</span>`;
-        const text = monitor.pinned ? this.pinnedHint('MONITOR_PASSWORD')
-            : `For a dashboard: user ${mono('monitor')} reads ${mono('/api/summary')} and nothing else. `
-                + (monitor.enabled ? 'For a new password, switch it off and on.' : 'Switching it on asks for a password.');
-        return this.formSwitch('s-monitor', 'Monitor sign-in', text, monitor.enabled, monitor.pinned, 'data-action="toggle-monitor"');
+    pinnedShort(variables) {
+        const names = this.escapeHtml(variables);
+        return `<span class="hint-pinned" title="Set by ${names}\nRemove the variable (and restart) to change it here">${window.Ui.icon('lock', 'inline w-3 h-3 mr-1 -mt-0.5')}Set by <span class="font-mono">${names}</span></span>`;
     }
 
+    /** @this {AmneziaApp} */
+    pinnedLine(key, variables = this.settings.env[key]) {
+        return this.rowLine(this.pinnedShort(variables));
+    }
+
+    // ⚙ → Access: the monitor sign-in (GET /api/summary only). On asks for a password, off
+    // removes it.
     /** @this {AmneziaApp} */
     async toggleMonitor(el) {
         const on = el.checked;
@@ -1456,20 +1549,10 @@ class FormUi {
         });
     }
 
-    // The open drawer shows the new state; its other edits stay unsaved.
     /** @this {AmneziaApp} */
     refreshMonitor(monitor) {
-        const box = document.getElementById('s-monitor-box');
-        if (box) box.innerHTML = this.monitorHtml(monitor);
-    }
-
-    // After a save: the banner follows the credential.
-    /** @this {AmneziaApp} */
-    applySettings(saved) {
-        const banner = document.getElementById('passwordBanner');
-        if (banner) banner.hidden = !saved.access.password_is_default;
-        this.renderAttention();
-        this.loadPublicIp(); // how often the IPs are checked colours their ↻
+        this.settings.access.monitor = monitor;
+        this.paintSettings('access');
     }
 
     // The sign-in in its own dialog, from ⚙'s Change password or the Attention box: the
@@ -1557,9 +1640,7 @@ class FormUi {
                 return;
             }
             window.Ui.closeDialog();
-            this.applySettings(saved);
-            const name = document.getElementById('s-user-name');
-            if (name) name.textContent = saved.access.user;
+            this.applySettings(saved, 'access');
             // Hand the new credential to this browser, so it keeps working without a
             // sign-in prompt; other browsers ask for it.
             if (await this.api.rememberCredentials(saved.access.user, changes.password ?? current)) {
@@ -1594,7 +1675,8 @@ class FormUi {
         this.loadServers();
     }
 
-    // About → Firewall rules: each server's tagged iptables rules as they are now.
+    // About → Firewall rules: each server's tagged iptables rules as they are now, a line
+    // each with its count; Show opens the rules. A server whose count is wrong opens by itself.
     /** @this {AmneziaApp} */
     async checkIptables() {
         const box = document.getElementById('s-iptables');
@@ -1604,6 +1686,7 @@ class FormUi {
             box.innerHTML = '<p class="text-gray-900 dark:text-[#e5e7eb]">No servers yet.</p>';
             return;
         }
+        const opened = new Set([...box.querySelectorAll('[aria-expanded="true"]')].map((b) => b.getAttribute('aria-controls')));
         box.innerHTML = '<p class="text-gray-700 dark:text-[#bac5d4]">Reading the rules…</p>';
         const safe = (v) => this.escapeHtml(v ?? '');
         const blocks = await Promise.all(servers.map(async (server) => {
@@ -1613,18 +1696,30 @@ class FormUi {
                 // A stopped server has none, by design; a running one should have them all.
                 const ok = data.running ? n === data.expected && !data.errors.length : n === 0;
                 const state = data.running ? `${n} of ${data.expected} rules` : (n ? `stopped, but ${n} rules left` : 'stopped, no rules');
-                const tone = ok ? 'text-green-700 dark:text-[#4ade80]' : 'text-red-700 dark:text-[#f87171]';
-                return `<div class="flex flex-col gap-1">
-                    <p><span class="font-medium text-gray-900 dark:text-[#f1f5f9]">${safe(server.name)}</span>
-                        <span class="font-mono text-gray-700 dark:text-[#bac5d4]">${safe(data.interface)}</span>
-                        · <span class="${tone}">${safe(state)}</span>${data.errors.length ? ` · <span class="text-red-700 dark:text-[#f87171]">${safe(data.errors.join('; '))}</span>` : ''}</p>
-                    ${n ? this.codeBoxHtml(data.rules.map((r) => r.replace(/ -m comment --comment "awg:[^"]+"/, '')).join('\n'), `rules-${safe(server.id)}`) : ''}
+                const id = `rules-of-${safe(server.id)}`;
+                const open = n > 0 && (!ok || opened.has(id));
+                return `<div>
+                    <div class="flex items-center justify-between gap-3 min-h-[26px]">
+                        <p class="min-w-0"><span class="font-medium text-gray-900 dark:text-[#e5e7eb]">${safe(server.name)}</span>
+                            <span class="font-mono text-gray-700 dark:text-[#bac5d4]">${safe(data.interface)}</span>
+                            · <span class="${this.toneClass(ok ? 'good' : 'bad')}">${safe(state)}</span>${data.errors.length ? ` · <span class="${this.toneClass('bad')}">${safe(data.errors.join('; '))}</span>` : ''}</p>
+                        ${n ? `<button type="button" class="flex-none px-1 font-medium text-gray-700 hover:underline dark:text-[#bac5d4]" data-action="toggle-rules" aria-expanded="${open}" aria-controls="${id}" aria-label="Rules of ${safe(server.name)}">${open ? 'Hide' : 'Show'}</button>` : ''}
+                    </div>
+                    ${n ? `<div id="${id}"${open ? '' : ' hidden'}>${this.codeBoxHtml(data.rules.map((r) => r.replace(/ -m comment --comment "awg:[^"]+"/, '')).join('\n'), `rules-${safe(server.id)}`)}</div>` : ''}
                 </div>`;
             } catch (error) {
-                return `<p class="text-red-700 dark:text-[#f87171]">${safe(server.name)}: ${safe(error.message)}</p>`;
+                return `<p class="${this.toneClass('bad')}">${safe(server.name)}: ${safe(error.message)}</p>`;
             }
         }));
         box.innerHTML = blocks.join('');
+    }
+
+    /** @this {AmneziaApp} */
+    toggleRules(button) {
+        const open = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', String(open));
+        button.textContent = open ? 'Hide' : 'Show';
+        document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
     }
 
     // Privacy → Test: ask the provider as typed (saved or not; empty for ipapi.co) where
@@ -1635,11 +1730,11 @@ class FormUi {
         const line = document.getElementById('s-geoip-test');
         if (!line) return;
         const show = (tone, text) => {
-            line.className = `mt-1 text-xs ${this.geoipToneClass(tone)}`;
+            line.className = `text-xs ${this.toneClass(tone)}`;
             line.textContent = text;
             line.hidden = false;
         };
-        show('muted', 'Asking…');
+        show('', 'Asking…');
         button.disabled = true;
         try {
             const message = this.geoipTestMessage(await this.postJson('/api/settings/geoip-test',
@@ -1681,7 +1776,17 @@ class FormUi {
         return { tone: 'good', text: `${result.source} answered in ${took}: ${where} is in ${place}.` };
     }
 
-    // The line under the field: how the first source asked (the provider, or ipapi.co
+    // The provider's row: the same in a few words, the HTTP status without its reason.
+    /** @this {AmneziaApp} */
+    geoipLine({ source, answers, failures, failing, last_failure: at, last_error: error }) {
+        const lookups = (n) => `${n} lookup${n === 1 ? '' : 's'}`;
+        const why = `${window.ServerUi.ago(at)}: ${String(error).replace(/^(HTTP \d+).*$/s, '$1').replace(/\.$/, '')}`;
+        if (failing) return { tone: 'bad', text: `${source} · the last ${failing === 1 ? 'lookup' : lookups(failing)} failed, ${why}` };
+        if (!answers && !failures) return { tone: '', text: `${source} · not asked yet` };
+        return { tone: failures ? 'warn' : 'good', text: `${source} · ${lookups(answers)} answered${failures ? `, ${failures} failed ${why}` : ''}` };
+    }
+
+    // The dialog's line: how the first source asked (the provider, or ipapi.co
     // without one) has done since the panel started or the provider changed, as
     // { tone, text } (geoip_status in GET /api/settings; cached places are not asks).
     /** @this {AmneziaApp} */
@@ -1693,7 +1798,7 @@ class FormUi {
         const off = enabled ? '' : ' GeoIP is off: nothing is asked.';
         const why = `${ago(status.last_failure)}: ${String(status.last_error).replace(/\.$/, '')}`;
         if (!answers && !failures) {
-            return { tone: 'muted', text: `${source} has not been asked in the last ${span(status.since)}.${off}` };
+            return { tone: '', text: `${source} has not been asked in the last ${span(status.since)}.${off}` };
         }
         if (failing) {
             return { tone: 'bad', text: `${source} failed its last ${failing === 1 ? `lookup, ${why}` : `${lookups(failing)}, most recently ${why}`}`
@@ -1706,9 +1811,9 @@ class FormUi {
         };
     }
 
-    // The GeoIP lines' colours, by how it went.
+    // A line's colour, by how it went.
     /** @this {AmneziaApp} */
-    geoipToneClass(tone) {
+    toneClass(tone) {
         return {
             good: 'text-green-700 dark:text-[#4ade80]',
             warn: 'text-amber-700 dark:text-[#fbbf24]',
