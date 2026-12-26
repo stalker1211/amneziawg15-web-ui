@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## Version 2.14.3 (unreleased)
+
+### The server card
+- **DNS has a line of its own**: the address the clients are given and who really answers it, with
+  *Leak*, *Cut off* or *No answer* when something is wrong. It used to show only in a tip.
+- **A DNS server that Block private LAN ranges cuts off is a warning**: ⚠ on the server and a row in
+  the Attention box. Its clients connect and resolve no name, which the card used to pass as fine.
+- **The totals moved beside the graph**, next to the rate now, with the date they count from.
+- **The ↻'s tip shows both checks**, the egress and the DNS: through what, the address found with
+  its flag, place and owner, and when it is checked next.
+- A place that does not fit loses its country, then its region, instead of taking a second line.
+- The graph has a tip with the last hour's peak and average.
+- A tip over the totals no longer closes at each update.
+
 ## Version 2.14.2 (2026-12-25)
 
 - **"new version, reload"** beside the build label, when the panel runs another build than the

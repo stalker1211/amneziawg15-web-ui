@@ -104,8 +104,13 @@ parameter change, old → new.
 
 Download (↓) and upload (↑) are from the device's side. The traffic history lives in
 the panel's memory (every 7 s for an hour, per minute for a day), so a restart starts
-it over. A server's totals are its interface's kernel counters since it started, so
-clients deleted since still count.
+it over. A server's totals, beside its graph, are its interface's kernel counters since
+it started, so clients deleted since still count.
+
+Under **Egress** a card shows where the clients' traffic leaves, and under **DNS** the
+address they are given and who really answers it. *Leak*: their names go to your own
+provider while the traffic exits elsewhere. *Cut off*: a private address while LAN is
+blocked, so no name resolves. *No answer*: the DNS server is silent. ↻ checks both again.
 
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
@@ -419,7 +424,7 @@ API with your cached credential.
 | POST | `/api/servers/<id>/networking` | NAT / LAN-block / `connection_analyzer`; a NAT or LAN change reapplies iptables and, on a running server, re-checks the egress |
 | POST | `/api/servers/<id>/rename` | `{"name": "..."}` |
 | POST | `/api/servers/<id>/endpoint-host` | `{"endpoint_host": "vpn.example.com"}`: what client configs dial (empty: the detected IP) |
-| POST | `/api/servers/<id>/egress-ip` | probe the server's outbound IP (also done by itself after a start or a networking change, and on the `IP_CHECK` schedule) |
+| POST | `/api/servers/<id>/egress-ip` | probe the server's outbound IP and its DNS (also done by itself after a start or a networking change, and on the `IP_CHECK` schedule) |
 | POST | `/api/servers/<id>/clients` | add (`name`, optional `client_params`, `copy_from_client_id`, `allowed_ips`) |
 | DELETE | `/api/servers/<id>/clients/<cid>` | delete client |
 | GET | `/api/servers/<id>/clients/<cid>/config` | download client `.conf` |
@@ -509,8 +514,8 @@ nothing. In this order:
 
 If the device's packets do reach the server, the [Connection
 analyzer](#-connection-analyzer-experimental) says why it still fails. If it connects and no
-site opens by name, look at the server's DNS: a private address is cut off while **Block
-private LAN ranges** is on.
+site opens by name, look at the DNS line on the server's card: *Cut off* is a private
+address while **Block private LAN ranges** is on.
 
 # Security
 

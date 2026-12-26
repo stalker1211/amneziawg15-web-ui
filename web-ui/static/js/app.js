@@ -671,6 +671,7 @@ class AmneziaApp {
             const probe = server.egress_probe;
             if (probe?.external_ip) this.noteGeo(probe.external_ip, probe.external_ip_geo_country_code, probe.external_ip_geo, probe.external_ip_geo_owner);
             const dns = server.dns_probe;
+            if (dns?.server) this.noteGeo(dns.server, dns.server_geo_country_code, dns.server_geo, dns.server_geo_owner);
             if (dns?.resolver) this.noteGeo(dns.resolver, dns.resolver_geo_country_code, dns.resolver_geo, dns.resolver_geo_owner);
             this.noteTrafficGeo(server.traffic);
         });
@@ -951,6 +952,9 @@ class AmneziaApp {
             data-action="${action}"${server ? ` data-server="${safe(server)}"` : ''}${client ? ` data-client="${safe(client)}"` : ''}>${label}</button>`;
         this.healthProblems().forEach((p) => rows.push(row('bad', 'Health', safe(p.line),
             p.serverId ? btn('server-activity', 'Activity', p.serverId) : btn('open-activity', 'Activity'))));
+        (this.lastServers || []).filter((s) => S.dnsCutOff(s)).forEach((s) => rows.push(row('warn', 'DNS cut off',
+            `${safe(s.name)} gives its clients ${S.addr(s.dns_probe.server, safe)}, a private address, and blocks LAN: they connect, and names do not resolve.`,
+            btn('server-settings', 'Settings', s.id))));
         (this.lastServers || []).forEach((s) => (s.clients || []).forEach((c) => {
             const on = `${safe(c.name)} on ${safe(s.name)}`;
             const verdict = (s.traffic || {})[c.id]?.diagnosis?.verdict;
@@ -1102,21 +1106,19 @@ class AmneziaApp {
         return out;
     }
 
-    // A running card's band: its last hour across the card's width, its rates now, and
-    // the totals beside it.
+    // A running card's band: its last hour, and beside it the rates now and the totals.
     drawBand(server) {
         const { maxOf, mirrored } = window.Charts;
-        const plot = document.querySelector(`[data-band-plot="${server.id}"]`);
+        const plot = /** @type {HTMLElement | null} */ (document.querySelector(`[data-band-plot="${server.id}"]`));
         if (plot) {
             plot.innerHTML = ''; // measured empty: the chart takes the width the rates leave
             const lh = this.lastHour([server], 120);
             plot.innerHTML = mirrored({ w: plot.clientWidth, h: 44, down: lh.down, up: lh.up,
                 dTop: Math.max(maxOf(lh.down), 1), uTop: Math.max(maxOf(lh.up), 0.25) }).svg;
+            plot.title = 'Last hour'; // written again, so a tip over it follows
         }
-        const now = document.querySelector(`[data-band-now="${server.id}"]`);
-        if (now) now.innerHTML = window.ServerUi.bandNowHtml(server.traffic || {});
-        const total = document.querySelector(`[data-total="${server.id}"]`);
-        if (total) total.innerHTML = window.ServerUi.totalHtml(server.totals);
+        const nums = document.getElementById(`band-${server.id}`);
+        if (nums) window.ServerUi.patchBand(nums, server);
     }
 
     // Each IP's ↻ in the colour of its last check (ServerUi.ipCheckLevel); at each tick too,

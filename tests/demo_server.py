@@ -52,16 +52,18 @@ GEO = {
     "198.51.100.40": ("Amsterdam", "NL"),
     "203.0.113.88": ("Berlin", "DE"),
     "203.0.113.201": ("Warsaw", "PL"),
-    "198.51.100.17": ("Amsterdam", "NL"),
-    "198.51.100.61": ("Frankfurt am Main", "DE"),
-    "198.51.100.23": ("Rotterdam", "NL"),
+    "198.51.100.17": ("Netherlands / Amsterdam, North Holland", "NL"),  # the egresses: the full form
+    "198.51.100.61": ("Germany / Frankfurt am Main, Hesse", "DE"),
+    "198.51.100.23": ("Netherlands / Rotterdam, South Holland", "NL"),
     "203.0.113.140": ("Moscow", "RU"),
     # As long as a row gets (the two long-named clients): the geo source's full form, IPv6.
     "203.0.113.212": ("United States / Winston-Salem, North Carolina", "US"),
     "2001:db8:85a3:1f2c:9d4e:8a2e:370:7334": ("Argentina / San Fernando del Valle de Catamarca, Catamarca", "AR"),
     "192.0.2.77": ("Riga", "LV"),  # failed sign-ins (seed_activity)
-    "198.51.100.53": ("Amsterdam", "NL"),  # who answers the servers' DNS
+    "198.51.100.53": ("Netherlands / Amsterdam, North Holland", "NL"),  # who answers the servers' DNS
     "198.51.100.200": ("Singapore", "SG"),
+    "1.1.1.1": ("Australia / Sydney, New South Wales", "AU"),  # the clients' DNS servers, by their registration
+    "9.9.9.9": ("United States / Berkeley, California", "US"),
     # ⚙'s Test: the demo's public IPs are documentation addresses, so it asks about this one.
     "8.8.8.8": ("United States / Mountain View, California", "US"),
 }
@@ -81,6 +83,8 @@ OWNERS = {
     "192.0.2.77": "Sample Cloud SIA",
     "198.51.100.53": "Example DNS Foundation",
     "198.51.100.200": "Example VPS Pte",
+    "1.1.1.1": "Cloudflare, Inc.",
+    "9.9.9.9": "Quad9",
 }
 MiB, GiB = 1024**2, 1024**3
 

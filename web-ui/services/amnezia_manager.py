@@ -371,20 +371,24 @@ class AmneziaManager:
 
     def _probe_dns(self, server):
         """Which resolver answers the first DNS server of this server's client configs
-        (server["dns_probe"]): {server, resolver, blocked, error}. A server cut off by Block
-        LAN is not asked: the container's own question is not forwarded, so it would get
-        through where the clients' do not."""
+        (server["dns_probe"]): {server, resolver, blocked, answered, error}; `answered` tells
+        an answer that names no resolver (REFUSED, NXDOMAIN) from none. A server cut off by
+        Block LAN is not asked: the container's own question is not forwarded, so it would
+        get through where the clients' do not."""
         dns = (server.get("dns") or [None])[0]
-        probe = {"server": dns, "resolver": None, "blocked": False, "error": None}
+        probe = {"server": dns, "resolver": None, "blocked": False, "answered": False, "error": None}
         block_lan = server.get("block_lan_cidrs", self.default_block_lan_cidrs)
         try:
             if self.dns_cut_off([dns], block_lan, server.get("server_ip")):
                 probe["blocked"] = True
                 return probe
+            self.netinfo.lookup_geoip(dns)  # its flag, and the resolver's below: so the page's load finds them cached
             probe["resolver"] = self.netinfo.detect_dns_resolver(server.get("server_ip"), dns)
-            self.netinfo.lookup_geoip(probe["resolver"])  # so the page's load finds it cached
+            probe["answered"] = True
+            self.netinfo.lookup_geoip(probe["resolver"])
         except Exception as e:  # pylint: disable=broad-exception-caught  -- shown, as the egress check's
             probe["error"] = str(e)
+            probe["answered"] = probe["answered"] or isinstance(e, ValueError)  # detect_dns_resolver's
         return probe
 
     def dns_leak(self, server):

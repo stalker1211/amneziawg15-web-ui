@@ -162,10 +162,12 @@ class ProbeTests(unittest.TestCase):
         server = self.server()
         probe = self.check(server)
         self.asked.assert_called_once_with("10.40.0.1", "192.0.2.1")
-        self.assertEqual(probe, {"server": "192.0.2.1", "resolver": "198.51.100.53", "blocked": False, "error": None})
+        kept = {"server": "192.0.2.1", "resolver": "198.51.100.53", "blocked": False, "answered": True, "error": None}
+        self.assertEqual(probe, kept)
         self.assertIn('"dns_probe"', Path(self.manager.config_file).read_text(encoding="utf-8"))
         listed = self.http.get("/api/servers").get_json()[0]["dns_probe"]
-        self.assertEqual(set(listed) - set(probe), {"resolver_geo", "resolver_geo_country_code", "resolver_geo_owner", "leak"})
+        placed = {f"{key}_geo{field}" for key in ("server", "resolver") for field in ("", "_country_code", "_owner")}
+        self.assertEqual(set(listed) - set(probe), {*placed, "leak"})
         # Neither the dashboard's summary nor Activity has it.
         self.assertNotIn("198.51.100.53", self.http.get("/api/summary").get_data(as_text=True))
         self.assertNotIn("198.51.100.53", self.http.get("/api/activity").get_data(as_text=True))
@@ -176,9 +178,17 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual((probe["resolver"], probe["error"]), (None, "192.0.2.1 did not answer"))
         self.assertEqual(self.manager.get_server(server["id"])["egress_probe"]["external_ip"], "198.51.100.9")
 
+    def test_no_answer_is_told_from_one_that_names_no_resolver(self):
+        server = self.server()
+        self.assertIs(self.check(server, RuntimeError("192.0.2.1 did not answer"))["answered"], False)
+        probe = self.check(server, ValueError("the DNS server answered REFUSED"))
+        self.assertEqual((probe["answered"], probe["resolver"]), (True, None))
+        self.assertEqual(probe["error"], "the DNS server answered REFUSED")
+
     def test_a_server_cut_off_by_block_lan_is_not_asked(self):
         server = self.server(dns="192.168.1.4, 192.0.2.1")
-        self.assertEqual(self.check(server)["blocked"], True)
+        probe = self.check(server)
+        self.assertEqual((probe["blocked"], probe["answered"]), (True, False))
         self.asked.assert_not_called()
         self.http.post(f"/api/servers/{server['id']}/networking", json={"block_lan_cidrs": False})
         self.assertEqual(self.check(server)["resolver"], "198.51.100.53")

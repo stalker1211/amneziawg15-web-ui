@@ -54,8 +54,23 @@ class ServerUi {
         const cls = ServerUi.addrClass(value);
         const host = ServerUi.hostOf(value);
         const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || (host.includes(':') && /^[0-9a-f:.]+$/.test(host));
-        const tip = cls === 'addr-net' && ip ? ` data-tip="addr" data-addr="${escapeHtml(host)}" title="${escapeHtml(value)}"` : '';
-        return `<span class="${cls}"${tip}>${escapeHtml(value ?? '')}</span>`;
+        return `<span class="${cls}"${cls === 'addr-net' && ip ? ServerUi.addrTip(value, escapeHtml) : ''}>${escapeHtml(value ?? '')}</span>`;
+    }
+
+    // The attributes that give an element an Internet IP's tip: its own, its place's, its owner's.
+    static addrTip(value, escapeHtml) {
+        return ` data-tip="addr" data-addr="${escapeHtml(ServerUi.hostOf(value))}" title="${escapeHtml(value)}"`;
+    }
+
+    // An address's place on a card, in parts: "Netherlands / Amsterdam, North Holland" →
+    // "Amsterdam", ", North Holland", ", Netherlands", after its `owner` when that is given.
+    // A part that does not fit is not shown (`card-place`), so the country, which the flag
+    // says, goes first; the tip has them all.
+    static placeHtml(value, safe, { place = '', owner = '', flag = '' }) {
+        const [country, ...rest] = String(place || '').split(' / ');
+        const parts = [owner, ...rest.join(' / ').split(', '), country].filter(Boolean);
+        const joint = (i) => (!i ? '' : owner && i === 1 ? ' · ' : ', ');
+        return `<span class="card-place"${ServerUi.addrTip(value, safe)}>${parts.map((part, i) => `<span>${i ? '' : flag}${joint(i)}${safe(part)}</span>`).join('')}</span>`;
     }
 
     // An address with its country's flag before it, kept on one line.
@@ -127,10 +142,12 @@ class ServerUi {
     // ✗ only for the server itself: a health problem /status reports for it (from the
     // Activity ring, AmneziaApp.healthProblems). A client's trouble (an old config, maybe
     // blocked, to re-import) makes it ⚠ at most: the server works, the client's row says
-    // what is wrong. Otherwise ok while it runs, off when stopped. `items` say why, worst
-    // first, each at its own level (an old config stays bad in the tip): {level, name, words, own}.
+    // what is wrong. So does a DNS server that Block LAN cuts off: the server works, its
+    // clients resolve no name. Otherwise ok while it runs, off when stopped. `items` say why,
+    // worst first, each at its own level (an old config stays bad in the tip): {level, name, words, own}.
     static verdict(server, traffic, problems = []) {
         const items = problems.map((p) => ({ level: 'bad', name: 'Health', words: p.line, own: true }));
+        if (ServerUi.dnsCutOff(server)) items.push({ level: 'warn', name: 'Warning', words: `DNS ${server.dns_probe.server} is cut off: LAN is blocked`, own: true });
         (server.clients || []).forEach((c) => {
             const diagnosis = traffic?.[c.id]?.diagnosis?.verdict;
             if (diagnosis === 'old_config') items.push({ level: 'bad', name: c.name, words: 'trying with an old config', own: false });
@@ -138,9 +155,14 @@ class ServerUi {
             if (c.config_outdated) items.push({ level: 'warn', name: c.name, words: 'to re-import', own: false });
         });
         items.sort((a, b) => (a.level === b.level ? 0 : a.level === 'bad' ? -1 : 1));
-        const level = items.some((i) => i.own) ? 'bad' : items.length ? 'warn'
+        const level = items.some((i) => i.own && i.level === 'bad') ? 'bad' : items.length ? 'warn'
             : server.status === 'running' ? 'ok' : 'off';
         return { level, items };
+    }
+
+    // A running server whose clients cannot reach the DNS server they are given.
+    static dnsCutOff(server) {
+        return server.status === 'running' && !!server.dns_probe?.blocked;
     }
 
     // U+FE0E keeps ⚠ a text glyph in the verdict's colour, not an emoji.
@@ -185,7 +207,8 @@ class ServerUi {
 
     // A card: the head on its own ground (the mark, the name, which opens the settings,
     // Running or Stopped, + Client and the icons; the facts under them), the last hour's graph
-    // with the egress and the totals beside it, the clients, and the last event (`foot`). A
+    // with the rates and totals, the egress and the DNS beside it, the clients, and the last
+    // event (`foot`). A
     // stopped server has no graph, a Start button, and its clients folded. Stopping is the
     // switch in the settings drawer (FormUi.stateSection).
     static serverCardHtml({ server, escapeHtml, renderServerClients, verdict = ServerUi.verdict(server, server.traffic || {}), foot = '' }) {
@@ -214,32 +237,29 @@ class ServerUi {
         let egress = '<span>not checked yet</span>';
         if (probe?.external_ip) {
             const cc = String(probe.external_ip_geo_country_code || '').toUpperCase();
-            const place = probe.external_ip_geo || cc;
             egress = `${ServerUi.placedAddr(probe.external_ip, safe, cc)}
-                <span class="card-city" title="${safe(place)}">${safe(place)}</span>`;
+                ${ServerUi.placeHtml(probe.external_ip, safe, { place: probe.external_ip_geo || cc })}`;
         } else if (probe) {
             egress = `<span class="text-red-700 dark:text-[#f87171]" title="${safe(['Last check failed', probe.error].filter(Boolean).join('\n'))}">No external access</span>`;
         }
-        // The clients' names go to the public IP's provider while their traffic exits elsewhere.
-        if (server.dns_probe?.leak) egress += `<span class="pill pill-warn flex-none" data-tip="dns" data-server="${id}" title="DNS leak">DNS leak</span>`;
 
         // The last hour of a running server; a click opens the Traffic dialog. AmneziaApp
         // draws the chart and the rates into it (drawTraffic): the chart needs its width.
         const band = running ? `
             <div class="card-band">
-                <button type="button" data-action="server-traffic" data-server="${id}" aria-label="Traffic of ${safe(server.name)}: open its history"
+                <button type="button" data-action="server-traffic" data-server="${id}" aria-label="Traffic of ${safe(server.name)}: open its history" aria-describedby="band-${id}"
                     class="card-graph well text-left transition hover:bg-gray-100 hover:border-gray-400 dark:hover:bg-[#273449] dark:hover:border-[#475569]">
                     <span class="flex flex-col gap-0.5 flex-none">
                         <span class="section-title">Traffic</span>
                         <span class="text-xs text-gray-600 dark:text-[#98a6ba]">last hour</span>
                     </span>
-                    <span data-band-plot="${id}" class="flex-1 min-w-0 h-11"></span>
-                    <span data-band-now="${id}" class="flex flex-col gap-0.5 flex-none text-xs tabular-nums text-right text-gray-700 dark:text-[#bac5d4]">${ServerUi.bandNowHtml(server.traffic || {})}</span>
+                    <span data-band-plot="${id}" data-tip="band" title="Last hour" class="flex-1 min-w-0 h-11"></span>
+                    <span id="band-${id}" class="band-nums text-gray-700 dark:text-[#bac5d4]">${ServerUi.bandNumsHtml(server)}</span>
                 </button>
                 <div class="card-side well text-gray-700 dark:text-[#bac5d4]">
-                    <div class="card-line"><span class="section-title">Egress</span>${egress}
-                        <button type="button" class="icon-btn card-again" data-action="probe-egress" data-server="${id}" data-tip="egress" aria-label="Check egress IP again" title="Check egress IP again">${icon('refresh', 'w-3.5 h-3.5')}</button></div>
-                    <div class="card-line" data-total="${id}">${ServerUi.totalHtml(server.totals)}</div>
+                    <div class="card-line"><span class="section-title">Egress</span>${egress}</div>
+                    <div class="card-line"><span class="section-title">DNS</span>${ServerUi.dnsHtml(server, safe)}</div>
+                    <button type="button" class="icon-btn card-again" data-action="probe-egress" data-server="${id}" data-tip="egress" aria-label="Check egress IP and DNS again" title="Check egress IP and DNS again">${icon('refresh', 'w-3.5 h-3.5')}</button>
                 </div>
             </div>` : '';
 
@@ -270,34 +290,66 @@ class ServerUi {
         </article>`;
     }
 
-    // A server's rates now, the sum over its clients: "↓ 4.4 Mbit/s" over "↑ 0.2 Mbit/s".
-    static bandNowHtml(traffic) {
-        const C = window.Charts.C;
-        const sum = (key) => Object.values(traffic || {}).reduce((a, t) => a + (Number(t?.[key]) || 0), 0) / 1e6;
-        const line = (key, arrow, dir) => `<span class="inline-flex items-center justify-end gap-1.5"><span class="w-3 h-0.5 rounded-full ${key}"></span>${arrow} <strong class="font-semibold ${C.text}">${window.Charts.rateNum(sum(dir))}</strong> Mbit/s</span>`;
-        return line(C.dKey, '↓', 'sent_bps') + line(C.uKey, '↑', 'received_bps');
+    // The DNS line: the address the clients are given, then who answers it (`dns_probe`, the
+    // last check's). A pill is something to look at; its tip (dnsTip) says what it means.
+    static dnsHtml(server, safe) {
+        const probe = server.dns_probe;
+        const grey = 'text-gray-600 dark:text-[#98a6ba]';
+        const own = (words, cls) => `<span class="${cls}" data-tip="dns" title="DNS: ${words}">${words}</span>`;
+        const pill = (words) => own(words, 'pill pill-warn flex-none');
+        const asked = ServerUi.placedAddr(probe?.server || server.dns?.[0], safe, probe?.server_geo_country_code);
+        if (!probe) return `${asked}<span class="${grey}">not checked yet</span>`;
+        if (probe.blocked) return `${asked}${pill('Cut off')}${own('LAN is blocked', 'card-why')}`;
+        if (!probe.resolver) return `${asked}${probe.answered ? own('→ unknown', grey) : pill('No answer')}`;
+        const cc = String(probe.resolver_geo_country_code || '').toUpperCase();
+        const owner = probe.resolver_geo_owner || '';
+        const place = owner && probe.leak ? '' : probe.resolver_geo || cc; // a leak is about the owner
+        return `${asked}<span class="${grey}">→</span>`
+            + (owner || place ? ServerUi.placeHtml(probe.resolver, safe, { place, owner, flag: ServerUi.flagHtml(cc) })
+                : `<span class="card-addr">${ServerUi.addr(probe.resolver, safe)}</span>`)
+            + (probe.leak ? pill('Leak') : '');
     }
 
-    // A server's totals since its interface came up (`totals`, the kernel's counters, so a
-    // suspended or deleted client's share stays in them), on one line: "Total ↓ 19.15 GiB
-    // ↑ 3.87 GiB since 09:14"; the uptime on hover.
-    static totalHtml(totals) {
-        const C = window.Charts.C;
-        const t = totals || {};
-        const started = Number(t.since);
+    // The numbers beside a card's graph: per direction the rate now, the sum over the clients,
+    // and the total since the interface came up (`totals`, the kernel's counters, so a
+    // suspended or deleted client's share stays in them); `title` is the totals'.
+    static bandCells(server) {
+        const rate = (key) => window.Charts.rateNum(Object.values(server.traffic || {}).reduce((a, t) => a + (Number(t?.[key]) || 0), 0) / 1e6);
+        const [down, downUnit] = ServerUi.bytes(server.totals?.sent_bytes).split(' ');
+        const [up, upUnit] = ServerUi.bytes(server.totals?.received_bytes).split(' ');
+        const started = Number(server.totals?.since);
         const known = Number.isFinite(started) && started > 0;
-        let since = 'since start';
-        if (known) {
-            since = new Date(started * 1000).toDateString() === new Date().toDateString()
-                ? `since ${window.Charts.hhmm(started)}` : `since ${ServerUi.stamp(started)}`;
-        }
-        const title = known ? `Up ${ServerUi.uptime(Date.now() / 1000 - started)}` : 'Since the server started';
-        const part = (arrow, key) => {
-            const [num, unit] = ServerUi.bytes(t[key]).split(' ');
-            return `<span class="tabular-nums">${ServerUi.ARROW[arrow]} <strong class="font-semibold ${C.text}">${num}</strong> ${unit}</span>`;
+        const today = known && new Date(started * 1000).toDateString() === new Date().toDateString();
+        return {
+            cells: {
+                'rate-down': rate('sent_bps'), 'rate-up': rate('received_bps'), down, up, 'down-unit': downUnit, 'up-unit': upUnit,
+                since: `total since ${!known ? 'start' : today ? window.Charts.hhmm(started) : ServerUi.stamp(started)}`,
+            },
+            title: known ? `Up ${ServerUi.uptime(Date.now() / 1000 - started)}` : 'Since the server started',
         };
-        return `<span class="section-title">Total</span>${part('↓', 'sent_bytes')}${part('↑', 'received_bytes')}`
-            + `<span class="card-since text-gray-600 dark:text-[#98a6ba]" title="${title}">${since}</span>`;
+    }
+
+    // A tap on a total shows how long the server is up; a second one opens Traffic, as a tap
+    // anywhere else on the box does at once.
+    static bandNumsHtml(server) {
+        const { cells, title } = ServerUi.bandCells(server);
+        const total = `data-up data-tap="Traffic" title="${title}"`;
+        const strong = (name) => `<strong data-num="${name}" class="font-semibold ${window.Charts.C.text}">${cells[name]}</strong>`;
+        const row = (arrow, dir) => `<span>${ServerUi.ARROW[arrow]} ${strong(`rate-${dir}`)} Mbit/s</span> `
+            + `<span ${total}>${strong(dir)} <span data-num="${dir}-unit">${cells[`${dir}-unit`]}</span></span> `;
+        return `${row('↓', 'down')}${row('↑', 'up')}<span data-num="since" ${total} class="band-since text-gray-600 dark:text-[#98a6ba]">${cells.since}</span>`;
+    }
+
+    // A tick's numbers, in place: redrawn, they would take the tip over them away, and the
+    // second tap of a finger would be a first one again.
+    static patchBand(box, server) {
+        const { cells, title } = ServerUi.bandCells(server);
+        box.querySelectorAll('[data-num]').forEach((el) => {
+            if (el.textContent !== cells[el.dataset.num]) el.textContent = cells[el.dataset.num];
+        });
+        box.querySelectorAll('[data-up]').forEach((el) => {
+            if ((el.title || el.dataset.titleText) !== title) el.title = title; // a tip sets it aside
+        });
     }
 
     // "3 d 4 h", "2 h 10 min", "5 min": how long an interface has been up.
@@ -406,7 +458,7 @@ class ServerUi {
                 : on ? 'bg-green-500 dark:bg-[#16a34a]' : 'ring-1 ring-inset ring-gray-400 dark:ring-[#7b8aa1]'}`,
             dotTitle: suspended ? 'Suspended' : on ? 'Online' : 'Offline',
             place: endpoint
-                ? `${ServerUi.placedAddr(endpoint, safe, cc)}${where ? ` <span>${safe(where)}</span>` : ''}`
+                ? `${ServerUi.placedAddr(endpoint, safe, cc)}${where ? ` <span${ServerUi.addrTip(endpoint, safe)}>${safe(where)}</span>` : ''}`
                 : suspended ? '' : '<span class="text-gray-600 dark:text-[#98a6ba]">Not connected</span>',
             online: on ? ServerUi.onlineFor(clientTraffic.online_since) : '',
             handshake: endpoint ? ServerUi.since(clientTraffic.latest_handshake_seconds) : '',

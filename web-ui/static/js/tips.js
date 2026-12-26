@@ -40,7 +40,7 @@ class TipUi {
     /** @this {AmneziaApp} */
     registerTips() {
         const tips = {
-            server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip,
+            server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip, band: this.bandTip,
             events: this.eventsTip, egress: this.egressTip, 'public-ip': this.publicIpTip,
             diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip,
             servers: this.serversTip, clients: this.clientsTip, traffic: this.trafficTip,
@@ -169,7 +169,17 @@ class TipUi {
     /** @this {AmneziaApp} */
     sparkTip(el) {
         const { server, client } = this.tipSubject(el);
-        const spark = client && this.sparks(server)[client.id];
+        return this.lastHourTip(client && this.sparks(server)[client.id]);
+    }
+
+    /** @this {AmneziaApp} */
+    bandTip(el) {
+        const { server } = this.tipSubject(el);
+        return this.lastHourTip(server && this.trafficHistory[server.id] && this.lastHour([server], 60));
+    }
+
+    // The peak and the average of a last hour in 60 buckets, a client's or a server's.
+    lastHourTip(spark) {
         if (!spark) return '';
         const { maxOf, isNum, rateNum } = window.Charts;
         const line = (arrow, series) => {
@@ -268,65 +278,79 @@ class TipUi {
         }));
     }
 
-    // An IP's ↻: when it was checked and through what, whose it is, what it was before, and
-    // when it is checked next. `change` is the Activity event that names the one before.
+    // When an IP is checked next: a failed check comes again within 10 minutes.
     /** @this {AmneziaApp} */
-    ipCheckTip(name, { at, ok, service = '', error = '', ip = '', change = null, dns = '' }) {
-        const S = window.ServerUi;
-        const safe = (v) => this.escapeHtml(v ?? '');
+    nextCheck(at, ok) {
         const every = this.ipCheckSeconds;
         const next = Number(at) + (ok ? every : Math.min(every, 600)) - Date.now() / 1000;
-        const owner = ok ? this.geo.get(S.hostOf(ip))?.owner : '';
-        return this.tipHtml(`<strong>${name}</strong> ${!at ? 'never checked' : ok ? `checked ${this.tipTime(at)}` : `<span class="tip-bad">check failed</span> ${this.tipTime(at)}`}`, [
-            ok ? [owner, service && `asked ${service}`].filter(Boolean).map(safe).join(' · ') : safe(error),
-            change?.detail?.old ? `Was ${S.addr(change.detail.old, safe)} until ${this.tipTime(Date.parse(change.ts) / 1000)}` : '',
-            dns,
-            !every ? 'Not checked by itself: ⚙, Privacy' : !at ? '' : next > 60 ? `Next check in ${S.uptime(next)}` : 'Next check any moment',
-        ]);
+        return !every ? 'Not checked by itself: ⚙, Privacy' : !at ? '' : next > 60 ? `Next check in ${window.ServerUi.uptime(next)}` : 'Next check any moment';
     }
 
+    // The address an Activity event says was there before.
+    /** @this {AmneziaApp} */
+    wasLine(change) {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        return change?.detail?.old ? `Was ${window.ServerUi.addr(change.detail.old, safe)} until ${this.tipTime(Date.parse(change.ts) / 1000)}` : '';
+    }
+
+    // A card's ↻ checks two things, so its tip has a part for each: through what, then the
+    // address found as a client's tip shows one, with its place and owner. Under a line, when
+    // that was and when it is next.
     /** @this {AmneziaApp} */
     egressTip(el) {
         const { server } = this.tipSubject(el);
         if (!server) return '';
-        const probe = server.egress_probe || {};
-        return this.ipCheckTip('Egress IP', {
-            at: probe.checked_at, ok: !!probe.external_ip, service: probe.service_name || probe.service, error: probe.error, ip: probe.external_ip,
-            change: this.recentActivity.find((e) => e.event === 'egress.change' && e.server_id === server.id),
-            dns: this.dnsLine(server.dns_probe),
-        });
-    }
-
-    // Who really answers the DNS server the clients are given, or why that is not known.
-    /** @this {AmneziaApp} */
-    dnsLine(dns) {
-        if (!dns?.server) return '';
         const S = window.ServerUi;
         const safe = (v) => this.escapeHtml(v ?? '');
-        const asked = `DNS ${S.addr(dns.server, safe)}`;
-        if (dns.blocked) return `${asked} <span class="tip-warn">is cut off</span>: a private address, and LAN is blocked`;
-        if (!dns.resolver) return `${asked}: ${safe(dns.error || 'no answer')}`;
-        const whose = [dns.resolver_geo_owner, dns.resolver_geo || dns.resolver_geo_country_code].filter(Boolean).map(safe).join(', ');
-        return `${asked} answered by ${S.flagHtml(dns.resolver_geo_country_code)}${S.addr(dns.resolver, safe)}${whose ? ` · ${whose}` : ''}`;
+        const probe = server.egress_probe || {};
+        const dns = server.dns_probe || {};
+        const at = probe.checked_at;
+        const ok = !!probe.external_ip;
+        const place = (ip, cc, geo, owner) => [`${S.placedAddr(ip, safe, cc)}${geo ? ` · ${safe(geo)}` : ''}`, safe(owner)];
+        const egress = !at ? ['not checked yet']
+            : ok ? place(probe.external_ip, probe.external_ip_geo_country_code, probe.external_ip_geo, probe.external_ip_geo_owner)
+                : ['<span class="tip-bad">No external access</span>', safe(probe.error)];
+        const answer = !dns.server ? ['not checked yet']
+            : dns.resolver ? place(dns.resolver, dns.resolver_geo_country_code, dns.resolver_geo, dns.resolver_geo_owner)
+                : [dns.blocked ? '<span class="tip-warn">Cut off</span>: LAN is blocked' : dns.answered ? 'Resolver unknown' : '<span class="tip-warn">No answer</span>'];
+        const service = safe(probe.service_name || probe.service);
+        return this.tipHtml(`<strong>Egress</strong>${at && service ? ` via ${service}` : ''}`, [
+            ...egress,
+            this.wasLine(this.recentActivity.find((e) => e.event === 'egress.change' && e.server_id === server.id)),
+        ])
+            + `<div class="tip-part">${this.tipHtml(`<strong>DNS</strong>${dns.server ? ` via ${S.placedAddr(dns.server, safe, dns.server_geo_country_code)}` : ''}`, answer)}</div>`
+            + `<div class="tip-part tip-line">${[at && `Checked ${this.tipTime(at)}`, this.nextCheck(at, ok)].filter(Boolean).join(' · ')}</div>`;
     }
 
+    // What the DNS line's pill, or its "unknown", means for the clients.
     /** @this {AmneziaApp} */
     dnsTip(el) {
-        const { server } = this.tipSubject(el);
-        if (!server?.dns_probe) return '';
-        return this.tipHtml('<strong class="tip-warn">DNS leak</strong>', [
-            this.dnsLine(server.dns_probe),
-            'The names clients look up go to the public IP\'s provider,<br>while their traffic exits elsewhere',
-        ]);
+        const dns = this.tipSubject(el).server?.dns_probe;
+        if (!dns) return '';
+        const error = dns.error ? this.escapeHtml(dns.error) : '';
+        if (dns.blocked) {
+            return this.tipHtml('<strong class="tip-warn">DNS cut off</strong>', [
+                'Clients connect, and names do not resolve:<br>a private address, and LAN is blocked',
+            ]);
+        }
+        if (dns.leak) {
+            return this.tipHtml('<strong class="tip-warn">DNS leak</strong>', [
+                'The names clients look up go to the public IP\'s provider,<br>while their traffic exits elsewhere',
+            ]);
+        }
+        return dns.answered
+            ? this.tipHtml('<strong>Resolver unknown</strong>', ['It answers, and does not say who does:<br>the clients\' names may well resolve', error])
+            : this.tipHtml('<strong class="tip-warn">No answer</strong>', ['Clients connect, and names may not resolve', error]);
     }
 
     /** @this {AmneziaApp} */
     publicIpTip() {
-        const check = this.publicIpCheck;
-        return this.ipCheckTip('Public IP', {
-            at: check?.at, ok: !!check?.ok, error: 'No service answered', ip: this.currentPublicIp,
-            change: this.recentActivity.find((e) => e.event === 'public_ip.change'),
-        });
+        const { at = 0, ok = false } = this.publicIpCheck || {};
+        return this.tipHtml(`<strong>Public IP</strong> ${!at ? 'never checked' : ok ? `checked ${this.tipTime(at)}` : `<span class="tip-bad">check failed</span> ${this.tipTime(at)}`}`, [
+            at && !ok ? 'No service answered' : '',
+            this.wasLine(this.recentActivity.find((e) => e.event === 'public_ip.change')),
+            this.nextCheck(at, ok),
+        ]);
     }
 
     // Every Internet IP's (ServerUi.addr), the same wherever it shows: flag and address, its

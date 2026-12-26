@@ -176,12 +176,14 @@ function check(label, condition, detail) {
             const band = document.querySelector(`article[data-server-id="${s.id}"] .card-graph`);
             return s.status === 'running' ? !!band?.querySelector('[data-band-plot] svg path') : !band;
         })));
-        // Beside it, the interface's totals since it came up (2.6): a size and a start time.
-        check('a totals box on running cards only, with its sizes and start', await page.evaluate(() => amneziaApp.lastServers.every((s) => {
-            const box = document.querySelector(`article[data-server-id="${s.id}"] [data-total]`);
+        // Beside the graph, per direction the rate and the total since the interface came up; the
+        // box's name hides what is inside a button, so the numbers are its description.
+        check('the rates and the totals beside the graph on running cards only, and named by its button', await page.evaluate(() => amneziaApp.lastServers.every((s) => {
+            const box = document.getElementById(`band-${s.id}`);
             if (s.status !== 'running') return !box;
             const text = box?.textContent.replace(/\s+/g, ' ') || '';
-            return /Total/i.test(text) && /since \S/.test(text) && /↓ [\d.]+ (B|KiB|MiB|GiB|TiB)/.test(text) && /↑ [\d.]+ /.test(text);
+            return /^↓ [\d.]+ Mbit\/s [\d.]+ (B|KiB|MiB|GiB|TiB) ↑ [\d.]+ Mbit\/s [\d.]+ (B|KiB|MiB|GiB|TiB) total since \S/.test(text)
+                && box.closest('button').getAttribute('aria-describedby') === box.id;
         })));
         check('a sparkline under Now on online rows only', await page.evaluate(() => amneziaApp.lastServers.every((s) =>
             (s.clients || []).every((c) => {
@@ -708,8 +710,8 @@ function check(label, condition, detail) {
     // The longest things a card holds stay inside its box, on both sides of each layout's edge.
     const spills = {};
     const rows = {}; // a client with a long name and place
-    const places = {}; // the egress's place in full
-    for (const width of [390, 719, 720, 744, 900, 999, 1000, 1069, 1129, 1130, 1280]) {
+    const lines = {}; // the Egress and DNS lines, long
+    for (const width of [390, 719, 720, 744, 820, 900, 999, 1000, 1069, 1129, 1130, 1280]) {
         await page.setViewport({ width, height: 1000 });
         await wait(150);
         spills[width] = await page.evaluate(() => {
@@ -718,6 +720,7 @@ function check(label, condition, detail) {
                 ...s,
                 totals: { since: Date.now() / 1000 - 3 * 86400, sent_bytes: 119.15 * GiB, received_bytes: 113.87 * GiB },
                 egress_probe: { external_ip: '198.51.100.161', external_ip_geo: 'United States / Scottsdale, Arizona', external_ip_geo_country_code: 'US', service_name: 'ident.me', checked_at: Date.now() / 1000 - 3000 },
+                dns_probe: { server: '192.0.2.101', resolver: '198.51.100.53', leak: true, resolver_geo_country_code: 'US', resolver_geo_owner: 'Example Cable Communications of North Carolina' },
             }));
             document.getElementById('serversList').innerHTML = long.map((server) => window.ServerUi.serverCardHtml({
                 server, escapeHtml: (v) => amneziaApp.escapeHtml(v), renderServerClients: () => window.ServerUi.renderServerClientsHtml({
@@ -727,7 +730,7 @@ function check(label, condition, detail) {
                 }),
                 verdictOf: (x) => amneziaApp.serverVerdict(x), footOf: () => '',
             })).join('');
-            const over = [...document.querySelectorAll('.card-side')].map((box) => Math.ceil(
+            const over = [...document.querySelectorAll('.card-side, .card-graph')].map((box) => Math.ceil(
                 Math.max(...[...box.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right)) - box.getBoundingClientRect().right));
             return over.length ? Math.max(...over) : null;
         });
@@ -737,15 +740,26 @@ function check(label, condition, detail) {
             return { height: row.offsetHeight, name: cut(row.querySelector('.name-link')), place: cut(row.querySelector('[data-cell="place"]').lastElementChild),
                 over: Math.ceil(row.querySelector('.cl-total').getBoundingClientRect().right - row.getBoundingClientRect().right) };
         });
-        places[width] = await page.evaluate(() => {
-            const city = document.querySelector('.card-city');
-            return city.scrollWidth <= city.clientWidth && city.title === 'United States / Scottsdale, Arizona';
+        lines[width] = await page.evaluate(() => {
+            const side = document.querySelector('.card-side');
+            const [egress, dns] = side.querySelectorAll('.card-line');
+            const [place, owner] = side.querySelectorAll('.card-place');
+            // The parts on the first line: one that does not fit wraps under it, out of sight.
+            const shown = [...place.children].filter((el) => el.offsetTop === place.children[0].offsetTop);
+            const again = side.querySelector('.card-again').getBoundingClientRect();
+            const pill = side.querySelector('.pill').getBoundingClientRect();
+            return { place: shown.map((el) => el.textContent).join(''), whole: shown.every((el) => el.scrollWidth <= el.clientWidth
+                && el.getBoundingClientRect().right <= place.getBoundingClientRect().right + 1), one: Math.max(egress.offsetHeight, dns.offsetHeight) <= 24,
+                tips: [place, owner].map((el) => el.dataset.addr).join(), pill: pill.width > 30 && pill.right <= again.left,
+                plot: document.querySelector('[data-band-plot]').clientWidth };
         });
     }
     await page.evaluate(() => amneziaApp.loadServers());
     await page.setViewport({ width: 1280, height: 1000 });
     await wait(400);
-    check('the egress shows a long place in full at every width', Object.values(places).every(Boolean), places);
+    check('Egress and DNS: a line each at every width, of the place first the country and then the region gone, never half a word; the owner cut before its pill, both with the address\'s tip',
+        lines[1280].place === 'Scottsdale, Arizona, United States' && lines[1000].place === 'Scottsdale, Arizona' && lines[820].place === 'Scottsdale' && lines[390].place === 'Scottsdale'
+            && Object.values(lines).every((l) => 'Scottsdale, Arizona, United States'.startsWith(l.place) && l.whole && l.one && l.pill && l.plot >= 55 && l.tips === '198.51.100.161,198.51.100.53'), lines);
     check('a client\'s long place shows in full, its long name too on a desktop; the table\'s rows are 44 px from 1000 px',
         [1000, 1069, 1130, 1280].every((w) => rows[w].height === 44) && rows[999].height > 44 && !rows[1130].name
             && Object.entries(rows).every(([w, r]) => r.over <= 0 && (!r.place || (Number(w) >= 1000 && Number(w) < 1130))), rows);
@@ -765,7 +779,7 @@ function check(label, condition, detail) {
     await page.evaluate(() => amneziaApp.loadServers());
     await page.setViewport({ width: 1280, height: 1000 });
     await wait(400);
-    check('Egress and Total stay inside their box at every layout\'s edge', Object.values(spills).every((v) => v !== null && v <= 0), spills);
+    check('the numbers, Egress and DNS stay inside their boxes at every layout\'s edge', Object.values(spills).every((v) => v !== null && v <= 0), spills);
     check('a name, which may be cut, has the whole of it in its tip', await page.evaluate(() =>
         [...document.querySelectorAll('.name-link')].length > 0
         && [...document.querySelectorAll('.name-link')].every((el) => (el.title || el.dataset.titleText) === el.textContent)));
@@ -897,36 +911,56 @@ function check(label, condition, detail) {
     check('each IP\'s ↻ says how its last check went, in five looks, and no line on the card does',
         checks.rule === 'ok,ok,late,,bad,never' && checks.seen === 'ok/ok/true late/late/true bad/bad/true' && checks.colours === 5 && !checks.text, checks);
 
-    // The DNS check (2.14): a pill on the card only for a leak, the resolver and whose it is in
-    // the egress tip, and there too why a server cut off by Block LAN was not asked.
+    // The DNS line: the address the clients are given, then who answers it, or a pill whose tip
+    // says what it means. Only a server cut off by Block LAN makes the mark ⚠, with a row in the
+    // Attention box. The ↻ checks both, so its tip says how both went, without an owner.
     const dns = await page.evaluate(() => {
         const server = amneziaApp.lastServers.find((s) => s.status === 'running');
-        const { dns_probe: was } = server;
+        const { dns_probe: was, dns: wasDns } = server;
+        const { clients, recentActivity } = { clients: server.clients, recentActivity: amneziaApp.recentActivity };
+        Object.assign(server, { clients: [], dns: ['192.0.2.7', '192.0.2.8'] }); // nothing else to look at
+        amneziaApp.recentActivity = [];
         const card = () => document.querySelector(`article[data-server-id="${server.id}"]`);
+        const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.replace(/\s+/g, ' ').trim(); };
         const look = (probe) => {
             server.dns_probe = probe;
             amneziaApp.renderServers(amneziaApp.lastServers);
-            const pill = card().querySelector('.card-side [data-tip="dns"]');
-            const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent; };
-            return { pill: pill?.textContent || '', inside: !pill || pill.getBoundingClientRect().right <= card().getBoundingClientRect().right,
-                tip: text(amneziaApp.egressTip(card().querySelector('[data-tip="egress"]'))), own: pill ? text(amneziaApp.dnsTip(pill)) : '' };
+            const line = card().querySelectorAll('.card-line')[1];
+            const own = line.querySelector('[data-tip="dns"]');
+            return { line: text(line.innerHTML), pill: line.querySelector('.pill')?.textContent || '', tip: own ? text(amneziaApp.dnsTip(own)) : '',
+                again: text(amneziaApp.egressTip(card().querySelector('[data-tip="egress"]'))), mark: card().querySelector('[data-mark]').textContent[0],
+                server: text(amneziaApp.serverTip(card().querySelector('[data-mark]'))),
+                row: [...document.querySelectorAll('#attentionRows .attn-row')].filter((r) => /^⚠.*DNS cut off/.test(text(r.innerHTML))).map((r) => r.querySelector('button').dataset.action).join() };
         };
-        const base = { server: '192.0.2.1', resolver: '198.51.100.53', blocked: false, error: null, leak: false,
-            resolver_geo: 'Amsterdam', resolver_geo_country_code: 'NL', resolver_geo_owner: 'Example <DNS>' };
-        const none = { ...base, resolver: null, resolver_geo: null, resolver_geo_country_code: null, resolver_geo_owner: null };
+        const base = { server: '192.0.2.1', resolver: '198.51.100.53', blocked: false, answered: true, error: null, leak: false,
+            resolver_geo: 'Netherlands / Amsterdam, North Holland', resolver_geo_country_code: 'NL', resolver_geo_owner: 'Example <DNS>', server_geo_country_code: 'US' };
+        const none = { ...base, resolver: null, answered: false, resolver_geo: null, resolver_geo_country_code: null, resolver_geo_owner: null };
         const out = {
-            fine: look(base), leak: look({ ...base, leak: true }), blocked: look({ ...none, server: '192.168.1.4', blocked: true }),
-            failed: look({ ...none, error: '192.0.2.1 did not answer' }), never: look(undefined),
+            fine: look(base), place: look({ ...base, resolver_geo_owner: null }), bare: look({ ...none, answered: true, resolver: '2001:db8::53' }),
+            leak: look({ ...base, leak: true }), blocked: look({ ...none, server: '192.168.1.4', server_geo_country_code: null, blocked: true }),
+            failed: look({ ...none, error: '192.0.2.1 did not answer' }), unknown: look({ ...none, answered: true, error: 'the DNS server answered REFUSED' }), never: look(undefined),
         };
-        server.dns_probe = was;
+        Object.assign(server, { dns_probe: was, dns: wasDns, clients });
+        amneziaApp.recentActivity = recentActivity;
         amneziaApp.renderServers(amneziaApp.lastServers);
         return out;
     });
-    check('the DNS check: a pill for a leak alone, the resolver in the egress tip, a cut-off server said so',
-        !dns.fine.pill && /DNS 192\.0\.2\.1 answered by .*198\.51\.100\.53 · Example <DNS>, Amsterdam/.test(dns.fine.tip)
-        && dns.leak.pill === 'DNS leak' && dns.leak.inside && /^DNS leak/.test(dns.leak.own) && /exits elsewhere/.test(dns.leak.own)
-        && !dns.blocked.pill && /192\.168\.1\.4 is cut off/.test(dns.blocked.tip) && /did not answer/.test(dns.failed.tip)
-        && !dns.never.pill && !/DNS|undefined/.test(dns.never.tip), dns);
+    const quiet = Object.entries(dns).filter(([key]) => key !== 'blocked').map(([, seen]) => seen);
+    check('the DNS line: who answers by owner and place, or address; Leak, Cut off, No answer, unknown and not checked yet',
+        dns.fine.line === 'DNS🇺🇸192.0.2.1→🇳🇱Example <DNS> · Amsterdam, North Holland, Netherlands' && /→🇳🇱Amsterdam, North Holland, Netherlands$/u.test(dns.place.line)
+        && /→2001:db8::53$/.test(dns.bare.line) && dns.leak.pill === 'Leak' && /→🇳🇱Example <DNS>Leak$/u.test(dns.leak.line)
+        && dns.blocked.line === 'DNS192.168.1.4Cut offLAN is blocked' && dns.failed.line === 'DNS🇺🇸192.0.2.1No answer'
+        && dns.unknown.line === 'DNS🇺🇸192.0.2.1→ unknown' && !dns.unknown.pill && dns.never.line === 'DNS192.0.2.7not checked yet' && !dns.fine.tip, dns);
+    check('its tips say what it means for the clients, and the ↻\'s what both checks found, each address with its flag, place and owner',
+        /exits elsewhere/.test(dns.leak.tip) && /names do not resolve/.test(dns.blocked.tip) && /may not resolve.*did not answer/.test(dns.failed.tip)
+        && /may well resolve.*REFUSED/.test(dns.unknown.tip)
+        && Object.values(dns).every((seen) => /^Egress via \S+? ?🇳🇱\S+ · .*DNS.*Checked \d/u.test(seen.again) && !/undefined|null/.test(seen.again))
+        && /DNS via 🇺🇸192\.0\.2\.1🇳🇱198\.51\.100\.53 · Netherlands \/ Amsterdam, North HollandExample <DNS>Checked/u.test(dns.fine.again)
+        && /DNS via 192\.168\.1\.4Cut off: LAN is blocked/.test(dns.blocked.again) && /192\.0\.2\.1No answer/.test(dns.failed.again)
+        && /192\.0\.2\.1Resolver unknown/.test(dns.unknown.again) && /DNSnot checked yet/.test(dns.never.again), dns);
+    check('a DNS server cut off makes the mark ⚠ and a row with Settings in the Attention box; nothing else the check finds does',
+        dns.blocked.mark === '⚠' && /DNS 192\.168\.1\.4 is cut off: LAN is blocked/.test(dns.blocked.server) && dns.blocked.row === 'server-settings'
+        && quiet.every((seen) => seen.mark === '✓' && !seen.row), dns);
 
     // Every tip of the page: a bold head first, nothing undefined; a client's and a server's
     // with the last 24 hours, asked once.
@@ -953,6 +987,7 @@ function check(label, condition, detail) {
         out.asked = asked;
         const row = name.closest('li');
         for (const [key, el] of Object.entries({ handshake: row.querySelector('[data-tip="handshake"]'), egress: card.querySelector('[data-tip="egress"]'),
+            graph: card.querySelector('[data-tip="band"]'), city: card.querySelector('.card-place'), from: row.querySelector('[data-cell="place"] > [data-tip="addr"]'),
             publicIp: document.getElementById('refreshIpBtn'), address: row.querySelector('[data-tip="addr"]'), servers: document.querySelector('[data-tip="servers"]'),
             clients: document.querySelector('[data-tip="clients"]'), traffic: document.querySelector('[data-tip="traffic"]'), events: card.querySelector('.card-foot') })) {
             out.others[key] = el && el.getClientRects().length ? await show(el) : 'not here';
@@ -1017,18 +1052,21 @@ function check(label, condition, detail) {
         for (const [key, selector, next, opens] of [
             ['server', 'h3 .name-link', 'settings', 'drawer'], ['client', 'li .name-link', 'settings', 'drawer'],
             ['diagnosis', '[data-action="client-diagnosis"][data-tip]', 'evidence', 'dialog'], ['reimport', '[data-tip="reimport"]', 'QR code', 'dialog'],
+            ['total', '.band-nums [data-num="down"]', 'Traffic', 'dialog'], ['its date', '.band-since', 'Traffic', 'dialog'],
             ['line', '.card-foot', 'Activity', 'dialog'], ['address in the line', '.card-foot [data-tip="addr"]', 'Activity', 'dialog']]) {
             await wait(400); // the scroll of the one before is over
             const at = await spot(selector);
             if (!at) { twice[key] = 'not here'; continue; }
             await wait(100);
             const first = await seenAfter(() => tapAt(at));
+            // A tick between the two: the numbers change under the tip, and it stays.
+            await pad.evaluate(() => amneziaApp.drawTraffic());
             const second = await seenAfter(() => tapAt(at));
             twice[key] = first.tip && first.next === `tap again: ${next}` && !first.open && !second.tip && second.open === opens ? 'ok' : { first, second };
             await shut();
         }
-        check('a touch: a name, a pill and the last line show their tip first, then act; an address in the line is the line\'s',
-            Object.values(twice).every((v) => v === 'ok' || v === 'not here') && [twice.server, twice.client, twice.line].every((v) => v === 'ok'), twice);
+        check('a touch: a name, a pill, a total and the last line show their tip first, then act, a tick between them too; an address in the line is the line\'s',
+            Object.values(twice).every((v) => v === 'ok' || v === 'not here') && [twice.server, twice.client, twice.line, twice.total, twice['its date']].every((v) => v === 'ok'), twice);
 
         const once = {};
         const name = 'li .name-link';
@@ -1036,6 +1074,13 @@ function check(label, condition, detail) {
         await wait(100);
         once.qr = (await seenAfter(() => tapAt(qr))).open === 'dialog';
         await shut();
+        for (const [key, selector] of [['graph', '[data-band-plot]'], ['rate', '[data-num="rate-down"]']]) {
+            const on = await spot(selector);
+            await wait(100);
+            const opened = await seenAfter(() => tapAt(on));
+            once[key] = opened.open === 'dialog' && !opened.tip;
+            await shut();
+        }
         const dots = await spot('li [data-action="client-menu"]');
         await wait(100);
         once.menu = (await seenAfter(() => tapAt(dots))).open === 'menu';
@@ -1075,7 +1120,7 @@ function check(label, condition, detail) {
         await pad.focus(name);
         once.keyboard = (await seenAfter(() => pad.keyboard.press('Enter'))).open === 'drawer';
         await shut();
-        check('a touch: QR, ⋯ and ↻ act at once, a scroll from a name does nothing; a mouse and Enter act at once', Object.values(once).every(Boolean), once);
+        check('a touch: QR, the graph, a rate, ⋯ and ↻ act at once, a scroll from a name does nothing; a mouse and Enter act at once', Object.values(once).every(Boolean), once);
         // A drawer opens with no field focused (iPadOS shows its keyboard bar for one): it has the
         // focus itself, and Tab goes to its first control.
         const focused = await pad.evaluate(async () => {

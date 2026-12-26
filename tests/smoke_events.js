@@ -92,18 +92,18 @@ const streamOpen = () => !!(amneziaApp.events && amneziaApp.events.readyState ==
             && window.__spark.now() > window.__spark.newest;
     }, 20000));
 
-    // And the totals box beside the band (2.6) takes the tick's totals: marked stale here,
-    // it is drawn again, from counters newer than the ones the page loaded with.
+    // And the numbers beside the graph take the tick's totals: marked stale here, they are
+    // written again, from counters newer than the ones the page loaded with, into the same elements.
     await page.evaluate(() => {
         const server = amneziaApp.lastServers.find((s) => s.totals);
         window.__total = { id: server?.id, sent: server?.totals.sent_bytes };
-        const box = document.querySelector(`[data-total="${server?.id}"]`);
-        if (box) box.textContent = 'stale';
+        window.__total.el = document.querySelector(`#band-${server?.id} [data-num="down"]`);
+        if (window.__total.el) window.__total.el.textContent = 'stale';
     });
-    check('a traffic_update redraws the totals box with newer counters', await waitFor(page, () => {
+    check('a traffic_update writes newer counters into the totals, in place', await waitFor(page, () => {
         const server = amneziaApp.lastServers.find((s) => s.id === window.__total.id);
-        const box = document.querySelector(`[data-total="${window.__total.id}"]`);
-        return !!box && /Total/i.test(box.textContent) && server.totals.sent_bytes > window.__total.sent;
+        const { el } = window.__total;
+        return !!el?.isConnected && /^[\d.]+$/.test(el.textContent) && server.totals.sent_bytes > window.__total.sent;
     }, 20000));
 
     // --- the browser gives the stream up ------------------------------------

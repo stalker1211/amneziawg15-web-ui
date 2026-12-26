@@ -163,6 +163,7 @@
     .tip-bad { @apply text-red-700 dark:text-[#f87171]; }
     .tip-head > .sw { margin-right: 6px; }
     /* What a second tap does; a quick one must not zoom the page. */
+    .tip-part { @apply mt-1.5 pt-1.5 border-t border-gray-300 dark:border-[#475569]; } /* a tip of several things */
     .tip-next { @apply mt-1 text-gray-600 dark:text-[#98a6ba]; }
     [data-tap] { touch-action: manipulation; }
     /* The last 24 hours; its height kept while they load, so the tip does not jump. */
@@ -225,17 +226,28 @@
     .card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; order: 3; flex: 1 1 100%; min-width: 0; font-size: 13px; }
     .card-btns { display: flex; align-items: center; gap: 2px; flex: none; }
     .card-btns > .btn { margin-right: 5px; }
-    /* The graph, and as wide beside it the egress and the totals. */
+    /* The graph with its numbers, and beside it the egress and the DNS, a line each. */
     .card-band {
         @apply border-t border-gray-300 dark:border-[#334155];
-        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 14px 20px 16px;
+        display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; padding: 14px 20px 16px;
     }
     .card-graph { display: flex; align-items: center; gap: 14px; padding: 10px 14px; min-width: 0; }
-    .card-side { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 6px 7px 6px 14px; min-width: 0; font-size: 13px; }
+    /* Per direction the rate and the total, their numbers under each other. */
+    .band-nums {
+        display: grid; grid-template-columns: auto auto; gap: 0 14px; flex: none; font-size: 12px; line-height: 15px;
+        text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .band-since { grid-column: 1 / -1; font-size: 11px; line-height: 14px; }
+    .card-side { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; align-items: center; gap: 4px 8px; padding: 6px 7px 6px 14px; min-width: 0; font-size: 13px; }
     .card-line { display: flex; align-items: center; gap: 7px; min-height: 24px; white-space: nowrap; min-width: 0; }
     .card-line > .section-title { width: 53px; flex: none; }
-    .card-city { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    .card-again { width: 22px; height: 22px; margin-left: auto; }
+    /* A place in parts, one line high: a part that does not fit wraps under it, out of sight.
+       The first stays and is cut (its tip has the whole); "LAN is blocked" shows whole or not. */
+    .card-place, .card-why { display: flex; flex-wrap: wrap; height: 1.5em; min-width: 0; overflow: hidden; }
+    .card-place > span { white-space: pre; }
+    .card-place > :first-child, .card-addr { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .card-why::before { content: ""; width: 1px; height: 1.5em; } /* a first line, so the words wrap under it */
+    .card-again { grid-column: 2; grid-row: 1 / span 2; width: 22px; height: 22px; }
     /* The last event, and at the end the last alert when it is an older one. Without an event
        the card ends with its rows, whose tint then follows its corners. */
     .card-foot { padding: 8px 20px; }
@@ -300,9 +312,7 @@
         .cl-heads .cl-total { display: block; text-align: right; }
         ul .cl-total > span { display: flex; justify-content: space-between; }
     }
-    /* The table at its narrowest: a long place of the egress takes a second line, and
-       Re-import is its icon, so its row's address shows whole. */
-    @media (min-width: 1000px) and (max-width: 1129px) { .card-city { white-space: normal; } }
+    /* The table at its narrowest: Re-import is its icon, so its row's address shows whole. */
     @media (min-width: 1000px) and (max-width: 1069px) { .pill-word { display: none; } }
     @media (max-width: 999px) {
         .strip { grid-template-columns: 1.2fr 1fr 1fr 1.2fr; padding: 9px 0; }
@@ -313,8 +323,6 @@
         .card-side { padding-left: 12px; font-size: 12.5px; }
         .card-line { gap: 6px; }
         .card-line > .section-title { width: 54px; }
-        .card-city { white-space: normal; } /* a long place takes a second line */
-        .card-since { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .cl-row {
             grid-template-columns: 180px minmax(0, 1fr) 132px 80px; padding-block: 7px 9px; font-size: 13px;
             grid-template-areas: "name from now ctl" "name seen total total";
@@ -331,7 +339,7 @@
         .cl-heads { grid-template-areas: "name"; grid-template-columns: 1fr; padding-block: 0; }
         .cl-heads > :not(.cl-name, .cl-fold-word) { display: none; }
     }
-    @media (min-width: 720px) and (max-width: 799px) { .card-since { display: none; } } /* no room for a date */
+    @media (min-width: 720px) and (max-width: 799px) { .card-band { grid-template-columns: repeat(2, minmax(0, 1fr)); } } /* room for a city */
     /* A phone: the name with its buttons, where from and when, now and the totals. */
     @media (max-width: 719px) {
         .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
@@ -342,10 +350,8 @@
         .card-act { display: none; } /* in ⋯ */
         .card-band { grid-template-columns: minmax(0, 1fr); padding: 10px 12px 12px; }
         .foot-alert { display: none; }
-        .card-side { gap: 2px; padding: 6px 8px 6px 12px; font-size: 12px; }
-        .card-line { flex-wrap: wrap; gap: 0 7px; position: relative; padding: 2px 24px 2px 57px; min-height: 20px; }
-        .card-line > .section-title { position: absolute; left: 0; top: 4px; }
-        .card-again { position: absolute; right: 0; top: 0; }
+        .card-side { row-gap: 2px; padding: 6px 8px 6px 12px; font-size: 12px; }
+        .card-line { min-height: 22px; }
         .card-foot { padding-inline: 14px; }
         .cl-row { display: flex; flex-wrap: wrap; padding: 5px 8px 8px 14px; gap: 1px 8px; font-size: 12px; }
         .cl-heads { padding-block: 0; }

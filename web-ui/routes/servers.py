@@ -128,8 +128,9 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
 
         if isinstance(server.get("dns_probe"), dict):
             dns = dict(server["dns_probe"])
-            dns["resolver_geo"], dns["resolver_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(dns.get("resolver"))
-            dns["resolver_geo_owner"] = amnezia_manager.netinfo.geoip_owner(dns.get("resolver"))
+            for key in ("server", "resolver"):
+                dns[f"{key}_geo"], dns[f"{key}_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(dns.get(key))
+                dns[f"{key}_geo_owner"] = amnezia_manager.netinfo.geoip_owner(dns.get(key))
             dns["leak"] = amnezia_manager.dns_leak(server)
             item["dns_probe"] = dns
         return item
