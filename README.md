@@ -110,7 +110,8 @@ it started, so clients deleted since still count.
 Under **Egress** a card shows where the clients' traffic leaves, and under **DNS** the
 address they are given and who really answers it. *Leak*: their names go to your own
 provider while the traffic exits elsewhere. *Cut off*: a private address while LAN is
-blocked, so no name resolves. *No answer*: the DNS server is silent. ↻ checks both again.
+blocked, so no name resolves; give the server another DNS in its settings. *No answer*: the DNS
+server is silent. ↻ checks both again.
 
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
@@ -424,6 +425,7 @@ API with your cached credential.
 | POST | `/api/servers/<id>/networking` | NAT / LAN-block / `connection_analyzer`; a NAT or LAN change reapplies iptables and, on a running server, re-checks the egress |
 | POST | `/api/servers/<id>/rename` | `{"name": "..."}` |
 | POST | `/api/servers/<id>/endpoint-host` | `{"endpoint_host": "vpn.example.com"}`: what client configs dial (empty: the detected IP) |
+| POST | `/api/servers/<id>/dns` | `{"dns": "1.1.1.1, 9.9.9.9"}`: the DNS servers in the client configs; no restart |
 | POST | `/api/servers/<id>/egress-ip` | probe the server's outbound IP and its DNS (also done by itself after a start or a networking change, and on the `IP_CHECK` schedule) |
 | POST | `/api/servers/<id>/clients` | add (`name`, optional `client_params`, `copy_from_client_id`, `allowed_ips`) |
 | DELETE | `/api/servers/<id>/clients/<cid>` | delete client |
@@ -439,7 +441,7 @@ API with your cached credential.
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
 | POST | `/api/settings/telegram-test` | `{"token", "chat"}`, each the stored one when left out: one message, or with an empty chat the chats that wrote to the bot; saves nothing |
 | POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; saves nothing |
-| POST | `/api/validate` | dry-run a form: `{"server": {...}}`, `{"server_id", "protocol", "transport_params", "endpoint_host"}` or `{"server_id", "client_params", "allowed_ips"}` → `{"errors", "warnings"}` (a transport change also gets the re-import counts) |
+| POST | `/api/validate` | dry-run a form: `{"server": {...}}`, `{"server_id", "protocol", "transport_params", "endpoint_host", "dns"}` or `{"server_id", "client_params", "allowed_ips"}` → `{"errors", "warnings"}` (a transport change also gets the re-import counts) |
 | GET | `/api/system/status` | health, counts, public IP and its last check, the running build |
 | GET | `/api/system/awg-log` | tail the daemon log (`?interface=&lines=`) |
 | POST | `/api/system/refresh-ip` | re-detect the public IP (`502`, nothing changed, when detection fails) |

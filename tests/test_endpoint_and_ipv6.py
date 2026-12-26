@@ -140,6 +140,46 @@ class FlagTests(unittest.TestCase):
         # A new WAN address reaches only the server that still dials it.
         self.assertEqual(self.outdated(), {"desk"})
 
+    def test_a_servers_dns_changes_without_a_restart_and_flags_its_clients(self):
+        url = f"/api/servers/{self.home['id']}/dns"
+        old = self.manager.get_server(self.home["id"])["dns"]
+        for bad, why in ((" , ", "at least one"), ("", "at least one"), (None, "at least one"), ([], "at least one"),
+                         ("dns.example", "Invalid DNS server IP"), ("192.0.2.1, 2001:db8::1", "Invalid DNS server IP")):  # fmt: skip
+            refused = self.http.post(url, json={"dns": bad})
+            self.assertEqual((refused.status_code, why in refused.get_json()["error"]), (400, True), bad)
+        self.assertEqual(self.manager.get_server(self.home["id"])["dns"], old)
+        self.assertEqual(self.http.post("/api/servers/none/dns", json={"dns": "192.0.2.1"}).status_code, 404)
+
+        with mock.patch.object(self.manager, "stop_server") as stop, mock.patch.object(self.manager, "start_server") as start:
+            saved = self.http.post(url, json={"dns": "192.0.2.1,192.0.2.2"}).get_json()
+            stop.assert_not_called()
+            start.assert_not_called()
+        self.assertEqual(saved["dns"], ["192.0.2.1", "192.0.2.2"])
+        self.assertEqual(self.outdated(), {"phone", "laptop"})
+        self.assertIn("DNS = 192.0.2.1, 192.0.2.2\n", self.config(self.phone))
+        # The same again changes nothing, and records nothing.
+        self.http.post(url, json={"dns": ["192.0.2.1", "192.0.2.2"]})
+        self.assertEqual([e["event"] for e in self.http.get("/api/activity").get_json()["events"]].count("server.dns"), 1)
+
+    def test_the_drawers_check_counts_a_dns_change_and_warns_of_one_block_lan_cuts_off(self):
+        server = self.manager.get_server(self.home["id"])
+
+        def preview(dns):
+            return self.http.post("/api/validate", json={"server_id": server["id"], "protocol": "AWG 2.0", "dns": dns,
+                                                         "transport_params": server["transport_params"]}).get_json()  # fmt: skip
+
+        same = preview(", ".join(server["dns"]))
+        self.assertEqual((same["errors"], same["configs_changed"]), ([], 0))
+        new = preview("192.0.2.1")
+        self.assertEqual((new["errors"], new["configs_changed"], new["outdated_after"]), ([], 2, 2))
+        self.assertFalse([w for w in new["warnings"] if "DNS" in w])
+        self.assertEqual(preview("")["errors"], ["Enter at least one DNS server"])
+        self.assertIn("Invalid DNS server IP", preview("one.example")["errors"][0])
+        server["block_lan_cidrs"] = True
+        self.assertIn("DNS 192.168.1.4 is a private address", preview("192.168.1.4")["warnings"][0])
+        server["block_lan_cidrs"] = False
+        self.assertFalse([w for w in preview("192.168.1.4")["warnings"] if "DNS" in w])
+
     def test_a_new_server_can_start_with_an_endpoint_host(self):
         body = {"server": {"name": "x", "port": 51950, "subnet": "10.50.0.0/24", "endpoint_host": "bad host"}}
         self.assertEqual(len(self.http.post("/api/validate", json=body).get_json()["errors"]), 1)

@@ -126,8 +126,11 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             probe["service_name"] = amnezia_manager.netinfo.format_probe_service_name(probe.get("service"))
             item["egress_probe"] = probe
 
-        if isinstance(server.get("dns_probe"), dict):
-            dns = dict(server["dns_probe"])
+        # A check of an address the clients are no longer given says nothing about the new one:
+        # without it the page shows "not checked yet".
+        dns = item.pop("dns_probe", None)
+        if isinstance(dns, dict) and dns.get("server") == (server.get("dns") or [None])[0]:
+            dns = dict(dns)
             for key in ("server", "resolver"):
                 dns[f"{key}_geo"], dns[f"{key}_geo_country_code"] = amnezia_manager.netinfo.lookup_geoip(dns.get(key))
                 dns[f"{key}_geo_owner"] = amnezia_manager.netinfo.geoip_owner(dns.get(key))
@@ -228,10 +231,16 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             endpoint_host = None
             if "endpoint_host" in data:
                 endpoint_host = collect(errors, amnezia_manager.validate_endpoint_host, data["endpoint_host"])
+            # So are the DNS servers. Block LAN is a switch that saves itself: as it is now.
+            dns = None
+            if "dns" in data:
+                dns = collect(errors, amnezia_manager.parse_new_dns, data["dns"])
+                block_lan = server.get("block_lan_cidrs", amnezia_manager.default_block_lan_cidrs)
+                warnings += amnezia_manager.dns_warnings(dns or [], block_lan, server.get("server_ip"))
             counts = {"configs_changed": 0, "outdated_now": 0, "outdated_after": 0}
             if transport and not errors:
                 warnings += amnezia_manager.transport_param_warnings(protocol, transport, mtu)
-                counts = amnezia_manager.preview_transport_change(server, protocol, transport, endpoint_host)
+                counts = amnezia_manager.preview_transport_change(server, protocol, transport, endpoint_host, dns)
             return jsonify({"errors": errors, "warnings": warnings, **counts})
 
         if isinstance(data.get("client_params"), dict):
@@ -471,6 +480,14 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
         server_or_404(server_id)
         server = amnezia_manager.update_endpoint_host(server_id, json_body().get("endpoint_host"))
         return jsonify({"status": "updated", "server_id": server_id, "endpoint_host": server["endpoint_host"]})
+
+    @server_bp.route("/api/servers/<server_id>/dns", methods=["POST"])
+    def update_dns(server_id):
+        """{"dns": "1.1.1.1, 9.9.9.9"} (or a list): the DNS servers in the client configs. As the
+        endpoint host: the Re-import flags follow, and nothing restarts."""
+        server_or_404(server_id)
+        server = amnezia_manager.update_dns(server_id, json_body().get("dns"))
+        return jsonify({"status": "updated", "server_id": server_id, "dns": server["dns"]})
 
     @server_bp.route("/api/servers/<server_id>/egress-ip", methods=["POST"])
     def probe_server_egress_ip(server_id):

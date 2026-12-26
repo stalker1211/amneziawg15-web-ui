@@ -193,6 +193,24 @@ class ProbeTests(unittest.TestCase):
         self.http.post(f"/api/servers/{server['id']}/networking", json={"block_lan_cidrs": False})
         self.assertEqual(self.check(server)["resolver"], "198.51.100.53")
 
+    def test_a_new_dns_is_checked_again_and_the_old_check_is_not_shown_for_it(self):
+        server = self.server()
+        self.check(server)
+        url = f"/api/servers/{server['id']}/dns"
+        with mock.patch.object(self.manager, "probe_egress_later") as later:
+            self.http.post(url, json={"dns": "192.0.2.9"})
+            later.assert_not_called()  # stopped: a start checks it
+            self.assertNotIn("dns_probe", self.http.get("/api/servers").get_json()[0])
+            self.paths.interfaces.add(server["interface"])
+            self.http.post(url, json={"dns": "192.0.2.8, 192.0.2.1"})
+            later.assert_called_once_with(server["id"])
+        self.assertNotIn("dns_probe", self.http.get("/api/servers").get_json()[0])
+        self.check(server)
+        self.assertEqual(self.http.get("/api/servers").get_json()[0]["dns_probe"]["server"], "192.0.2.8")
+        # Only the second one changed: the check of the first still holds.
+        self.http.post(url, json={"dns": "192.0.2.8, 192.0.2.7"})
+        self.assertIn("dns_probe", self.http.get("/api/servers").get_json()[0])
+
     def test_a_start_checks_it_too_and_a_check_outrun_by_a_newer_is_dropped(self):
         server = self.server()
         self.paths.interfaces.add(server["interface"])

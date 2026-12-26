@@ -121,6 +121,7 @@ WORDS = {
     "server.transport": lambda s, c, d: f"Transport parameters of {s} changed{_changes(d)}",
     "server.networking": lambda s, c, d: f"Networking of {s} changed{_changes(d)}",
     "server.endpoint": lambda s, c, d: f"Endpoint host of {s} changed{_changes(d)}",
+    "server.dns": lambda s, c, d: f"DNS of {s} changed{_changes(d)}",
     "client.add": lambda s, c, d: f"{s}: client {c} added",
     "client.delete": lambda s, c, d: f"{s}: client {c} deleted",
     "client.suspend": lambda s, c, d: f"{s}: client {c} suspended",

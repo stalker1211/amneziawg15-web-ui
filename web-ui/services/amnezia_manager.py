@@ -1314,6 +1314,13 @@ AllowedIPs = {client["client_ip"]}/32
                 raise ValueError(f"Invalid DNS server IP: {dns}")
         return servers
 
+    def parse_new_dns(self, value):
+        """The DNS servers typed for a server that has some: an empty field is a mistake
+        there, not the environment default."""
+        if not (value.strip(" ,") if isinstance(value, str) else value):
+            raise ValueError("Enter at least one DNS server")
+        return self.parse_dns_servers(value)
+
     def check_server_basics(self, server_data):
         """MTU, port, subnet and DNS of a new server, each checked on its own.
 
@@ -1532,8 +1539,8 @@ AllowedIPs = {client["client_ip"]}/32
             )
         return warnings
 
-    def preview_transport_change(self, server, protocol, transport, endpoint_host=None):
-        """What saving new transport params (and endpoint host) would do to the server's client configs.
+    def preview_transport_change(self, server, protocol, transport, endpoint_host=None, dns=None):
+        """What saving new transport params (endpoint host, DNS) would do to the server's client configs.
 
         configs_changed: clients whose config would differ from today's.
         outdated_now / outdated_after: issued clients whose device no longer matches,
@@ -1542,6 +1549,8 @@ AllowedIPs = {client["client_ip"]}/32
         candidate = {**server, "protocol": protocol, "transport_params": transport}
         if endpoint_host is not None:
             candidate["endpoint_host"] = endpoint_host
+        if dns is not None:
+            candidate["dns"] = dns
         counts = {"configs_changed": 0, "outdated_now": 0, "outdated_after": 0}
         for client in server.get("clients") or []:
             now = self.config_fingerprint(server, client)
@@ -1728,6 +1737,22 @@ AllowedIPs = {client["client_ip"]}/32
         changes = activity.field_changes({"Endpoint host": old}, {"Endpoint host": server["endpoint_host"]})
         if changes:
             self.activity.change("server.endpoint", server=server, changes=changes)
+        return server
+
+    def update_dns(self, server_id, dns):
+        """Set the DNS servers client configs carry; no restart (the server's .conf has none).
+        Whether the first of them answers is checked again."""
+        server = self.get_server(server_id)
+        if not server:
+            return None
+        old = server.get("dns")
+        server["dns"] = self.parse_new_dns(dns)
+        self.save_config()
+        changes = activity.field_changes({"DNS": old}, {"DNS": server["dns"]})
+        if changes:
+            self.activity.change("server.dns", server=server, changes=changes)
+            if self.get_server_status(server_id) == "running":
+                self.probe_egress_later(server_id)
         return server
 
     def rename_server(self, server_id, new_name):

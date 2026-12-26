@@ -127,6 +127,7 @@ class ChangeEventTests(unittest.TestCase):
         self.paths.interfaces.add(server["interface"])
         ok(http.post(f"{url}/rename", json={"name": "home"}))
         ok(http.post(f"{url}/endpoint-host", json={"endpoint_host": "vpn.example.com"}))
+        ok(http.post(f"{url}/dns", json={"dns": "192.0.2.53, 192.0.2.54"}))
         ok(http.post(f"{url}/networking", json={"enable_nat": False}))
         transport = ok(http.get(f"{url}/info"))["transport_params"]
         self.old_hpk = transport["HeaderProtectionKey"]
@@ -159,6 +160,7 @@ class ChangeEventTests(unittest.TestCase):
                 ("server.start", "s", None),
                 ("server.rename", "home", None),
                 ("server.endpoint", "home", None),
+                ("server.dns", "home", None),
                 ("server.networking", "home", None),
                 ("server.transport", "home", None),
                 # A transport change restarts a running server.
@@ -175,7 +177,7 @@ class ChangeEventTests(unittest.TestCase):
                 ("server.delete", "home", None),
             ],
         )
-        self.assertEqual([e["seq"] for e in self.events], list(range(1, 18)))
+        self.assertEqual([e["seq"] for e in self.events], list(range(1, 19)))
         for event in self.events:
             self.assertEqual(set(event), EVENT_KEYS, event["event"])
             self.assertEqual((event["kind"], event["server_id"]), ("change", self.server["id"]))
@@ -188,6 +190,7 @@ class ChangeEventTests(unittest.TestCase):
             {
                 "server.rename": [{"field": "Name", "old": "s", "new": "home"}],
                 "server.endpoint": [{"field": "Endpoint host", "old": "", "new": "vpn.example.com"}],
+                "server.dns": [{"field": "DNS", "old": ["1.1.1.1"], "new": ["192.0.2.53", "192.0.2.54"]}],
                 "server.networking": [{"field": "NAT", "old": True, "new": False}],
                 "server.transport": [{"field": "HeaderProtectionKey"}],
                 "client.rename": [{"field": "Name", "old": "phone", "new": "iphone"}],

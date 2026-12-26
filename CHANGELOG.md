@@ -24,6 +24,15 @@
 - **Firewall rules** are a line per server with its count, and Show opens them. A server whose count is
   wrong opens by itself.
 
+### Server settings
+- **A server's DNS can be changed.** It could only be set when the server was created, so a DNS server
+  cut off by Block private LAN ranges stayed cut off. Nothing restarts; the clients re-import. Also
+  `POST /api/servers/<id>/dns`.
+- NAT, Block private LAN ranges and the connection analyzer apply at once, without Save.
+- The drawer is a fifth shorter: the overview takes three lines.
+- **What is changed and not saved is purple**, here and in a client's settings, until it is saved or
+  put back.
+
 ### Fields
 - **Every field is one box with its name inside**, so the boxes of a form line up. Names, values and
   buttons have one size, and what a machine reads is in the fixed-width font.

@@ -213,7 +213,7 @@ class TipUi {
         const issued = Math.floor(Number(client.config_issued_at));
         const changes = this.recentActivity.filter((e) => Date.parse(e.ts) / 1000 >= issued
             && ((e.event === 'public_ip.change' && !server.endpoint_host) || (/^client\.(params|keys)$/.test(e.event) && e.client_id === client.id)
-                || (/^server\.(transport|endpoint)$/.test(e.event) && e.server_id === server.id)));
+                || (/^server\.(transport|endpoint|dns)$/.test(e.event) && e.server_id === server.id)));
         const moves = changes.filter((e) => e.event === 'public_ip.change');
         const from = moves[moves.length - 1]?.detail?.old;
         return changes.filter((e) => e.event !== 'public_ip.change' || (e === moves[0] && e.detail?.new !== from))
@@ -231,6 +231,7 @@ class TipUi {
         const words = {
             'public_ip.change': `public IP changed ${addr(e.detail?.old, safe)} → ${addr(e.detail?.new, safe)}`,
             'server.endpoint': 'endpoint host changed',
+            'server.dns': 'DNS changed',
             'server.transport': 'transport parameters changed',
             'client.params': 'its parameters changed',
             'client.keys': 'it got new keys',

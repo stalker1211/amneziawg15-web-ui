@@ -13,7 +13,7 @@ class ModalUi {
     // share a mark, the first of these gives its badge (a transport save is also a stop and a
     // start). A client's own (CLIENT_MARKS) only while that client is picked.
     static MARKS = ['health.problem', 'client.old_config', 'client.maybe_blocked', 'public_ip.change', 'egress.change',
-        'server.transport', 'server.networking', 'client.keys', 'client.params', 'client.suspend', 'client.resume',
+        'server.transport', 'server.networking', 'server.dns', 'client.keys', 'client.params', 'client.suspend', 'client.resume',
         'server.stop', 'server.start'];
     static CLIENT_MARKS = new Set(['client.keys', 'client.params', 'client.suspend', 'client.resume']);
 
@@ -889,6 +889,7 @@ class ModalUi {
             'server.transport': ['edit', tones.change, `Transport parameters of ${server} changed`],
             'server.networking': ['edit', tones.change, `Networking of ${server} changed`],
             'server.endpoint': ['edit', tones.change, `Endpoint host of ${server} changed`],
+            'server.dns': ['edit', tones.change, `DNS of ${server} changed`],
             'client.add': ['userPlus', tones.change, `Client ${client} added${onServer}`],
             'client.delete': ['trash', tones.change, `Client ${client} deleted${onServer}`],
             'client.suspend': ['lock', tones.warn, `Client ${client} suspended${onServer}`],

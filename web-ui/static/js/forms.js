@@ -286,9 +286,9 @@ class FormUi {
         return `
             <div class="flex flex-wrap items-end gap-2">
                 <div><label class="label" for="c-iProfile">Shape</label>
-                    <select id="c-iProfile" class="field">${profiles.map((p) => `<option value="${safe(p.id)}">${safe(p.label)}</option>`).join('')}</select></div>
+                    <select id="c-iProfile" class="field" data-tool>${profiles.map((p) => `<option value="${safe(p.id)}">${safe(p.label)}</option>`).join('')}</select></div>
                 <div id="c-iHostBox" class="min-w-0 flex-1"${profiles[0]?.host ? '' : ' hidden'}><label class="label" for="c-iHost">Host</label>
-                    <input id="c-iHost" type="text" class="field font-mono" placeholder="empty: a common name"></div>
+                    <input id="c-iHost" type="text" class="field font-mono" data-tool placeholder="empty: a common name"></div>
                 <button type="button" class="btn btn-secondary" data-action="generate-signatures">Generate</button>
             </div>
             <p id="c-iNote" class="hint" hidden></p>`;
@@ -388,8 +388,12 @@ class FormUi {
         this.drawerCtx = ctx;
         this.drawerCheckSeq = 0;
         ctx.mount?.();
-        // An edit form remembers where it started, so Save arms only on a change.
-        if (ctx.snapshot !== undefined) ctx.snapshot = JSON.stringify(ctx.collect());
+        // An edit form remembers where it started, so Save arms only on a change, and each
+        // field's value, so that what a Save would change shows (markChanged).
+        if (ctx.snapshot !== undefined) {
+            ctx.snapshot = JSON.stringify(ctx.collect());
+            ctx.opened = new Map(this.waitingControls().map((el) => [el.id, this.controlValue(el)]));
+        }
         this.syncDrawerState(); // opened while its switch is being answered
         this.runDrawerCheck();
     }
@@ -421,6 +425,7 @@ class FormUi {
         body.addEventListener('change', (e) => {
             const el = /** @type {HTMLInputElement} */ (e.target);
             if (el.dataset.setting) this.saveSetting(el); // ⚙: no form, no Save
+            if (el.dataset.networking) this.saveNetworking(el);
         });
         // A folded textarea has no height to measure: size it when its section opens
         // (toggle does not bubble, hence the capture).
@@ -430,8 +435,35 @@ class FormUi {
         }, true);
     }
 
+    // An edit form's controls that wait for its Save: not a switch that applies at once, nor
+    // what only feeds a Generate button (data-tool).
+    /** @returns {HTMLInputElement[]} */
+    waitingControls() {
+        return [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('#drawerBody :is(input, select, textarea)[id]'))]
+            .filter((el) => !['action', 'networking', 'tool'].some((k) => k in el.dataset));
+    }
+
+    controlValue(el) {
+        return el.type === 'checkbox' ? String(el.checked) : el.value.trim();
+    }
+
+    // What is changed and not saved, in Save's colour: the field's box, a switch's name, and
+    // the summary over a folded one. Generated values fire no event, but end in a check too.
+    /** @this {AmneziaApp} */
+    markChanged() {
+        const opened = this.drawerCtx?.opened;
+        if (!opened) return;
+        this.waitingControls().forEach((el) => {
+            const shown = el.type === 'checkbox' ? el.closest('label') : el.closest('.field-box') || el;
+            shown.classList.toggle('is-changed', opened.has(el.id) && opened.get(el.id) !== this.controlValue(el));
+        });
+        document.querySelectorAll('#drawerBody details').forEach((group) =>
+            group.querySelector('summary').classList.toggle('is-changed', !!group.querySelector(':not(summary).is-changed')));
+    }
+
     /** @this {AmneziaApp} */
     scheduleDrawerCheck() {
+        this.markChanged();
         const box = document.getElementById('checks');
         if (box) box.innerHTML = '<p class="text-sm text-gray-600 dark:text-[#98a6ba]">Checking…</p>';
         this.syncRestLine();
@@ -498,9 +530,12 @@ class FormUi {
                 <strong class="font-semibold">Worth a look</strong> <span class="text-xs">(saving still works)</span>${list(warnings)}</div>`;
         }
         if (!html) {
-            html = `<p class="flex items-center gap-1.5 text-sm text-green-700 dark:text-[#4ade80]">${window.Ui.icon('check')}No problems found.</p>`;
+            html = `<span class="inline-flex items-center gap-1.5 text-[13px] text-green-700 dark:text-[#4ade80]">${window.Ui.icon('check')}No problems found.</span>`;
         }
-        return `${html}<p class="text-xs text-gray-600 dark:text-[#98a6ba]">Checked by the server as you type.</p>`;
+        const by = 'Checked by the server as you type.';
+        const quiet = 'text-xs text-gray-600 dark:text-[#98a6ba]';
+        return errors.length || warnings.length ? `${html}<p class="${quiet}">${by}</p>`
+            : `<p class="flex flex-wrap items-center gap-x-2">${html}<span class="${quiet}">${by}</span></p>`;
     }
 
     /** @this {AmneziaApp} */
@@ -737,16 +772,10 @@ class FormUi {
         const clients = server.clients || [];
         const defaultImpact = 'Changing anything here rewrites every client config, and a running server restarts. '
             + 'Each client then has to re-import its QR code or .conf.';
-        const row = (k, v, mono = true) => `<dt class="text-gray-700 dark:text-[#bac5d4]">${k}</dt><dd class="${mono ? 'font-mono' : ''} text-gray-900 dark:text-[#e5e7eb] min-w-0 truncate">${v}</dd>`;
-        const endpointHost = () => (this.control('s-endpoint_host')?.value || '').trim();
-        const collect = () => ({
-            nat: !!this.control('s-nat')?.checked,
-            lan: !!this.control('s-lan')?.checked,
-            analyzer: !!this.control('s-analyzer')?.checked,
-            host: endpointHost(),
-            ...this.collectTransportForm(),
-        });
-        const transportOnly = (state) => { const { nat: _n, lan: _l, analyzer: _a, host: _h, ...rest } = state; return rest; };
+        const row = (k, v, cls = 'font-mono truncate') => `<dt class="text-gray-700 dark:text-[#bac5d4]">${k}</dt><dd class="min-w-0 ${cls} text-gray-900 dark:text-[#e5e7eb]">${v}</dd>`;
+        const typed = (id) => (this.control(id)?.value || '').trim();
+        const collect = () => ({ host: typed('s-endpoint_host'), dns: typed('s-dns'), ...this.collectTransportForm() });
+        const transportOnly = (state) => { const { host: _h, dns: _d, ...rest } = state; return rest; };
 
         const ctx = {
             snapshot: null,
@@ -756,7 +785,7 @@ class FormUi {
             collect,
             validateBody: () => {
                 const { protocol, ...transport } = this.collectTransportForm();
-                return { server_id: info.id, protocol, transport_params: transport, endpoint_host: endpointHost() };
+                return { server_id: info.id, protocol, transport_params: transport, endpoint_host: typed('s-endpoint_host'), dns: typed('s-dns') };
             },
             result: null,
             // Stopped or started above the form: whether a save restarts it changes too.
@@ -770,7 +799,7 @@ class FormUi {
                 const now = result.outdated_now || 0;
                 const n = clients.length;
                 const configs = `${changed} client config${changed === 1 ? '' : 's'}`;
-                // An endpoint host alone changes client configs without a restart.
+                // An endpoint host or the DNS alone changes client configs without a restart.
                 const before = ctx.snapshot ? JSON.parse(ctx.snapshot) : null;
                 const transportTouched = !before || JSON.stringify(transportOnly(collect())) !== JSON.stringify(transportOnly(before));
                 const restart = runsNow() && transportTouched ? ' and restarts the server' : '';
@@ -787,34 +816,21 @@ class FormUi {
             submit: async () => {
                 const now = collect();
                 const before = JSON.parse(ctx.snapshot);
-                const networkChanged = now.nat !== before.nat || now.lan !== before.lan || now.analyzer !== before.analyzer;
                 const transportChanged = JSON.stringify(transportOnly(now)) !== JSON.stringify(transportOnly(before));
-                const hostChanged = now.host !== before.host;
                 let restarted = false;
-                if (hostChanged) {
-                    await this.postJson(`/api/servers/${info.id}/endpoint-host`, { endpoint_host: now.host });
-                }
-                if (networkChanged) {
-                    const data = await this.postJson(`/api/servers/${info.id}/networking`, {
-                        enable_nat: now.nat, block_lan_cidrs: now.lan, connection_analyzer: now.analyzer,
-                    });
-                    if (data.iptables === 'failed') this.showTempMessage('Networking saved, but reapplying iptables failed.', 'error');
-                }
+                if (now.host !== before.host) await this.postJson(`/api/servers/${info.id}/endpoint-host`, { endpoint_host: now.host });
+                if (now.dns !== before.dns) await this.postJson(`/api/servers/${info.id}/dns`, { dns: now.dns });
                 if (transportChanged) {
                     const data = await this.postJson(`/api/servers/${info.id}/transport-params`, transportOnly(now));
                     restarted = !!data.restarted;
                 }
                 window.Ui.closeDrawer();
                 await this.loadServers();
-                if (transportChanged || hostChanged) {
-                    const fresh = (this.lastServers || []).find((s) => s.id === info.id);
-                    const stale = (fresh?.clients || []).filter((c) => c.config_outdated).length;
-                    this.showTempMessage(`${info.name} saved${restarted ? ' and restarted' : ''}. ${stale
-                        ? `${stale} client config${stale === 1 ? '' : 's'} to re-import.`
-                        : 'Every client config matches its device.'}`, stale ? 'info' : 'success');
-                } else if (networkChanged) {
-                    this.showTempMessage(`Networking for ${info.name} updated`, 'success');
-                }
+                const fresh = (this.lastServers || []).find((s) => s.id === info.id);
+                const stale = (fresh?.clients || []).filter((c) => c.config_outdated).length;
+                this.showTempMessage(`${info.name} saved${restarted ? ' and restarted' : ''}. ${stale
+                    ? `${stale} client config${stale === 1 ? '' : 's'} to re-import.`
+                    : 'Every client config matches its device.'}`, stale ? 'info' : 'success');
             },
         };
 
@@ -825,27 +841,27 @@ class FormUi {
                 ${this.stateSection('Running', 'Off stops the server: its clients lose the VPN until you start it.', running,
                     `data-action="toggle-server" data-server="${safe(info.id)}"`)}
                 ${this.formSection('Overview', `
-                    <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
-                        ${row('Port', `${safe(info.port)}/udp`)}${row('Subnet', window.ServerUi.addr(info.subnet, safe), false)}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), false)}
-                        ${row('DNS', safe((info.dns || []).join(', ')))}${row('MTU', safe(info.mtu))}
-                        ${row('Clients', safe(info.clients_count), false)}
-                        <dt class="text-gray-700 dark:text-[#bac5d4]">Public key</dt>
-                        <dd class="flex items-center gap-1 min-w-0"><span id="s-publicKey" class="font-mono text-xs truncate text-gray-900 dark:text-[#e5e7eb]">${safe(info.public_key)}</span>
+                    <dl class="grid grid-cols-[auto_auto_auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-xs sm:gap-x-3.5 sm:text-[13px]">
+                        ${row('Port', `${safe(info.port)}/udp`)}${row('MTU', safe(info.mtu))}${row('Clients', safe(info.clients_count))}
+                        ${row('Subnet', window.ServerUi.addr(info.subnet, safe), 'truncate')}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), 'truncate col-span-3')}
+                        ${row('Public key', `<span id="s-publicKey" class="font-mono truncate">${safe(info.public_key)}</span>
                             <button type="button" class="icon-btn icon-btn-sm" aria-label="Copy public key"
-                                data-action="copy-public-key">${window.Ui.icon('copy', 'w-3.5 h-3.5')}</button></dd>
+                                data-action="copy-public-key">${window.Ui.icon('copy', 'w-3.5 h-3.5')}</button>`, 'flex items-center gap-1 col-span-5')}
                     </dl>`)}
-                ${this.formSection('Endpoint', `
+                ${this.formSection('Networking', `
+                    <div class="flex flex-col">
+                        ${this.formSwitch('s-nat', 'NAT (masquerade)', 'Clients reach the internet through this host.', info.enable_nat, false, `data-networking="enable_nat" data-server="${safe(info.id)}"`)}
+                        ${this.formSwitch('s-lan', 'Block private LAN ranges', 'Clients cannot reach private networks behind the server, nor this panel.', info.block_lan_cidrs, false, `data-networking="block_lan_cidrs" data-server="${safe(info.id)}"`)}
+                        ${this.formSwitch('s-analyzer', 'Connection analyzer (experimental)', 'Detects clients that cannot connect: wrong config or blocked. Uses some CPU.', info.connection_analyzer, false, `data-networking="connection_analyzer" data-server="${safe(info.id)}"`)}
+                    </div>
+                    <p class="hint">NAT and LAN are applied to iptables immediately while the server is running.</p>`)}
+                ${this.formSection('Endpoint and DNS', `
                     ${this.formField('s-endpoint_host', 'Endpoint host', info.endpoint_host || '', { mono: true, placeholder: `detected: ${info.public_ip || ''}`,
                         hint: 'What client configs dial: a DNS name (e.g. dynamic DNS) or IPv4; empty uses the detected public IP. Changing it means every client re-imports; with a name, a new public IP needs none.'
                             // With a host set the placeholder is hidden: say what the name should resolve to.
-                            + (info.endpoint_host && info.public_ip ? ` Detected public IP: ${window.ServerUi.addr(info.public_ip, safe)}.` : '') })}`)}
-                ${this.formSection('Networking', `
-                    <div class="flex flex-col">
-                        ${this.formSwitch('s-nat', 'NAT (masquerade)', 'Clients reach the internet through this host.', info.enable_nat)}
-                        ${this.formSwitch('s-lan', 'Block private LAN ranges', 'Clients cannot reach private networks behind the server, nor this panel.', info.block_lan_cidrs)}
-                        ${this.formSwitch('s-analyzer', 'Connection analyzer (experimental)', 'Detects clients that cannot connect: wrong config or blocked. Uses some CPU.', info.connection_analyzer)}
-                    </div>
-                    <p class="hint">NAT and LAN are applied to iptables immediately while the server is running.</p>`)}
+                            + (info.endpoint_host && info.public_ip ? ` Detected public IP: ${window.ServerUi.addr(info.public_ip, safe)}.` : '') })}
+                    ${this.formField('s-dns', 'DNS servers', (info.dns || []).join(', '), { mono: true,
+                        hint: 'Comma-separated, pushed to clients. Changing it means every client re-imports.' })}`)}
                 ${this.formSection('Protocol and transport', `
                     <div id="impact">${this.formCallout(this.escapeHtml(defaultImpact))}</div>
                     ${this.protocolFieldHtml(info.protocol)}
@@ -855,6 +871,30 @@ class FormUi {
             left: `<button type="button" class="btn btn-ghost" data-action="raw-config" data-server="${safe(info.id)}">${window.Ui.icon('code')}Full config</button>`,
             ctx,
         });
+    }
+
+    // NAT, Block LAN and the analyzer save themselves, one at a time: each rewrites the
+    // server's iptables rules. A refused one goes back. Block LAN decides whether the DNS
+    // servers can be reached, so the form is checked again.
+    /** @this {AmneziaApp} */
+    async saveNetworking(el) {
+        const ctx = this.drawerCtx;
+        const name = (this.lastServers || []).find((s) => s.id === el.dataset.server)?.name || 'the server';
+        const focused = document.activeElement === el;
+        const switches = /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('#drawerBody [data-networking]'));
+        switches.forEach((s) => { s.disabled = true; });
+        try {
+            const data = await this.postJson(`/api/servers/${el.dataset.server}/networking`, { [el.dataset.networking]: el.checked });
+            if (data.iptables === 'failed') this.showTempMessage('Networking saved, but reapplying iptables failed.', 'error');
+            else this.showTempMessage(`Networking for ${name} updated`, 'success');
+            this.loadServers();
+        } catch (error) {
+            el.checked = !el.checked;
+            this.showTempMessage(`Could not change the networking of ${name}: ${error.message}`, 'error');
+        }
+        switches.forEach((s) => { s.disabled = false; });
+        if (focused && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true });
+        if (ctx && ctx === this.drawerCtx) this.runDrawerCheck();
     }
 
     // --- add and edit client ------------------------------------------------------------

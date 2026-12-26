@@ -331,14 +331,14 @@ function check(label, condition, detail) {
                 const box = document.getElementById('s-analyzer');
                 const was = !!box?.checked;
                 const opened = !document.getElementById('drawerRoot').hidden && was === !!server.connection_analyzer;
+                // It saves itself: the drawer stays, and there is nothing for Save.
                 box.click();
-                await wait(300);
-                const armed = !document.getElementById('drawerPrimary').disabled;
-                document.getElementById('drawerPrimary').click();
                 await wait(1200);
                 const fresh = amneziaApp.lastServers.find((s) => s.id === server.id);
-                return opened && armed && document.getElementById('drawerRoot').hidden
-                    && fresh.connection_analyzer === !was && shows(fresh, !was);
+                const stays = !document.getElementById('drawerRoot').hidden && box.checked === !was && !box.disabled
+                    && document.getElementById('drawerPrimary').disabled;
+                window.Ui.closeDrawer();
+                return opened && stays && fresh.connection_analyzer === !was && shows(fresh, !was);
             };
             const server = amneziaApp.lastServers[0];
             out.switched = await toggle(server);
@@ -1547,6 +1547,71 @@ function check(label, condition, detail) {
         window.Ui.closeDrawer();
         return /client config/.test(impact) && !/restarts/.test(impact);
     }));
+    // The server drawer (2.14.3): NAT, Block LAN and the analyzer save themselves and go back when
+    // refused, with what is typed below them kept; the DNS is checked against Block LAN as it is,
+    // and one Save takes it with the endpoint host. What a Save would change is marked.
+    const serverDrawer = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
+        const { postJson } = amneziaApp;
+        const find = (id) => amneziaApp.lastServers.find((s) => s.id === id);
+        const { id } = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).length);
+        const before = structuredClone(find(id));
+        const type = async (field, text) => { el(field).value = text; el(field).dispatchEvent(new Event('input', { bubbles: true })); await wait(700); };
+        const checks = () => el('checks').textContent;
+        const armed = () => !el('drawerPrimary').disabled;
+        const marked = () => [...document.querySelectorAll('#drawerBody .is-changed')].map((e) => e.querySelector('input, select, textarea')?.id || e.id || 'summary').join();
+        const flip = async (field) => { el(field).focus(); el(field).click(); await wait(900); };
+        const dns = before.dns.join(', ');
+        const out = {};
+        await amneziaApp.showServerConfig(id);
+        await wait(700);
+        out.order = [...document.querySelectorAll('#drawerBody h3')].map((h) => h.textContent).join() === 'Status,Overview,Networking,Endpoint and DNS,Protocol and transport';
+        out.opens = el('s-dns').value === dns && !armed() && !marked();
+        if (!before.block_lan_cidrs) await flip('s-lan');
+        await type('s-dns', '192.168.77.53');
+        out.cutOff = /192\.168\.77\.53 is a private address/.test(checks()) && armed() && marked() === 's-dns' && !/restarts/.test(el('impact').textContent);
+        await flip('s-lan');
+        out.lanSaves = find(id).block_lan_cidrs === false && !/private address/.test(checks()) && el('s-dns').value === '192.168.77.53'
+            && marked() === 's-dns' && document.activeElement === el('s-lan') && find(id).dns.join(', ') === dns;
+        amneziaApp.postJson = (url, ...rest) => (/networking$/.test(url) ? Promise.reject(new Error('no, said the test')) : postJson.call(amneziaApp, url, ...rest));
+        await flip('s-nat');
+        delete amneziaApp.postJson;
+        out.refused = el('s-nat').checked === before.enable_nat && !el('s-nat').disabled && /no, said the test/.test(el('toasts').textContent);
+        if (before.block_lan_cidrs) await flip('s-lan');
+        await type('s-dns', '');
+        out.empty = /at least one DNS server/.test(checks()) && !armed();
+        await type('s-dns', 'dns.example');
+        out.name = /Invalid DNS server IP/.test(checks()) && !armed();
+        await type('s-dns', dns);
+        out.typedBack = !armed() && !marked();
+        await type('s-dns', '192.0.2.53, 192.0.2.54');
+        const host = el('s-endpoint_host').value;
+        await type('s-endpoint_host', 'dns.vpn.example');
+        el('drawerForm').requestSubmit();
+        await wait(1200);
+        out.saved = !window.Ui.isDrawerOpen() && find(id).dns.join() === '192.0.2.53,192.0.2.54' && find(id).endpoint_host === 'dns.vpn.example' && find(id).status === 'running';
+        const told = amneziaApp.recentActivity.find((e) => e.event === 'server.dns' && e.server_id === id);
+        const [, , title, detail] = told ? amneziaApp.activityText(told) : [];
+        out.told = /^DNS of .+ changed$/.test((title || '').replace(/<[^>]+>/g, '')) && /192\.0\.2\.53, 192\.0\.2\.54/.test(detail);
+        const client = find(id).clients.find((c) => c.config_outdated);
+        out.why = !client || amneziaApp.reimportChanges(find(id), client).some((e) => e.event === 'server.dns');
+
+        await amneziaApp.showServerConfig(id);
+        await wait(700);
+        el('t-S1').closest('section').querySelector('[data-action="randomize"]').click();
+        await wait(900);
+        out.randomized = marked().includes('t-H1') && !marked().includes('t-protocol') && /restarts/.test(el('impact').textContent);
+        window.Ui.closeDrawer();
+        // As it was, for the checks that follow.
+        await postJson.call(amneziaApp, `/api/servers/${id}/dns`, { dns });
+        await postJson.call(amneziaApp, `/api/servers/${id}/endpoint-host`, { endpoint_host: host });
+        await amneziaApp.loadServers();
+        out.back = find(id).dns.join(', ') === dns && find(id).block_lan_cidrs === before.block_lan_cidrs && find(id).endpoint_host === before.endpoint_host;
+        return out;
+    });
+    check('the server drawer: switches that save themselves, the DNS with the endpoint host in one Save, and what a Save would change marked',
+        Object.values(serverDrawer).every(Boolean), serverDrawer);
 
     // Panel settings (2.14.3): rows without a Save. What the environment pins is read-only.
     // The sign-in is the user name and Change password, which opens its own dialog; there the
