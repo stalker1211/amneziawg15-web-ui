@@ -126,7 +126,8 @@ commands.
 3. **Test** again sends a message; then **Save**.
 
 From then on ⚙ shows where it sends and when it last did. **Change bot** opens the token and
-the chat again, to replace or remove them; switched off, the bot is kept for the next time.
+the chat again, to replace or remove them. Switched off, the bot is kept for the next time, and
+**Send** starts at *Alerts* again.
 
 **Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
 Maybe blocked, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,

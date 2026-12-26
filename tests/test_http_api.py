@@ -306,6 +306,9 @@ class SystemRoutesTests(unittest.TestCase):
             page = render_page(self.manager, None, cache_bust="1", build_label=label).get_data(as_text=True)
         self.assertIn(f'id="build" data-build="{label}"', page)
         self.assertRegex(page, r'<span id="newBuild" hidden>')
+        # And app.py gives the page, the status and ⚙ the same one.
+        source = Path(os.path.join(WEB_UI_DIR, "app.py")).read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"build_label=(\w+)", source), ["BUILD_LABEL"] * 3)
 
     def test_awg_log_handles_missing_file(self):
         payload = self.client.get("/api/system/awg-log").get_json()

@@ -247,11 +247,14 @@ class MessageTests(_Api):
         manager = build_manager()
         self.assertEqual(telegram.NAME_ONLY, set(manager.TRANSPORT_PARAM_KEYS))
         server = manager.create_wireguard_server({"name": "home", "protocol": "AWG 2.0", "auto_start": False})
+        old = dict(server["transport_params"])
         fresh = manager.generate_transport_params("AWG 3.1")
+        # A drawn S1 or S2 is now and then the one there was.
+        sizes = "".join(f"{key}, " for key in ("S1", "S2") if fresh[key] != old[key])
         manager.update_server_transport_params(server["id"], {"protocol": "AWG 3.1", **fresh})
         (event,) = [e for e in manager.activity.payload()["events"] if e["event"] == "server.transport"]
         said = line({**event, "ts": utc_stamp(NOW)}, NOW)
-        self.assertRegex(said, r"^• Transport parameters of home changed: Protocol AWG 2\.0 → AWG 3\.1, S1, S2, ")
+        self.assertTrue(said.startswith(f"• Transport parameters of home changed: Protocol AWG 2.0 → AWG 3.1, {sizes}"), said)
         for value in (str(fresh[key]) for key in ("H1", "H2", "H3", "H4")):
             self.assertIn(value, json.dumps(event))  # Activity shows them
             self.assertNotIn(value, said)
@@ -316,6 +319,21 @@ class FailureTests(_Api):
                 bot.offer(an_event())
                 bot.run()
                 self.assertEqual(self.calls[-1][1]["chat_id"], "@channel")
+
+    def test_switched_off_and_on_it_tries_again_after_a_refusal(self):
+        self.answers = [refusal(403, "Forbidden: bot was blocked by the user"), OK]
+        bot = Harness()
+        bot.offer(an_event())
+        with self.assertLogs("services.telegram", "WARNING"):
+            bot.run()
+        bot.configure(TOKEN, CHAT, "off")
+        self.assertTrue(bot.status()["stopped"])  # ⚙ still says why it had stopped
+        bot.configure(TOKEN, CHAT, "changes")
+        status = bot.status()
+        self.assertEqual((status["stopped"], status["last_error"], status["last_error_at"]), (False, None, None))
+        bot.offer(an_event())
+        bot.run()
+        self.assertEqual((len(self.calls), bot.status()["last_sent"]), (2, NOW))
 
     def test_a_test_that_passes_starts_it_again(self):
         self.answers = [refusal(403, "Forbidden: bot was blocked by the user"), OK]

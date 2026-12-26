@@ -830,7 +830,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.change(300, protocol="AWG 2.0"), ([HPKS[0], self.first], 300))
 
     def test_any_server_side_parameter_moves_the_time_and_nothing_else_does(self):
-        self.assertEqual(self.change(100, S1=self.server["transport_params"]["S1"] + 1), ([], 100))
+        sizes = self.server["transport_params"]
+        moved = sizes["S1"] + (1 if sizes["S1"] + 57 != sizes["S2"] else 2)  # S1 + 56 = S2 is refused
+        self.assertEqual(self.change(100, S1=moved), ([], 100))
         self.assertEqual(self.change(200), ([], 100))  # saved unchanged
 
 

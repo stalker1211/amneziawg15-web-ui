@@ -225,6 +225,19 @@ const streamOpen = () => !!(amneziaApp.events && amneziaApp.events.readyState ==
     const reloadShown = () => document.getElementById('newBuild').getClientRects().length > 0;
     await page.evaluate(() => { amneziaApp.lastResyncAt = 0; return amneziaApp.loadPublicIp(); });
     check('no "new version, reload" while the build is the same', !(await page.evaluate(reloadShown)));
+    // A panel rolled back to before 2.14.2 names no build, and an error answer says nothing.
+    const answers = await page.evaluate(async () => {
+        const { apiFetch } = amneziaApp;
+        const shown = [];
+        for (const [body, status] of [[{}, 200], [{ error: 'x' }, 500], [{ build_label: document.getElementById('build').dataset.build }, 200], [{ error: 'x' }, 500]]) {
+            amneziaApp.apiFetch = async () => new Response(JSON.stringify(body), { status });
+            await amneziaApp.loadPublicIp();
+            shown.push(!document.getElementById('newBuild').hidden);
+        }
+        amneziaApp.apiFetch = apiFetch;
+        return shown.join();
+    });
+    check('a panel that names no build offers it too, and an error leaves it as it was', answers === 'true,true,false,false', answers);
     await page.evaluate(() => {
         document.getElementById('build').dataset.build = 'v0.0 build 1';
         amneziaApp.lastResyncAt = 0;

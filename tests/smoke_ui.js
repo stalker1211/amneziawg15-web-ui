@@ -1669,13 +1669,15 @@ function check(label, condition, detail) {
         await turn();
         out.empty = shown('s-telegram_token') && shown('s-telegram_chat') && shown('s-telegram_events') && !armed()
             && el('s-telegram_token').type === 'password' && el('s-telegram_token').value === ''
-            && /Nothing is sent without a token and a chat/.test(el('s-telegram-status').textContent) && actions() === 'Test';
+            && /without a bot token/.test(el('s-telegram-status').textContent) && actions() === 'Test';
         await press('telegram-test');
         out.needsToken = /token first/.test(el('s-telegram-test').textContent);
         await type('s-telegram_chat', 'my chat');
+        out.chatAlone = !armed() && settings().telegram_chat === ''; // no bot without its token
+        await type('s-telegram_token', token);
         out.badChat = !armed() && /a number/.test(el('checks').textContent);
         await type('s-telegram_chat', '');
-        await type('s-telegram_token', token);
+        out.needsChat = armed() && /Nothing is sent without a chat/.test(el('s-telegram-status').textContent);
 
         const { postJson } = amneziaApp;
         const asked = [];
@@ -1703,26 +1705,38 @@ function check(label, condition, detail) {
         await turn();
         out.armed = armed() && settings().telegram_token === token;
 
-        // Stored through the API, switched off, so nothing goes out.
-        window.Ui.closeDrawer();
-        await postJson.call(amneziaApp, '/api/settings', { settings: { telegram_token: token, telegram_chat: '-100555', telegram_events: 'off' } });
+        // Saved from the drawer as typed, but for the level: off, so nothing goes out.
+        let sent;
+        amneziaApp.postJson = async (url, body, ...rest) => {
+            if (url !== '/api/settings') return postJson.call(amneziaApp, url, body, ...rest);
+            sent = body.settings;
+            return postJson.call(amneziaApp, url, { settings: { ...body.settings, telegram_events: 'off' } }, ...rest);
+        };
+        await save();
+        delete amneziaApp.postJson;
+        out.saves = sent?.telegram_token === token && sent.telegram_chat === '-100555'
+            && sent.telegram_events === (before.values.telegram_events === 'off' ? 'alerts' : before.values.telegram_events);
         await open();
         const stored = await amneziaApp.getJson('/api/settings');
-        out.stored = stored.secrets.telegram_token === true && !JSON.stringify(stored).includes('smoke_test_token');
+        out.stored = stored.secrets.telegram_token === true && stored.values.telegram_chat === '-100555' && !JSON.stringify(stored).includes('smoke_test_token');
         out.kept = !el('s-telegram').checked && /kept/.test(el('s-telegram-off').textContent) && shown('s-telegram-off') && !armed();
         await turn();
         out.summary = !shown('s-telegram_token') && !shown('s-telegram_chat') && /Sends to -100555 once you save/.test(el('s-telegram-status').textContent)
             && actions() === 'Test,Change bot' && settings().telegram_events === 'alerts' && !('telegram_token' in settings()) && armed();
         await press('telegram-change');
         out.change = shown('s-telegram_token') && el('s-telegram_token').value === '' && el('s-telegram_token').placeholder === 'stored'
-            && document.activeElement === el('s-telegram_token') && el('s-telegram_chat').value === '-100555' && actions() === 'Test,Remove bot,Cancel'
+            && document.activeElement === el('s-telegram_token') && el('s-telegram_chat').value === '-100555' && actions() === 'Test,Cancel,Remove bot'
             && !document.documentElement.outerHTML.includes('smoke_test_token');
         await type('s-telegram_chat', '-100777');
+        out.newChat = /Sends to -100777 once you save/.test(el('s-telegram-status').textContent);
         await press('telegram-cancel');
-        out.cancels = !shown('s-telegram_token') && settings().telegram_chat === '-100555';
+        out.cancels = document.activeElement?.textContent === 'Change bot' && !shown('s-telegram_token') && settings().telegram_chat === '-100555';
+        await turn();
+        out.asStored = !armed();
+        await turn();
         await press('telegram-change');
         await press('telegram-remove');
-        out.removes = settings().telegram_token === '' && settings().telegram_chat === '' && actions() === 'Test,Cancel'
+        out.removes = document.activeElement?.textContent === 'Cancel' && /removed when you save/.test(el('s-telegram-status').textContent) && settings().telegram_token === '' && settings().telegram_chat === '' && actions() === 'Test,Cancel'
             && /removed when you save/.test(el('s-telegram_token').placeholder);
         await press('telegram-cancel');
         out.keeps = !('telegram_token' in settings()) && settings().telegram_chat === '-100555' && actions() === 'Test,Change bot';
@@ -1738,6 +1752,103 @@ function check(label, condition, detail) {
     });
     check('Telegram: one switch, Test asks for a token and offers chats, the token never comes back, Change bot, Cancel and Remove bot',
         telegram.skipped || Object.values(telegram).every(Boolean), telegram);
+    // The same section in the states a demo does not have: GET /api/settings is stubbed. What
+    // the environment pins; a refusal; Test's answer after Cancel; a double click; and ⚙ clicked
+    // twice, which opened a drawer without its state.
+    const telegramStates = await page.evaluate(async () => {
+        const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
+        const shown = (id) => el(id).getClientRects().length > 0;
+        const armed = () => !el('drawerPrimary').disabled;
+        const button = (action) => /** @type {HTMLButtonElement} */ (document.querySelector(`#drawerBody [data-action="telegram-${action}"]`));
+        const actions = () => [...document.querySelectorAll('#s-telegram-actions button')].map((b) => b.textContent).join();
+        const settings = () => amneziaApp.drawerCtx.collect().settings;
+        const line = () => el('s-telegram-status').textContent;
+        const { getJson, postJson } = amneziaApp;
+        const real = await getJson.call(amneziaApp, '/api/settings');
+        const open = async ({ stored = true, chat = '-100555', events = 'alerts', pinned = [], status = {} }) => {
+            const data = structuredClone(real);
+            Object.assign(data.values, { telegram_chat: chat, telegram_events: events });
+            ['token', 'chat', 'events'].forEach((k) => { data.sources[`telegram_${k}`] = pinned.includes(k) ? 'env' : 'panel'; });
+            data.secrets.telegram_token = stored;
+            data.telegram_status = { configured: stored && !!chat, last_sent: null, last_error: null, last_error_at: null, stopped: false, waiting: 0, ...status };
+            amneziaApp.getJson = async (url, ...rest) => (url === '/api/settings' ? data : getJson.call(amneziaApp, url, ...rest));
+            await amneziaApp.openSettings();
+            delete amneziaApp.getJson;
+        };
+        const out = {};
+
+        await open({ events: 'off', pinned: ['events'] });
+        out.pinnedOff = el('s-telegram').disabled && !shown('s-telegram-on') && /kept/.test(el('s-telegram-off').textContent) && !!button('remove');
+        button('remove').click();
+        await pause(900);
+        out.pinnedOffRemoves = armed() && settings().telegram_token === '' && !('telegram_events' in settings())
+            && /removed when you save/.test(el('s-telegram-off').textContent) && !!button('cancel') && !button('remove');
+        button('cancel').click();
+        await pause(900);
+        out.pinnedOffKeeps = !armed() && !!button('remove');
+        await open({ pinned: ['token', 'chat'] });
+        out.pinnedBot = actions() === 'Test' && /TELEGRAM_TOKEN, TELEGRAM_CHAT/.test(el('s-telegram-on').textContent) && /Sends to -100555/.test(line());
+        await open({ pinned: ['token'] });
+        button('change').click();
+        out.pinnedToken = el('s-telegram_token').disabled && document.activeElement === el('s-telegram_chat') && actions() === 'Test,Cancel';
+        await open({ stored: false, chat: '-100555', pinned: ['chat'] });
+        out.pinnedChatAlone = !el('s-telegram').checked && !shown('s-telegram-off');
+        await open({ stored: false, chat: '', pinned: ['events'] });
+        out.pinnedLevelAlone = el('s-telegram').checked && el('s-telegram').disabled && shown('s-telegram_token');
+
+        const refused = { last_error: 'Forbidden: bot was blocked by the user', last_error_at: Date.now() / 1000, stopped: true };
+        await open({ status: refused });
+        out.refused = /Failed .*bot was blocked by the user\. Nothing more is sent/.test(line());
+        await open({ events: 'off', status: refused });
+        el('s-telegram').click();
+        out.refusedThenOn = /Sends to -100555 once you save/.test(line());
+
+        let answer;
+        let asked = 0;
+        amneziaApp.postJson = (url, ...rest) => {
+            if (!/telegram-test$/.test(url)) return postJson.call(amneziaApp, url, ...rest);
+            asked += 1;
+            return new Promise((r) => { answer = r; });
+        };
+        await open({});
+        button('change').click();
+        el('s-telegram_chat').value = '';
+        button('test').click();
+        button('cancel').click();
+        const waits = button('test').disabled;
+        button('test').click();
+        answer({ ok: true, error: null, chats: [{ id: '-100999', name: 'Late', type: 'group' }] });
+        await pause(900);
+        out.late = waits && asked === 1 && !shown('s-telegram-test') && !button('chat') && !button('test').disabled
+            && settings().telegram_chat === '-100555' && !armed();
+        delete amneziaApp.postJson;
+
+        const twice = (action) => {
+            const { x, y, width, height } = button(action).getBoundingClientRect();
+            [1, 2].forEach((detail) => document.elementFromPoint(x + width / 2, y + height / 2)
+                ?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })));
+        };
+        button('change').scrollIntoView({ block: 'center' });
+        twice('change');
+        out.changeTwice = shown('s-telegram_token') && actions() === 'Test,Cancel,Remove bot';
+        button('remove').scrollIntoView({ block: 'center' });
+        twice('remove');
+        out.removeTwice = settings().telegram_token === '' && actions() === 'Test,Cancel';
+        window.Ui.closeDrawer();
+
+        await Promise.all([amneziaApp.openSettings(), amneziaApp.openSettings()]);
+        await pause(900);
+        const geoip = el('s-geoip');
+        const before = armed();
+        geoip.click();
+        await pause(900);
+        out.settingsTwice = !before && armed() && !shown('s-telegram-on') && el('s-iptables').childElementCount > 0;
+        window.Ui.closeDrawer();
+        return out;
+    });
+    check('Telegram: what the environment pins, a refusal, a late answer, double clicks, and ⚙ clicked twice',
+        Object.values(telegramStates).every(Boolean), telegramStates);
     // GeoIP provider (2.9): a line says how its source has done, and Test asks the URL as
     // typed, unsaved (the demo answers from its table; a container asks the real one).
     const geoipTest = await page.evaluate(async () => {

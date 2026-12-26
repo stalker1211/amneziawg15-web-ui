@@ -262,9 +262,9 @@ class AmneziaApp {
             'geoip-test': (el) => this.testGeoipProvider(el),
             'telegram-test': (el) => this.testTelegram(el),
             'telegram-chat': (el) => this.pickTelegramChat(el),
-            'telegram-change': () => this.editTelegram('change'),
-            'telegram-remove': () => this.editTelegram('remove'),
-            'telegram-cancel': () => this.editTelegram('cancel'),
+            'telegram-change': (_, event) => this.editTelegram('change', event),
+            'telegram-remove': (_, event) => this.editTelegram('remove', event),
+            'telegram-cancel': (_, event) => this.editTelegram('cancel', event),
         };
         const run = (event) => {
             const el = event.target.closest('[data-action]');
@@ -621,17 +621,18 @@ class AmneziaApp {
 
     // A page left open over an upgrade runs the old code until it is loaded again: beside
     // the build label, "new version, reload". Asked on every resync, so once the restarted
-    // panel's stream opens.
+    // panel's stream opens. An answer without a label is a panel older than 2.14.2: a rollback.
     noteBuild(label) {
         const own = this.getElement('build')?.dataset.build;
         const notice = this.getElement('newBuild');
-        if (notice) notice.hidden = !label || label === own;
+        if (notice) notice.hidden = label === own;
     }
 
     async loadPublicIp() {
         try {
-            const data = await (await this.apiFetch('/api/system/status')).json();
-            this.noteBuild(data.build_label);
+            const response = await this.apiFetch('/api/system/status');
+            const data = await response.json();
+            if (response.ok) this.noteBuild(data.build_label);
             this.ipCheckSeconds = Number(data.ip_check_seconds) || 0;
             this.publicIpCheck = data.public_ip_check || null;
             this.patchIpChecks();

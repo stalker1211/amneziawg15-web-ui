@@ -214,11 +214,11 @@ class Telegram:
 
     def _reset(self):
         self._last_sent = self._last_error = self._last_error_at = None
-        self._stopped = False  # refused: nothing is sent until the token or chat changes, or Test passes
+        self._stopped = False  # refused: nothing is sent until the token or chat changes, Test passes, or off and on
 
     def configure(self, token, chat, level):
         """Take the settings. Another token or chat starts afresh, and `off` too: what waited
-        was for what was set before."""
+        was for what was set before. Switched on again, it tries again after a refusal."""
         with self._lock:
             moved = (token, chat) != (self._token, self._chat)
             if moved:
@@ -228,6 +228,9 @@ class Telegram:
                 self._generation += 1
                 self._queue.clear()
                 self._dropped = 0
+            if self._level == "off" and level != "off":
+                self._last_error = self._last_error_at = None
+                self._stopped = False
             self._level = level
             self._changed.set()
 

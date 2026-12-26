@@ -19,7 +19,7 @@
         <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
                 <h1 class="text-[28px] leading-9 font-bold tracking-[-0.02em] text-gray-900 dark:text-[#f1f5f9]">AmneziaWG Web UI</h1>
-                <p class="mt-1 text-xs font-mono text-gray-700 dark:text-[#bac5d4]" id="build" data-build="{{ build_label }}">{{ build_label }}<span id="newBuild" hidden> · <button type="button" data-action="reload-page" title="This page is older than the panel now running: load it again" class="text-purple-700 hover:underline dark:text-[#c084fc]">new version, reload</button></span></p>
+                <p class="mt-1 text-xs font-mono text-gray-700 dark:text-[#bac5d4]" id="build" data-build="{{ build_label }}">{{ build_label }}<span role="status"><span id="newBuild" hidden> · <button type="button" data-action="reload-page" title="The panel now runs another version than this page: load it again" class="text-purple-700 hover:underline dark:text-[#c084fc]">new version, reload</button></span></span></p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 <button id="showCreateServerBtn" type="button" class="btn btn-secondary h-9 rounded-lg">
