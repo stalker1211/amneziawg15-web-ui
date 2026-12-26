@@ -100,7 +100,7 @@ logger.info("settings: %s", ", ".join(f"{k}={v} ({settings.sources[k]})" for k, 
 if access.is_default():
     logger.warning("The panel is on the default password (%s/changeme): change it in Settings", access.user())
 
-register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT)
+register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT, build_label=BUILD_LABEL)
 register_server_routes(app, amnezia_manager, to_bool=to_bool)
 register_settings_routes(app, amnezia_manager, access, build_label=BUILD_LABEL)
 

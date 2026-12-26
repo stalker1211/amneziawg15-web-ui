@@ -297,6 +297,16 @@ class SystemRoutesTests(unittest.TestCase):
         self.assertIn("public_ip", payload)
         self.assertIn("environment", payload)
 
+    def test_status_names_the_build_the_page_compares_with_its_own(self):
+        from routes.system import render_page
+
+        self.app.template_folder = os.path.join(WEB_UI_DIR, "templates")
+        label = self.client.get("/api/system/status").get_json()["build_label"]
+        with self.app.test_request_context("/"):
+            page = render_page(self.manager, None, cache_bust="1", build_label=label).get_data(as_text=True)
+        self.assertIn(f'id="build" data-build="{label}"', page)
+        self.assertRegex(page, r'<span id="newBuild" hidden>')
+
     def test_awg_log_handles_missing_file(self):
         payload = self.client.get("/api/system/awg-log").get_json()
         self.assertEqual(payload["lines"], [])

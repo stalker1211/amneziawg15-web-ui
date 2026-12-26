@@ -180,7 +180,7 @@ def render_page(amnezia_manager, access, *, cache_bust, build_label):
     return response
 
 
-def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
+def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, build_label):
     """Register system and health-related Flask routes on the app."""
     system_bp = Blueprint("system_routes", __name__)
 
@@ -220,6 +220,8 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port):
                 [s for s in amnezia_manager.config["servers"] if amnezia_manager.get_server_status(s["id"]) == "running"]
             ),
             "timestamp": time.time(),
+            # An open page compares it with its own and offers a reload (app.js noteBuild).
+            "build_label": build_label,
             "environment": {
                 "nginx_port": nginx_port,
                 "default_mtu": amnezia_manager.default_mtu,

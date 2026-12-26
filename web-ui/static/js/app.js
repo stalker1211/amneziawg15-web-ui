@@ -252,6 +252,7 @@ class AmneziaApp {
             'generate-client-group': (el) => this.generateClientGroup(el.dataset.group),
             'copy-public-key': () => this.copyText(document.getElementById('s-publicKey')?.textContent, 'Public key'),
             'show-checks': () => document.getElementById('checks')?.scrollIntoView({ block: 'nearest' }),
+            'reload-page': () => window.location.reload(),
             'open-settings': () => this.openSettings(),
             'change-password': () => this.openPasswordDialog(),
             'toggle-monitor': (el) => this.toggleMonitor(el),
@@ -616,9 +617,19 @@ class AmneziaApp {
         this.resyncAppState();
     }
 
+    // A page left open over an upgrade runs the old code until it is loaded again: beside
+    // the build label, "new version, reload". Asked on every resync, so once the restarted
+    // panel's stream opens.
+    noteBuild(label) {
+        const own = this.getElement('build')?.dataset.build;
+        const notice = this.getElement('newBuild');
+        if (notice) notice.hidden = !label || label === own;
+    }
+
     async loadPublicIp() {
         try {
             const data = await (await this.apiFetch('/api/system/status')).json();
+            this.noteBuild(data.build_label);
             this.ipCheckSeconds = Number(data.ip_check_seconds) || 0;
             this.publicIpCheck = data.public_ip_check || null;
             this.patchIpChecks();

@@ -5,7 +5,8 @@
 // resyncs, recovers after the browser gives it up, ignores a replaced stream, closes
 // in a hidden tab and reopens with a resync when shown, leaves fetches room with more
 // tabs than the browser's six connections per host, reopens after a long silence,
-// and -- given RESTART_CMD -- comes back after the server restarts.
+// offers a reload when a newer build runs than the page's, and -- given RESTART_CMD --
+// comes back after the server restarts.
 //
 // Usage, against tests/demo_server.py (no login) or a container with the source
 // mounted (then pass the user and password):
@@ -217,6 +218,28 @@ const streamOpen = () => !!(amneziaApp.events && amneziaApp.events.readyState ==
         check('traffic flows again', await waitFor(page, () => window.__traffic > 0, 20000));
     } else {
         console.log('  INFO  restart check skipped (set RESTART_CMD)');
+    }
+
+    // --- a newer build than the page's ------------------------------------------
+    // The page is made the older one; the stream's next open asks for the build and compares.
+    const reloadShown = () => document.getElementById('newBuild').getClientRects().length > 0;
+    await page.evaluate(() => { amneziaApp.lastResyncAt = 0; return amneziaApp.loadPublicIp(); });
+    check('no "new version, reload" while the build is the same', !(await page.evaluate(reloadShown)));
+    await page.evaluate(() => {
+        document.getElementById('build').dataset.build = 'v0.0 build 1';
+        amneziaApp.lastResyncAt = 0;
+        amneziaApp.openEvents();
+    });
+    const offered = await waitFor(page, reloadShown, 10000);
+    check('a newer build offers "new version, reload"', offered);
+    if (offered) {
+        await Promise.all([
+            page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 }),
+            page.click('#newBuild button'),
+        ]);
+        check('its click loads the page again', await waitFor(page, () =>
+            typeof amneziaApp !== 'undefined' && amneziaApp.events?.readyState === EventSource.OPEN && amneziaApp.lastServers.length > 0));
+        check('and the offer is gone', !(await page.evaluate(reloadShown)));
     }
 
     console.log('');

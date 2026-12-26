@@ -648,7 +648,7 @@ def main():
     log_file = os.path.join(tmp, "awg.log")
     write_log(log_file, manager)
 
-    register_system_routes(app, manager, awg_log_file=log_file, nginx_port=str(args.port))
+    register_system_routes(app, manager, awg_log_file=log_file, nginx_port=str(args.port), build_label=args.label)
     register_server_routes(app, manager, to_bool=to_bool)
     register_settings_routes(app, manager, access, build_label=args.label)
 

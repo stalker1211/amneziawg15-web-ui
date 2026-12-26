@@ -431,7 +431,7 @@ API with your cached credential.
 | POST | `/api/settings/telegram-test` | `{"token", "chat"}`, each the stored one when left out: one message, or with an empty chat the chats that wrote to the bot; saves nothing |
 | POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; saves nothing |
 | POST | `/api/validate` | dry-run a form: `{"server": {...}}`, `{"server_id", "protocol", "transport_params", "endpoint_host"}` or `{"server_id", "client_params", "allowed_ips"}` → `{"errors", "warnings"}` (a transport change also gets the re-import counts) |
-| GET | `/api/system/status` | health, counts, public IP and its last check, supported protocols |
+| GET | `/api/system/status` | health, counts, public IP and its last check, the running build |
 | GET | `/api/system/awg-log` | tail the daemon log (`?interface=&lines=`) |
 | POST | `/api/system/refresh-ip` | re-detect the public IP (`502`, nothing changed, when detection fails) |
 | GET | `/api/system/iptables-test` | a server's firewall rules as they are now (`?server_id=`); every server's under **⚙ → About → Firewall rules** |

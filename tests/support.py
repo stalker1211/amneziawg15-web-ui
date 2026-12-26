@@ -298,7 +298,7 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
     app.config.update(TESTING=True)
     install_guards(app)
 
-    register_system_routes(app, manager, awg_log_file=awg_log_file, nginx_port="80")
+    register_system_routes(app, manager, awg_log_file=awg_log_file, nginx_port="80", build_label="test")
     register_server_routes(app, manager, to_bool=to_bool)
     if manager.settings is not None and access is not None:
         register_settings_routes(app, manager, access, build_label="test")
