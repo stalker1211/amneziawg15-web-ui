@@ -103,6 +103,15 @@ const Ui = (() => {
             dialogResolve = null;
             resolve(result);
         }
+        dialogGone.splice(0).forEach((tell) => tell());
+    }
+
+    // Resolves once no dialog is open: for a question nobody asked for just now, which must
+    // not take the place of what is being typed.
+    /** @type {Array<() => void>} */
+    const dialogGone = [];
+    async function dialogsClosed() {
+        while (!$('#dialogRoot').hidden) await /** @type {Promise<void>} */ (new Promise((resolve) => { dialogGone.push(resolve); }));
     }
 
     const dialogHeader = (title, sub = '') => `
@@ -407,11 +416,12 @@ const Ui = (() => {
         if (held && (!held.isConnected || !held.getClientRects().length)) untitle();
     }
 
-    // Focus going back to the control that opened a dialog, drawer or menu: no tip for it.
+    // Focus going back to the control that opened a dialog, drawer or menu: no tip for it. One
+    // that was drawn again meanwhile is found by its id.
     function returnFocus(el) {
         returning = true;
         try {
-            el?.focus?.();
+            (el?.isConnected || !el?.id ? el : document.getElementById(el.id))?.focus?.();
         } finally {
             returning = false;
         }
@@ -483,6 +493,8 @@ const Ui = (() => {
         const target = /** @type {Element} */ (e.target);
         const closer = /** @type {HTMLElement | null} */ (target.closest('[data-close]'));
         if (closer) {
+            // The second click of a double one, on the overlay of the dialog the first opened.
+            if (e.detail > 1 && closer.classList.contains('dialog-overlay')) return;
             if (closer.dataset.close === 'drawer') closeDrawer(); else closeDialog(false);
             return;
         }
@@ -500,7 +512,7 @@ const Ui = (() => {
 
     return {
         esc, icon, toast,
-        openDialog, closeDialog, dialogHeader, confirm,
+        openDialog, closeDialog, dialogsClosed, dialogHeader, confirm,
         openDrawer, closeDrawer, isDrawerOpen, isDialogOpen,
         openMenu, closeMenu, startRename, syncTip, registerTip, refreshTip,
     };

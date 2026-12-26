@@ -26,7 +26,8 @@ class ApiClient {
         } catch (error) {
             // Safari reports a 401 on fetch as "access control checks", a TypeError,
             // exactly like a network failure; a static file (no auth) tells them apart.
-            if (await this.serverAnswers()) this.signInAgain();
+            // A request given up after its time limit says nothing about the sign-in.
+            if (error?.name !== 'TimeoutError' && await this.serverAnswers()) this.signInAgain();
             throw error;
         }
         if (response.status === 401) this.signInAgain();

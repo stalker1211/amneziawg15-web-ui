@@ -66,6 +66,13 @@ class AmneziaApp {
         this.settingsWaiting = new Map();
         /** @type {Promise<any>} */
         this.settingsQueue = Promise.resolve();
+        // A list's value picked with the keys, until it is saved (settingPicked): {el, timer}.
+        this.settingPending = null;
+        // ⚙ → Firewall rules: the servers whose rules are open, and the reads asked for.
+        this.rulesOpen = new Set();
+        this.rulesAsked = 0;
+        // A server's networking switch being saved: server id → {key, value} (saveNetworking).
+        this.networkingWaiting = new Map();
         this.currentPublicIpCountryCode = '';
         this.init();
     }
@@ -1287,9 +1294,11 @@ class AmneziaApp {
     }
 
     // POST (or another verb) JSON and return the parsed reply; throws with the
-    // server's error message on a non-2xx answer.
-    async postJson(url, body, method = 'POST') {
+    // server's error message on a non-2xx answer. `init`: more for fetch, such as a signal.
+    /** @param {string} url @param {any} [body] @param {string} [method] @param {RequestInit} [init] */
+    async postJson(url, body, method = 'POST', init = {}) {
         const response = await this.apiFetch(url, {
+            ...init,
             method,
             body: body === undefined ? undefined : JSON.stringify(body),
         });

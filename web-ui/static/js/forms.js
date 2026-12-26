@@ -49,7 +49,7 @@ class FormUi {
     // A line under a row's name, in a tone of toneClass; `title` is its tip.
     /** @this {AmneziaApp} */
     rowLine(html, { tone = '', title = '', id = '' } = {}) {
-        return `<span class="block text-xs ${this.toneClass(tone)}"${id ? ` id="${id}"` : ''}${title ? ` title="${this.escapeHtml(title)}"` : ''}>${html}</span>`;
+        return `<span class="block text-xs [overflow-wrap:anywhere] ${this.toneClass(tone)}"${id ? ` id="${id}"` : ''}${title ? ` title="${this.escapeHtml(title)}"` : ''}>${html}</span>`;
     }
 
     /** @this {AmneziaApp} */
@@ -356,6 +356,7 @@ class FormUi {
         return this.formField('c-allowed_ips', 'Allowed IPs', value, {
             mono: true,
             long: true,
+            attrs: 'data-list',
             hint: 'What this device sends through the tunnel. <span class="font-mono">0.0.0.0/0</span> is all '
                 + 'IPv4; a narrower list (e.g. <span class="font-mono">192.168.1.0/24</span>) is split tunnelling. '
                 + 'Adding <span class="font-mono">::/0</span> sends IPv6 in too, where the server drops it '
@@ -382,8 +383,8 @@ class FormUi {
     }
 
     // --- checking as you type -----------------------------------------------------
-    // ctx: { collect(), validateBody(), submit(), and optionally snapshot (null for an
-    //        edit form), saveLabel, localErrors(), onResult(result), mount(), serverId,
+    // ctx: { validateBody(), submit(), and optionally edit (true: something is saved already,
+    //        so Save arms only on a change), saveLabel, localErrors(), onResult(result), mount(), serverId,
     //        onStateChange() (syncDrawerState: the server was started or stopped), and for a
     //        shortForm restLine() (HTML) and shownErrors() (how many of the server's errors
     //        are about the fields outside Advanced) }
@@ -403,12 +404,8 @@ class FormUi {
         this.drawerCheckSeq = 0;
         ctx.mount?.();
         this.syncPackets();
-        // An edit form remembers where it started, so Save arms only on a change, and each
-        // field's value, so that what a Save would change shows (markChanged).
-        if (ctx.snapshot !== undefined) {
-            ctx.snapshot = JSON.stringify(ctx.collect());
-            ctx.opened = new Map(this.waitingControls().map((el) => [el.id, this.controlValue(el)]));
-        }
+        // An edit form remembers each field's value as it opened (changedControls).
+        if (ctx.edit) ctx.opened = this.waitingValues();
         this.syncDrawerState(); // opened while its switch is being answered
         this.runDrawerCheck();
     }
@@ -439,9 +436,14 @@ class FormUi {
         body.addEventListener('change', onEdit);
         body.addEventListener('change', (e) => {
             const el = /** @type {HTMLInputElement} */ (e.target);
-            if (el.dataset.setting) this.saveSetting(el); // ⚙: no form, no Save
+            if (el.dataset.setting) this.settingPicked(el); // ⚙: no form, no Save
             if (el.dataset.networking) this.saveNetworking(el);
         });
+        // How a list's value was picked (settingPicked).
+        ['keydown', 'pointerdown'].forEach((type) => body.addEventListener(type, (e) => {
+            const el = /** @type {HTMLElement} */ (e.target);
+            if (el.matches('select[data-setting]')) el.toggleAttribute('data-keyed', type === 'keydown');
+        }));
         // A folded textarea has no height to measure: size it when its section opens
         // (toggle does not bubble, hence the capture).
         body.addEventListener('toggle', (e) => {
@@ -458,19 +460,37 @@ class FormUi {
             .filter((el) => !['action', 'networking', 'tool'].some((k) => k in el.dataset));
     }
 
+    // A control's value as a save takes it, so that 08 is 8, and a list (data-list) is the same
+    // whatever its spaces.
     controlValue(el) {
-        return el.type === 'checkbox' ? String(el.checked) : el.value.trim();
+        if (el.type === 'checkbox') return String(el.checked);
+        const typed = el.value.trim();
+        if (el.type === 'number' && /^-?\d+$/.test(typed)) return String(Number(typed));
+        return 'list' in el.dataset ? typed.split(',').map((v) => v.trim()).filter(Boolean).join(', ') : typed;
+    }
+
+    /** @this {AmneziaApp} */
+    waitingValues() {
+        return new Map(this.waitingControls().map((el) => [el.id, this.controlValue(el)]));
+    }
+
+    // The ids of the controls a Save would change: what is marked, what arms Save, and what the
+    // server drawer sends.
+    /** @this {AmneziaApp} */
+    changedControls() {
+        const opened = this.drawerCtx?.opened;
+        return new Set(opened ? this.waitingControls().filter((el) => opened.has(el.id) && opened.get(el.id) !== this.controlValue(el)).map((el) => el.id) : []);
     }
 
     // What is changed and not saved, in Save's colour: the field's box, a switch's name, and
     // the summary over a folded one. Generated values fire no event, but end in a check too.
     /** @this {AmneziaApp} */
     markChanged() {
-        const opened = this.drawerCtx?.opened;
-        if (!opened) return;
+        if (!this.drawerCtx?.opened) return;
+        const changed = this.changedControls();
         this.waitingControls().forEach((el) => {
             const shown = el.type === 'checkbox' ? el.closest('label') : el.closest('.field-box') || el;
-            shown.classList.toggle('is-changed', opened.has(el.id) && opened.get(el.id) !== this.controlValue(el));
+            shown.classList.toggle('is-changed', changed.has(el.id));
         });
         document.querySelectorAll('#drawerBody details').forEach((group) =>
             group.querySelector('summary').classList.toggle('is-changed', !!group.querySelector(':not(summary).is-changed')));
@@ -490,7 +510,7 @@ class FormUi {
     /** @this {AmneziaApp} */
     isDrawerDirty() {
         const ctx = this.drawerCtx;
-        return !ctx || !ctx.snapshot || JSON.stringify(ctx.collect()) !== ctx.snapshot;
+        return !ctx?.opened || this.changedControls().size > 0;
     }
 
     // Sends the form to /api/validate and shows the answer. Resolves the result, or
@@ -504,11 +524,13 @@ class FormUi {
         let result;
         const shown = ctx.shownErrors?.() || 0; // as the form is sent, not as it is when answered
         let folded = 0; // errors in the fields under Advanced
+        let unchecked = false; // no answer: that is no fault of the form
         try {
             result = await this.postJson('/api/validate', ctx.validateBody());
             folded = (result.errors || []).length - shown;
         } catch (error) {
             result = { errors: [`Could not check the form: ${error.message}`], warnings: [] };
+            unchecked = true;
         }
         if (ctx !== this.drawerCtx || seq !== this.drawerCheckSeq) return null;
         const advanced = /** @type {HTMLDetailsElement | null} */ (document.getElementById('advanced'));
@@ -520,7 +542,7 @@ class FormUi {
         // A new form has no name yet: until one was typed, that is said, not held against it.
         const name = ctx.nameField && this.control(ctx.nameField).value.trim();
         if (name) ctx.named = true;
-        const fresh = name === '' && !ctx.named && result.errors.length === 1;
+        const fresh = name === '' && !ctx.named && !unchecked && result.errors.length === 1;
 
         const box = document.getElementById('checks');
         if (box) box.innerHTML = this.renderChecks(result, fresh);
@@ -529,12 +551,14 @@ class FormUi {
             status.hidden = !result.errors.length || fresh;
             status.textContent = result.errors.length === 1 ? '1 thing to fix' : `${result.errors.length} things to fix`;
         }
+        result.unchecked = unchecked;
         ctx.onResult?.(result);
         const primary = this.control('drawerPrimary');
         const dirty = this.isDrawerDirty();
         if (primary) {
-            primary.disabled = result.errors.length > 0 || !dirty;
-            if (ctx.snapshot) primary.textContent = dirty ? ctx.saveLabel : 'No changes';
+            // Without an answer Save stays: it asks again before it saves anything.
+            primary.disabled = (result.errors.length > 0 && !unchecked) || !dirty || !!ctx.saving;
+            if (ctx.edit) primary.textContent = dirty ? ctx.saveLabel : 'No changes';
         }
         return result;
     }
@@ -561,21 +585,32 @@ class FormUi {
     async submitDrawer() {
         const ctx = this.drawerCtx;
         const primary = this.control('drawerPrimary');
-        if (!ctx || !primary || primary.disabled) return;
+        if (!ctx || !primary || primary.disabled || ctx.saving) return;
+        ctx.saving = true; // the check below draws the button again
         primary.disabled = true;
         clearTimeout(this.drawerCheckTimer);
-        await ctx.drawing; // a picked protocol's parameters are still on their way
-        const result = await this.runDrawerCheck();
-        if (!result || result.errors.length || ctx !== this.drawerCtx) {
-            document.getElementById('checks')?.scrollIntoView({ block: 'nearest' });
-            return;
-        }
+        let failed = false;
+        let again = false;
         try {
+            await ctx.drawing; // a picked protocol's parameters are still on their way
+            const result = await this.runDrawerCheck();
+            if (!result || result.errors.length || ctx !== this.drawerCtx) {
+                document.getElementById('checks')?.scrollIntoView({ block: 'nearest' });
+                again = !!result?.unchecked;
+                return;
+            }
             await ctx.submit();
         } catch (error) {
+            failed = true;
             console.error('Saving failed:', error);
             this.showTempMessage(error.message, 'error');
-            if (ctx === this.drawerCtx) primary.disabled = false;
+        } finally {
+            ctx.saving = false;
+            if (again && ctx === this.drawerCtx) primary.disabled = false; // no answer to the check: press it again
+        }
+        if (failed && ctx === this.drawerCtx) {
+            this.markChanged(); // a part of it may be saved
+            this.runDrawerCheck();
         }
     }
 
@@ -677,7 +712,6 @@ class FormUi {
                 },
                 restLine,
                 shownErrors: () => (basics().name ? 0 : 1), // "A server name is required"
-                collect: () => ({ ...basics(), ...this.collectTransportForm() }),
                 validateBody: () => ({
                     server: { ...basics(), block_lan_cidrs: on('f-lan'), protocol: this.collectTransportForm().protocol, transport_params: transportParams() },
                 }),
@@ -792,17 +826,19 @@ class FormUi {
         const clients = server.clients || [];
         const defaultImpact = 'Changing anything here rewrites every client config, and a running server restarts. '
             + 'Each client then has to re-import its QR code or .conf.';
+        // A switch being saved, by a drawer closed meanwhile, shows the value on its way.
+        const waiting = this.networkingWaiting.get(info.id);
+        const networking = (id, title, text, key) => this.formSwitch(id, title, text, waiting?.key === key ? waiting.value : info[key], !!waiting,
+            `data-networking="${key}" data-server="${safe(info.id)}"`);
         const row = (k, v, cls = 'font-mono truncate') => `<dt class="text-gray-700 dark:text-[#bac5d4]">${k}</dt><dd class="min-w-0 ${cls} text-gray-900 dark:text-[#e5e7eb]">${v}</dd>`;
         const typed = (id) => (this.control(id)?.value || '').trim();
-        const collect = () => ({ host: typed('s-endpoint_host'), dns: typed('s-dns'), ...this.collectTransportForm() });
-        const transportOnly = (state) => { const { host: _h, dns: _d, ...rest } = state; return rest; };
+        const isTransport = (field) => field.startsWith('t-');
 
         const ctx = {
-            snapshot: null,
+            edit: true,
             saveLabel: 'Save changes',
             mtu: info.mtu,
             mount: () => this.toggleProtocolFields(info.protocol, 't-'),
-            collect,
             validateBody: () => {
                 const { protocol, ...transport } = this.collectTransportForm();
                 return { server_id: info.id, protocol, transport_params: transport, endpoint_host: typed('s-endpoint_host'), dns: typed('s-dns') };
@@ -820,9 +856,7 @@ class FormUi {
                 const n = clients.length;
                 const configs = `${changed} client config${changed === 1 ? '' : 's'}`;
                 // An endpoint host or the DNS alone changes client configs without a restart.
-                const before = ctx.snapshot ? JSON.parse(ctx.snapshot) : null;
-                const transportTouched = !before || JSON.stringify(transportOnly(collect())) !== JSON.stringify(transportOnly(before));
-                const restart = runsNow() && transportTouched ? ' and restarts the server' : '';
+                const restart = runsNow() && [...this.changedControls()].some(isTransport) ? ' and restarts the server' : '';
                 let text = this.escapeHtml(defaultImpact);
                 if (changed && after) {
                     text = `Saving changes ${configs}${restart}. <strong>${after} of ${n} client${n === 1 ? '' : 's'} will need to re-import</strong> (QR code or .conf) and stay marked until then.`;
@@ -834,15 +868,26 @@ class FormUi {
                 impact.innerHTML = this.formCallout(text);
             },
             submit: async () => {
-                const now = collect();
-                const before = JSON.parse(ctx.snapshot);
-                const transportChanged = JSON.stringify(transportOnly(now)) !== JSON.stringify(transportOnly(before));
+                const url = `/api/servers/${info.id}`;
+                const changed = [...this.changedControls()];
+                const values = this.waitingValues();
+                // Three requests: what one of them saved is saved, whatever comes of the next.
+                let some = false;
+                const send = async (path, body, fields) => {
+                    const answer = await this.postJson(`${url}/${path}`, body);
+                    fields.forEach((field) => ctx.opened.set(field, values.get(field)));
+                    some = true;
+                    return answer;
+                };
+                const transport = this.collectTransportForm();
                 let restarted = false;
-                if (now.host !== before.host) await this.postJson(`/api/servers/${info.id}/endpoint-host`, { endpoint_host: now.host });
-                if (now.dns !== before.dns) await this.postJson(`/api/servers/${info.id}/dns`, { dns: now.dns });
-                if (transportChanged) {
-                    const data = await this.postJson(`/api/servers/${info.id}/transport-params`, transportOnly(now));
-                    restarted = !!data.restarted;
+                try {
+                    if (changed.includes('s-endpoint_host')) await send('endpoint-host', { endpoint_host: values.get('s-endpoint_host') }, ['s-endpoint_host']);
+                    if (changed.includes('s-dns')) await send('dns', { dns: values.get('s-dns') }, ['s-dns']);
+                    if (changed.some(isTransport)) restarted = !!(await send('transport-params', transport, changed.filter(isTransport))).restarted;
+                } catch (error) {
+                    if (some) this.loadServers();
+                    throw error;
                 }
                 window.Ui.closeDrawer();
                 await this.loadServers();
@@ -861,18 +906,18 @@ class FormUi {
                 ${this.stateSection('Running', 'Off stops the server: its clients lose the VPN until you start it.', running,
                     `data-action="toggle-server" data-server="${safe(info.id)}"`)}
                 ${this.formSection('Overview', `
-                    <dl class="grid grid-cols-[auto_auto_auto_auto_auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-xs sm:gap-x-3.5 sm:text-[13px]">
+                    <dl class="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-1.5 gap-y-1 text-xs min-[390px]:grid-cols-[auto_auto_auto_auto_auto_minmax(0,1fr)] sm:gap-x-3.5 sm:text-[13px]">
                         ${row('Port', `${safe(info.port)}/udp`)}${row('MTU', safe(info.mtu))}${row('Clients', safe(info.clients_count))}
-                        ${row('Subnet', window.ServerUi.addr(info.subnet, safe), 'truncate')}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), 'truncate col-span-3')}
+                        ${row('Subnet', window.ServerUi.addr(info.subnet, safe), 'truncate')}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), 'truncate min-[390px]:col-span-3')}
                         ${row('Public key', `<span id="s-publicKey" class="font-mono truncate">${safe(info.public_key)}</span>
                             <button type="button" class="icon-btn icon-btn-sm" aria-label="Copy public key"
-                                data-action="copy-public-key">${window.Ui.icon('copy', 'w-3.5 h-3.5')}</button>`, 'flex items-center gap-1 col-span-5')}
+                                data-action="copy-public-key">${window.Ui.icon('copy', 'w-3.5 h-3.5')}</button>`, 'flex items-center gap-1 min-[390px]:col-span-5')}
                     </dl>`)}
                 ${this.formSection('Networking', `
                     <div class="flex flex-col">
-                        ${this.formSwitch('s-nat', 'NAT (masquerade)', 'Clients reach the internet through this host.', info.enable_nat, false, `data-networking="enable_nat" data-server="${safe(info.id)}"`)}
-                        ${this.formSwitch('s-lan', 'Block private LAN ranges', 'Clients cannot reach private networks behind the server, nor this panel.', info.block_lan_cidrs, false, `data-networking="block_lan_cidrs" data-server="${safe(info.id)}"`)}
-                        ${this.formSwitch('s-analyzer', 'Connection analyzer (experimental)', 'Detects clients that cannot connect: wrong config or blocked. Uses some CPU.', info.connection_analyzer, false, `data-networking="connection_analyzer" data-server="${safe(info.id)}"`)}
+                        ${networking('s-nat', 'NAT (masquerade)', 'Clients reach the internet through this host.', 'enable_nat')}
+                        ${networking('s-lan', 'Block private LAN ranges', 'Clients cannot reach private networks behind the server, nor this panel.', 'block_lan_cidrs')}
+                        ${networking('s-analyzer', 'Connection analyzer (experimental)', 'Detects clients that cannot connect: wrong config or blocked. Uses some CPU.', 'connection_analyzer')}
                     </div>
                     <p class="hint">NAT and LAN are applied to iptables immediately while the server is running.</p>`)}
                 ${this.formSection('Endpoint and DNS', `
@@ -880,7 +925,7 @@ class FormUi {
                         hint: 'What client configs dial: a DNS name (e.g. dynamic DNS) or IPv4; empty uses the detected public IP. Changing it means every client re-imports; with a name, a new public IP needs none.'
                             // With a host set the placeholder is hidden: say what the name should resolve to.
                             + (info.endpoint_host && info.public_ip ? ` Detected public IP: ${window.ServerUi.addr(info.public_ip, safe)}.` : '') })}
-                    ${this.formField('s-dns', 'DNS servers', (info.dns || []).join(', '), { mono: true,
+                    ${this.formField('s-dns', 'DNS servers', (info.dns || []).join(', '), { mono: true, attrs: 'data-list',
                         hint: 'Comma-separated, pushed to clients. Changing it means every client re-imports.' })}`)}
                 ${this.formSection('Protocol and transport', `
                     <div id="impact">${this.formCallout(this.escapeHtml(defaultImpact))}</div>
@@ -894,27 +939,35 @@ class FormUi {
     }
 
     // NAT, Block LAN and the analyzer save themselves, one at a time: each rewrites the
-    // server's iptables rules. A refused one goes back. Block LAN decides whether the DNS
-    // servers can be reached, so the form is checked again.
+    // server's iptables rules. A refused one goes back. The drawer may have been closed, and
+    // opened again, by the time of the answer: whatever shows this server's switches then is
+    // set as the server says. Block LAN decides whether the DNS servers can be reached, so the
+    // form is checked again.
     /** @this {AmneziaApp} */
     async saveNetworking(el) {
-        const ctx = this.drawerCtx;
-        const name = (this.lastServers || []).find((s) => s.id === el.dataset.server)?.name || 'the server';
+        const { server: id, networking: key } = el.dataset;
+        const value = el.checked;
+        const name = (this.lastServers || []).find((s) => s.id === id)?.name || 'the server';
         const focused = document.activeElement === el;
-        const switches = /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('#drawerBody [data-networking]'));
-        switches.forEach((s) => { s.disabled = true; });
+        const switches = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('#drawerBody [data-networking]'))].filter((s) => s.dataset.server === id);
+        this.networkingWaiting.set(id, { key, value });
+        switches().forEach((s) => { s.disabled = true; });
+        let now = { [key]: !value };
         try {
-            const data = await this.postJson(`/api/servers/${el.dataset.server}/networking`, { [el.dataset.networking]: el.checked });
-            if (data.iptables === 'failed') this.showTempMessage('Networking saved, but reapplying iptables failed.', 'error');
+            now = await this.postJson(`/api/servers/${id}/networking`, { [key]: value });
+            if (now.iptables === 'failed') this.showTempMessage('Networking saved, but reapplying iptables failed.', 'error');
             else this.showTempMessage(`Networking for ${name} updated`, 'success');
             this.loadServers();
         } catch (error) {
-            el.checked = !el.checked;
             this.showTempMessage(`Could not change the networking of ${name}: ${error.message}`, 'error');
         }
-        switches.forEach((s) => { s.disabled = false; });
-        if (focused && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true });
-        if (ctx && ctx === this.drawerCtx) this.runDrawerCheck();
+        this.networkingWaiting.delete(id);
+        switches().forEach((s) => {
+            s.disabled = false;
+            if (s.dataset.networking in now) s.checked = now[s.dataset.networking];
+        });
+        if (focused && el.isConnected && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true });
+        if (switches().length) this.runDrawerCheck();
     }
 
     // --- add and edit client ------------------------------------------------------------
@@ -970,7 +1023,6 @@ class FormUi {
                 serverId,
                 nameField: 'c-name',
                 restLine,
-                collect: () => ({ name: name(), allowed_ips: this.allowedIps(), ...this.collectClientForm() }),
                 localErrors: () => (name() ? [] : ['Enter a client name.']),
                 validateBody: () => ({ server_id: serverId, client_params: this.collectClientForm(), allowed_ips: this.allowedIps() }),
                 submit: async () => {
@@ -1022,9 +1074,8 @@ class FormUi {
         const params = { ...(server.client_defaults || {}), ...(client.client_params || {}) };
         const ctx = {
             serverId,
-            snapshot: null,
+            edit: true,
             saveLabel: 'Save changes',
-            collect: () => ({ allowed_ips: this.allowedIps(), ...this.collectClientForm() }),
             validateBody: () => ({ server_id: serverId, client_params: this.collectClientForm(), allowed_ips: this.allowedIps() }),
             submit: async () => {
                 const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/client-params`, {
@@ -1078,13 +1129,16 @@ class FormUi {
             body: ['access', 'logging', 'privacy', 'telegram', 'about'].map((name) =>
                 `<div id="settings-${name}" data-section="${name}">${this.settingsSection(name)}</div>`).join(''),
             foot: '',
+            onClose: () => this.savePending(),
         });
+        this.rulesOpen.clear();
         this.checkIptables();
     }
 
     // Draws a section again. The focus stays on its control, which is a new element.
     /** @this {AmneziaApp} */
     paintSettings(name) {
+        this.savePending(); // it would be drawn over
         const box = document.getElementById(`settings-${name}`);
         if (!box) return;
         const focused = box.contains(document.activeElement) ? document.activeElement.id : '';
@@ -1114,7 +1168,7 @@ class FormUi {
                     : 'This panel still signs in with the default password <span class="font-mono">changeme</span>. Change it with Change password.') : '',
                 this.formRow('Sign-in', [line(mono(access.user), { id: 's-user-name' }), pins && this.pinnedLine('', pins)],
                     `<button type="button" id="s-password-change" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>`),
-                this.formSwitch('s-monitor', 'Monitor sign-in', access.monitor.pinned ? this.pinnedShort('MONITOR_PASSWORD')
+                this.formSwitch('s-monitor', 'Monitor sign-in', access.monitor.pinned ? this.pinnedHint('MONITOR_PASSWORD')
                     : `For a dashboard: user ${mono('monitor')} reads ${mono('/api/summary')}, nothing else.`,
                 access.monitor.enabled, access.monitor.pinned, 'data-action="toggle-monitor"'),
                 this.formRow('Trusted proxies', [line(now('trusted_proxies') ? mono(now('trusted_proxies')) : 'none'),
@@ -1139,7 +1193,7 @@ class FormUi {
                 'Check IPs and DNS\nAsks api.ipify.org, ident.me or icanhazip.com, once for the public IP and once per running server, and each server\'s '
                     + 'DNS for whoami.ds.akahelp.net (Akamai), whose answer names the resolver behind it.\n'
                     + 'A new public IP goes into the client configs at once.\nOff checks at a start and when you press ↻.'),
-                this.formSwitch('s-geoip', 'Show each IP\'s country, city and owner', pinned('geoip') ? this.pinnedShort(this.settings.env.geoip)
+                this.formSwitch('s-geoip', 'Show each IP\'s country, city and owner', pinned('geoip') ? this.pinnedHint(this.settings.env.geoip)
                     : 'Off hides only these: the IPs are still checked.', now('geoip'), off('geoip'), 'data-setting="geoip"'),
                 now('geoip') ? this.formRow('GeoIP provider', [line(safe(geoip.text), { tone: geoip.tone }), pinned('geoip_provider') && this.pinnedLine('geoip_provider')],
                     '<button type="button" id="s-geoip_provider-change" class="btn btn-secondary" data-action="change-geoip">Change</button>') : ''));
@@ -1168,12 +1222,45 @@ class FormUi {
         return this.settings.sources[key] === 'env';
     }
 
+    // How long a save may take before it is given up (ms): the ones after it wait for it.
+    static SAVE_LIMIT = 15000;
+
     // One save after another, so no answer brings back what a later one changed.
     /** @this {AmneziaApp} */
     postSettings(settings) {
-        const turn = this.settingsQueue.then(() => this.postJson('/api/settings', { settings }));
+        const turn = this.settingsQueue.then(async () => {
+            try {
+                return await this.postJson('/api/settings', { settings }, 'POST', { signal: AbortSignal.timeout(FormUi.SAVE_LIMIT) });
+            } catch (error) {
+                throw error.name === 'TimeoutError' ? new Error('The panel did not answer in time. Open ⚙ again to see what is saved.') : error;
+            }
+        });
         this.settingsQueue = turn.catch(() => {});
         return turn;
+    }
+
+    // A list or a switch changed. On Windows and Linux the arrow keys step a closed list from
+    // value to value, a change each: what a key picked is saved when the keys rest, or when
+    // the list is left (the drawer closed, its section drawn again).
+    /** @this {AmneziaApp} */
+    settingPicked(el) {
+        clearTimeout(this.settingPending?.timer);
+        this.settingPending = null;
+        if (!('keyed' in el.dataset)) {
+            this.saveSetting(el);
+            return;
+        }
+        this.settingPending = { el, timer: window.setTimeout(() => this.savePending(), 800) };
+        el.addEventListener('blur', () => { if (this.settingPending?.el === el) this.savePending(); }, { once: true });
+    }
+
+    /** @this {AmneziaApp} */
+    savePending() {
+        const el = this.settingPending?.el;
+        if (!el) return;
+        clearTimeout(this.settingPending.timer);
+        this.settingPending = null;
+        if (el.value !== String(this.settings.values[el.dataset.setting])) this.saveSetting(el);
     }
 
     // A switch or a list was changed: its key alone is sent. Disabled until the answer; one
@@ -1205,6 +1292,12 @@ class FormUi {
         this.settings = saved;
         this.paintSettings(section);
         this.showPasswordBanner();
+        if ((saved.changed || []).some((key) => key.startsWith('geoip'))) {
+            // Every place and flag on the page is the old source's, or not to be shown.
+            this.geo.clear();
+            this.currentPublicIpCountryCode = '';
+            this.loadServers();
+        }
         this.loadPublicIp(); // how often the IPs are checked colours their ↻
     }
 
@@ -1212,7 +1305,10 @@ class FormUi {
     async settingsSaved(saved) {
         this.showTempMessage(saved.changed.length ? 'Settings saved' : 'Nothing changed', 'success');
         if (saved.changed.includes('geoip_provider') && saved.values.geoip_provider) this.toastGeoipTest(saved.values.geoip_provider);
-        if (saved.restart_needed) await this.offerDaemonRestart(saved.restart_needed);
+        if (saved.restart_needed) {
+            await window.Ui.dialogsClosed(); // not over what is being typed in another one
+            await this.offerDaemonRestart(saved.restart_needed);
+        }
     }
 
     // The banner follows the credential.
@@ -1225,9 +1321,10 @@ class FormUi {
 
     // What is typed, in a dialog over the drawer, checked by the server as typed and saved
     // on its own. `collect` gives the settings a Save would send, {} when nothing changed;
-    // `missing` says what is still to be typed (no error: nothing is wrong yet).
+    // `missing` says what is still to be typed (no error: nothing is wrong yet), `note` what a
+    // Save would mean.
     /** @this {AmneziaApp} */
-    settingDialog({ title, sub = '', body, left = '', section, collect, missing = () => '' }) {
+    settingDialog({ title, sub = '', body, left = '', section, collect, missing = () => '', note = () => '' }) {
         const box = window.Ui.openDialog(`
             ${window.Ui.dialogHeader(title, sub)}
             <form id="setForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
@@ -1261,7 +1358,7 @@ class FormUi {
                 }
                 if (ask !== asked || !form.isConnected) return;
             }
-            say(errors.join(' ') || missing(), errors.length ? 'bad' : '');
+            say(errors.join(' ') || missing() || (changed ? note() : ''), errors.length ? 'bad' : '');
             save.disabled = !changed || errors.length > 0 || !!missing();
         };
         let timer = 0;
@@ -1275,10 +1372,15 @@ class FormUi {
             event.preventDefault();
             if (save.disabled) return;
             save.disabled = true;
+            say('Saving…', ''); // it may wait for a save before it
             let saved;
             try {
                 saved = await this.postSettings(collect());
             } catch (error) {
+                if (!form.isConnected) {
+                    this.showTempMessage(error.message, 'error');
+                    return;
+                }
                 say(error.message, 'bad');
                 save.disabled = false; // it may go through the next time
                 return;
@@ -1357,7 +1459,7 @@ class FormUi {
         const level = state.events === 'off' ? 'alerts' : state.events;
         const pins = [state.tokenPinned && state.env.telegram_token, state.chatPinned && state.env.telegram_chat].filter(Boolean).join(', ');
         const rows = [this.formSwitch('s-telegram', 'Send Activity events to Telegram',
-            state.eventsPinned ? this.pinnedShort(state.env.telegram_events)
+            state.eventsPinned ? this.pinnedHint(state.env.telegram_events)
                 : !state.on && state.stored ? 'Nothing is sent; the bot is kept for the next time.' : 'To one chat, through a bot of your own.',
             state.on, state.eventsPinned || waiting, 'data-action="toggle-telegram"')];
         if (state.on) {
@@ -1409,8 +1511,10 @@ class FormUi {
                 <div id="s-telegram-test-typed" class="text-xs" role="status" hidden></div>`,
             left: `${state.stored && !state.tokenPinned ? '<button type="button" class="btn btn-secondary" data-action="telegram-remove">Remove bot</button>' : ''}
                 <button type="button" class="btn btn-secondary" data-action="telegram-test">Test</button>`,
+            // A chat can be cleared where Remove bot cannot be: the environment holds the token.
             missing: () => (!state.stored && !value('s-telegram_token') ? 'Nothing is saved or sent without a bot token.'
-                : !value('s-telegram_chat') ? 'Nothing is sent without a chat.' : ''),
+                : !value('s-telegram_chat') && !(state.tokenPinned && state.chat) ? 'Nothing is sent without a chat.' : ''),
+            note: () => (value('s-telegram_chat') ? '' : 'Nothing is sent without a chat.'),
             collect: () => ({
                 ...(!state.tokenPinned && value('s-telegram_token') ? { telegram_token: value('s-telegram_token') } : {}),
                 ...(!state.chatPinned && value('s-telegram_chat') !== state.chat ? { telegram_chat: value('s-telegram_chat') } : {}),
@@ -1443,7 +1547,8 @@ class FormUi {
     /** @this {AmneziaApp} */
     async testTelegram(button) {
         const typed = !!button.closest('#dialog');
-        const box = document.getElementById(typed ? 's-telegram-test-typed' : 's-telegram-test');
+        const focused = document.activeElement === button;
+        let box = document.getElementById(typed ? 's-telegram-test-typed' : 's-telegram-test');
         const safe = (v) => this.escapeHtml(v ?? '');
         const show = (tone, html) => {
             box.className = `text-xs ${this.toneClass(tone)}`;
@@ -1458,6 +1563,17 @@ class FormUi {
             if (!ok) {
                 show('bad', `Telegram: ${safe(error)}`);
             } else if (!chats) {
+                // A Test that passed ends a refusal: the Bot row says how it goes now.
+                const status = (await this.getJson('/api/settings').catch(() => null))?.telegram_status;
+                const here = box.isConnected;
+                if (status) {
+                    this.settings.telegram_status = status;
+                    this.paintSettings('telegram');
+                    if (!typed && here) {
+                        box = document.getElementById('s-telegram-test');
+                        if (focused) document.getElementById('s-telegram-try')?.focus({ preventScroll: true });
+                    }
+                }
                 show('good', 'Sent. Look in the chat.');
             } else if (!chats.length) {
                 show('warn', 'No one has written to this bot of late. Write to it, or add it to the group and write there, then press Test again.');
@@ -1504,7 +1620,8 @@ class FormUi {
             + 'remove the variable (and restart) to change it here.</span>';
     }
 
-    // The same on a row: its name alone, the rest in the tip.
+    // The same on a row: its name alone, the rest in the tip. Not on a switch's row, a label,
+    // where a finger gets no tip.
     /** @this {AmneziaApp} */
     pinnedShort(variables) {
         const names = this.escapeHtml(variables);
@@ -1743,7 +1860,7 @@ class FormUi {
             box.innerHTML = '<p class="text-gray-900 dark:text-[#e5e7eb]">No servers yet.</p>';
             return;
         }
-        const opened = new Set([...box.querySelectorAll('[aria-expanded="true"]')].map((b) => b.getAttribute('aria-controls')));
+        const asked = ++this.rulesAsked;
         box.innerHTML = '<p class="text-gray-700 dark:text-[#bac5d4]">Reading the rules…</p>';
         const safe = (v) => this.escapeHtml(v ?? '');
         const blocks = await Promise.all(servers.map(async (server) => {
@@ -1754,7 +1871,7 @@ class FormUi {
                 const ok = data.running ? n === data.expected && !data.errors.length : n === 0;
                 const state = data.running ? `${n} of ${data.expected} rules` : (n ? `stopped, but ${n} rules left` : 'stopped, no rules');
                 const id = `rules-of-${safe(server.id)}`;
-                const open = n > 0 && (!ok || opened.has(id));
+                const open = n > 0 && (!ok || this.rulesOpen.has(id));
                 return `<div>
                     <div class="flex items-center justify-between gap-3 min-h-[26px]">
                         <p class="min-w-0"><span class="font-medium text-gray-900 dark:text-[#e5e7eb]">${safe(server.name)}</span>
@@ -1768,12 +1885,13 @@ class FormUi {
                 return `<p class="${this.toneClass('bad')}">${safe(server.name)}: ${safe(error.message)}</p>`;
             }
         }));
-        box.innerHTML = blocks.join('');
+        if (asked === this.rulesAsked) box.innerHTML = blocks.join('');
     }
 
     /** @this {AmneziaApp} */
     toggleRules(button) {
         const open = button.getAttribute('aria-expanded') !== 'true';
+        this.rulesOpen[open ? 'add' : 'delete'](button.getAttribute('aria-controls'));
         button.setAttribute('aria-expanded', String(open));
         button.textContent = open ? 'Hide' : 'Show';
         document.getElementById(button.getAttribute('aria-controls')).hidden = !open;

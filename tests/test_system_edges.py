@@ -13,6 +13,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -195,6 +196,23 @@ class StartStopTests(_Base):
         self.assertFalse(self.manager.start_server("nope"))
         self.assertFalse(self.manager.stop_server("nope"))
         self.assertEqual(self.fake.calls, [])
+
+    def test_two_reapplies_at_once_take_turns(self):
+        # Both cleaning up and then both setting up doubled the rules.
+        ran, server = [], self._server()
+
+        def script(action, *_args):
+            ran.append(action)
+            time.sleep(0.02)
+            return True
+
+        with mock.patch.object(self.manager, "_run_iptables_script", side_effect=script):
+            threads = [threading.Thread(target=self.manager.reapply_iptables_for_server, args=(server,)) for _ in range(3)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(ran, ["cleanup", "setup"] * 3)
 
     def test_reapply_iptables_cleans_up_then_sets_up_with_the_servers_toggles(self):
         server = self._server(enable_nat=False, block_lan_cidrs=False)

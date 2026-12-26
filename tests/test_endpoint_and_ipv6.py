@@ -144,6 +144,8 @@ class FlagTests(unittest.TestCase):
         url = f"/api/servers/{self.home['id']}/dns"
         old = self.manager.get_server(self.home["id"])["dns"]
         for bad, why in ((" , ", "at least one"), ("", "at least one"), (None, "at least one"), ([], "at least one"),
+                         ("\n", "at least one"), ("\t,\n", "at least one"), (5, "at least one"), (True, "at least one"),
+                         ({"a": 1}, "at least one"), ([" "], "at least one"), ([1], "Invalid DNS server IP"),
                          ("dns.example", "Invalid DNS server IP"), ("192.0.2.1, 2001:db8::1", "Invalid DNS server IP")):  # fmt: skip
             refused = self.http.post(url, json={"dns": bad})
             self.assertEqual((refused.status_code, why in refused.get_json()["error"]), (400, True), bad)
@@ -160,6 +162,18 @@ class FlagTests(unittest.TestCase):
         # The same again changes nothing, and records nothing.
         self.http.post(url, json={"dns": ["192.0.2.1", "192.0.2.2"]})
         self.assertEqual([e["event"] for e in self.http.get("/api/activity").get_json()["events"]].count("server.dns"), 1)
+
+    def test_a_change_that_cannot_be_written_is_not_kept(self):
+        server = self.manager.get_server(self.home["id"])
+        for path, body, key in (
+            ("dns", {"dns": "192.0.2.9"}, "dns"),
+            ("endpoint-host", {"endpoint_host": "a.example"}, "endpoint_host"),
+        ):
+            old = server[key]
+            with mock.patch.object(self.manager, "save_config", side_effect=OSError(28, "No space left on device")):
+                self.assertEqual(self.http.post(f"/api/servers/{server['id']}/{path}", json=body).status_code, 500)
+            self.assertEqual(server[key], old)
+        self.assertEqual(self.outdated(), set())
 
     def test_the_drawers_check_counts_a_dns_change_and_warns_of_one_block_lan_cuts_off(self):
         server = self.manager.get_server(self.home["id"])

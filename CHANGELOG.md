@@ -42,6 +42,14 @@
 - **Every field is one box with its name inside**, so the boxes of a form line up. Names, values and
   buttons have one size, and what a machine reads is in the fixed-width font.
 
+### Fixed
+- A second press of Create or Save while the first was being saved made two clients.
+- Two changes of a server's NAT or Block LAN at the same moment doubled its firewall rules, and the
+  container turned unhealthy.
+- Switching the GeoIP lookups off left the flags and places on the page until a reload.
+- A Telegram Test that went through did not clear the refusal ⚙ was showing.
+- An endpoint host that could not be written to disk was refused, and used until a restart.
+
 ## Version 2.14.2 (2026-12-25)
 
 - **"new version, reload"** beside the build label, when the panel runs another build than the

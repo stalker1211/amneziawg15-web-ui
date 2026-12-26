@@ -165,6 +165,8 @@ class AmneziaManager:
         # Request handlers and the traffic monitor are separate threads; config
         # writes go through this one at a time (see save_config).
         self._save_lock = threading.Lock()
+        # Around the firewall scripts: two saves at once must not both clean up, then both set up.
+        self._iptables_lock = threading.RLock()
         # Live updates for the page (core/events.py), published from plain threads.
         self.events = events
         # The event stream: a ring for GET /api/activity, the SSE `activity` event and
@@ -1315,11 +1317,13 @@ AllowedIPs = {client["client_ip"]}/32
         return servers
 
     def parse_new_dns(self, value):
-        """The DNS servers typed for a server that has some: an empty field is a mistake
-        there, not the environment default."""
-        if not (value.strip(" ,") if isinstance(value, str) else value):
+        """The DNS servers typed for a server that has some, a comma-separated string or a list:
+        nothing in it is a mistake there, not the environment default."""
+        typed = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+        servers = [text for text in (str(dns).strip() for dns in typed) if text]
+        if not servers:
             raise ValueError("Enter at least one DNS server")
-        return self.parse_dns_servers(value)
+        return self.parse_dns_servers(servers)
 
     def check_server_basics(self, server_data):
         """MTU, port, subnet and DNS of a new server, each checked on its own.
@@ -1590,18 +1594,10 @@ AllowedIPs = {client["client_ip"]}/32
         """Reapply iptables rules for a running server after networking changes."""
         if not server:
             return False
-        self.cleanup_iptables(
-            server["interface"],
-            server["subnet"],
-            enable_nat=server.get("enable_nat"),
-            block_lan_cidrs=server.get("block_lan_cidrs"),
-        )
-        return self.setup_iptables(
-            server["interface"],
-            server["subnet"],
-            enable_nat=server.get("enable_nat"),
-            block_lan_cidrs=server.get("block_lan_cidrs"),
-        )
+        with self._iptables_lock:
+            toggles = {"enable_nat": server.get("enable_nat"), "block_lan_cidrs": server.get("block_lan_cidrs")}
+            self.cleanup_iptables(server["interface"], server["subnet"], **toggles)
+            return self.setup_iptables(server["interface"], server["subnet"], **toggles)
 
     def get_client(self, client_id):
         """The client with this id, looked up through the servers' client lists."""
@@ -1726,14 +1722,24 @@ AllowedIPs = {client["client_ip"]}/32
             self.activity.change("client.params", server=server, client=client, changes=changes)
         return client
 
+    def _set_and_save(self, server, key, value):
+        """Set a server's field, save, and return the old value. A write that fails puts it
+        back: the change is refused, so client configs must not carry it."""
+        old = server.get(key)
+        server[key] = value
+        try:
+            self.save_config()
+        except Exception:
+            server[key] = old
+            raise
+        return old
+
     def update_endpoint_host(self, server_id, endpoint_host):
         """Set the host client configs dial; no restart (the server's .conf has no Endpoint)."""
         server = self.get_server(server_id)
         if not server:
             return None
-        old = server.get("endpoint_host")
-        server["endpoint_host"] = self.validate_endpoint_host(endpoint_host)
-        self.save_config()
+        old = self._set_and_save(server, "endpoint_host", self.validate_endpoint_host(endpoint_host))
         changes = activity.field_changes({"Endpoint host": old}, {"Endpoint host": server["endpoint_host"]})
         if changes:
             self.activity.change("server.endpoint", server=server, changes=changes)
@@ -1745,9 +1751,7 @@ AllowedIPs = {client["client_ip"]}/32
         server = self.get_server(server_id)
         if not server:
             return None
-        old = server.get("dns")
-        server["dns"] = self.parse_new_dns(dns)
-        self.save_config()
+        old = self._set_and_save(server, "dns", self.parse_new_dns(dns))
         changes = activity.field_changes({"DNS": old}, {"DNS": server["dns"]})
         if changes:
             self.activity.change("server.dns", server=server, changes=changes)
@@ -2015,11 +2019,13 @@ PersistentKeepalive = 25
 
     def setup_iptables(self, interface, subnet, enable_nat=None, block_lan_cidrs=None):
         """Setup iptables rules for WireGuard interface"""
-        return self._run_iptables_script("setup", interface, subnet, enable_nat, block_lan_cidrs)
+        with self._iptables_lock:
+            return self._run_iptables_script("setup", interface, subnet, enable_nat, block_lan_cidrs)
 
     def cleanup_iptables(self, interface, subnet, enable_nat=None, block_lan_cidrs=None):
         """Cleanup iptables rules for WireGuard interface"""
-        return self._run_iptables_script("cleanup", interface, subnet, enable_nat, block_lan_cidrs)
+        with self._iptables_lock:
+            return self._run_iptables_script("cleanup", interface, subnet, enable_nat, block_lan_cidrs)
 
     def daemon_env(self):
         """The environment awg-quick starts amneziawg-go with: the daemon's log level.

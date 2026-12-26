@@ -1591,6 +1591,101 @@ function check(label, condition, detail) {
     });
     check('the client forms: the server\'s values on top, I1-I5 folded and counted, an error in one opens them, a missing name said quietly at first',
         Object.values(clientForms).every(Boolean), clientForms);
+    // What a review of 2.14.3 found in the forms: a Save that fails half way, a switch answered
+    // after its drawer was opened again, Create pressed twice, a check without an answer.
+    const formFaults = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
+        const { postJson } = amneziaApp;
+        const stub = (match, answer) => { amneziaApp.postJson = (url, ...rest) => (match.test(url) ? answer(url, ...rest) : postJson.call(amneziaApp, url, ...rest)); };
+        const type = async (field, text) => { el(field).value = text; el(field).dispatchEvent(new Event('input', { bubbles: true })); await wait(700); };
+        const marked = () => [...document.querySelectorAll('#drawerBody .is-changed')].map((e) => e.querySelector('input, select, textarea')?.id || e.id || 'summary').join();
+        const armed = () => !el('drawerPrimary').disabled;
+        const find = (id) => amneziaApp.lastServers.find((s) => s.id === id);
+        const { id } = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).length);
+        const dns = find(id).dns.join(', ');
+        const nat = find(id).enable_nat;
+        const out = {};
+
+        await amneziaApp.showServerConfig(id);
+        await wait(700);
+        await type('s-dns', '192.0.2.77');
+        await type('t-S1', String(Number(el('t-S1').value) + 1));
+        stub(/transport-params$/, () => Promise.reject(new Error('no, said the test')));
+        el('drawerForm').requestSubmit();
+        await wait(1500);
+        out.halfSaved = window.Ui.isDrawerOpen() && marked() === 't-S1' && armed() && find(id).dns.join() === '192.0.2.77';
+        await type('s-dns', dns);
+        out.halfBack = marked() === 's-dns,t-S1';
+        window.Ui.closeDrawer();
+        delete amneziaApp.postJson;
+        await postJson.call(amneziaApp, `/api/servers/${id}/dns`, { dns });
+
+        let release;
+        stub(/networking$/, async (...args) => { await new Promise((r) => { release = r; }); return postJson.apply(amneziaApp, args); });
+        await amneziaApp.showServerConfig(id);
+        await wait(500);
+        el('s-nat').click();
+        await wait(100);
+        window.Ui.closeDrawer();
+        await amneziaApp.showServerConfig(id);
+        await wait(500);
+        out.onItsWay = el('s-nat').disabled && el('s-nat').checked === !nat;
+        release();
+        await wait(900);
+        delete amneziaApp.postJson;
+        out.answered = !el('s-nat').disabled && el('s-nat').checked === !nat && find(id).enable_nat === !nat;
+        el('s-nat').click();
+        await wait(900);
+        out.natBack = find(id).enable_nat === nat;
+        // 08 is 8, and a list is the same whatever its spaces: neither purple nor a change.
+        const s1 = el('t-S1').value;
+        await type('t-S1', `0${s1}`);
+        await type('s-dns', dns.split(', ').join(' ,'));
+        out.same = !marked() && !armed();
+        stub(/validate$/, () => Promise.reject(new Error('no, said the test')));
+        await type('t-S1', String(Number(s1) + 1));
+        out.uncheckedEdit = armed() && /Could not check the form/.test(el('checks').textContent);
+        window.Ui.closeDrawer();
+        await amneziaApp.openCreateServerModal();
+        await wait(700);
+        out.uncheckedNew = !!document.querySelector('#checks .callout-red') && !el('drawerStatus').hidden;
+        window.Ui.closeDrawer();
+        delete amneziaApp.postJson;
+
+        let created = 0;
+        stub(/\/clients$/, async () => { created += 1; await wait(500); throw new Error('no, said the test'); });
+        amneziaApp.addClient(id);
+        await wait(500);
+        await type('c-name', 'Twice');
+        el('drawerPrimary').click();
+        await wait(250);
+        el('drawerPrimary').disabled = false; // as the check that ends just before the save did
+        el('drawerPrimary').click();
+        await wait(1200);
+        out.once = created === 1 && armed();
+        window.Ui.closeDrawer();
+        delete amneziaApp.postJson;
+        await amneziaApp.loadServers();
+        return out;
+    });
+    check('a Save that fails half way keeps what it saved, a switch follows its answer into a reopened drawer, Create goes once, no answer is no fault',
+        Object.values(formFaults).every(Boolean), formFaults);
+    // The Overview's facts are whole on narrow phones, the longest subnet and a busy server's count.
+    const factsFit = [];
+    for (const width of [320, 360, 375, 390]) {
+        await page.setViewport({ width, height: 800 });
+        factsFit.push(await page.evaluate(async (w) => {
+            const info = await amneziaApp.getJson(`/api/servers/${amneziaApp.lastServers[0].id}/info`);
+            amneziaApp.openServerSettings({ ...info, port: 51820, subnet: '192.168.100.0/24', server_ip: '192.168.100.1', clients_count: 120 });
+            await new Promise((r) => setTimeout(r, 200));
+            const cut = [...document.querySelectorAll('#drawerBody dl dd')].slice(0, 5).filter((dd) => dd.scrollWidth > dd.clientWidth).map((dd) => dd.textContent);
+            window.Ui.closeDrawer();
+            return `${w}: ${cut.join() || 'whole'}`;
+        }, width));
+    }
+    await page.setViewport({ width: 1280, height: 1000 });
+    check('the Overview cuts nothing off on narrow phones', factsFit.every((line) => / whole$/.test(line)), factsFit);
     check('an endpoint host previews its re-imports without a restart', await page.evaluate(async () => {
         const server = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).length);
         amneziaApp.showServerConfig(server.id);
@@ -1770,6 +1865,107 @@ function check(label, condition, detail) {
     });
     check('⚙ a list and a switch save themselves, keep the focus, hold two at once, and go back when refused',
         settingsSaved.skipped || Object.values(settingsSaved).every(Boolean), settingsSaved);
+    // What the review found in ⚙: a save without an answer, the restart question over an open
+    // dialog, the keys on a closed list, a double click, the focus after a redraw.
+    const settingsFaults = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
+        await amneziaApp.openSettings();
+        await wait(500);
+        if (!el('s-trusted_proxies-change') || !el('s-geoip_provider-change') || ['s-log_level', 's-ip_check'].some((id) => el(id).disabled)) {
+            window.Ui.closeDrawer();
+            return { skipped: true };
+        }
+        const { postJson, apiFetch } = amneziaApp;
+        const pick = (id, value, keyed = false) => {
+            el(id).focus();
+            el(id).dispatchEvent(new (keyed ? KeyboardEvent : PointerEvent)(keyed ? 'keydown' : 'pointerdown', { bubbles: true }));
+            el(id).value = value;
+            el(id).dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        const level = el('s-log_level').value;
+        const every = el('s-ip_check').value;
+        const out = {};
+        let sent = [];
+        const record = () => { sent = []; amneziaApp.postJson = (url, body, ...rest) => { if (url === '/api/settings') sent.push(JSON.stringify(body.settings)); return postJson.call(amneziaApp, url, body, ...rest); }; };
+
+        // Arrow keys step a closed list: one save, of where they stopped; at once when it is left.
+        record();
+        ['off', '15m', '30m'].forEach((v) => pick('s-ip_check', v, true));
+        await wait(300);
+        out.keysWait = !sent.length && !el('s-ip_check').disabled;
+        await wait(1100);
+        out.keysOnce = sent.join() === '{"ip_check":"30m"}';
+        pick('s-ip_check', '1h', true);
+        window.Ui.closeDrawer();
+        await wait(500);
+        out.keysOnClose = sent.at(-1) === '{"ip_check":"1h"}';
+        await amneziaApp.openSettings();
+        await wait(400);
+        pick('s-ip_check', '15m', true);
+        pick('s-ip_check', '1h', true);
+        await wait(1000);
+        out.keysBack = sent.length === 2; // where it was: nothing to save
+
+        // A request that never ends is given up, says so, and the next save goes through.
+        const limit = window.FormUi.SAVE_LIMIT;
+        window.FormUi.SAVE_LIMIT = 600;
+        let hang = true;
+        amneziaApp.apiFetch = (url, init) => {
+            if (url !== '/api/settings' || init?.method !== 'POST' || !hang) return apiFetch.call(amneziaApp, url, init);
+            hang = false;
+            return new Promise((_, reject) => { init.signal.addEventListener('abort', () => reject(init.signal.reason)); });
+        };
+        pick('s-log_level', level === 'WARNING' ? 'INFO' : 'WARNING');
+        pick('s-ip_check', every);
+        await wait(1600);
+        out.givenUp = /did not answer in time/.test(el('toasts').textContent) && el('s-log_level').value === level && !el('s-log_level').disabled;
+        out.nextSaved = (await amneziaApp.getJson('/api/settings')).values.ip_check === every;
+        delete amneziaApp.apiFetch;
+        window.FormUi.SAVE_LIMIT = limit;
+
+        // The answer comes while a dialog is open: its section is drawn again under it, and the
+        // restart question waits. The focus finds the button again.
+        let release;
+        amneziaApp.postJson = async (url, ...rest) => {
+            const saved = await postJson.call(amneziaApp, url, ...rest);
+            if (url !== '/api/settings') return saved;
+            await new Promise((r) => { release = r; });
+            return { ...saved, restart_needed: 1 };
+        };
+        pick('s-ip_check', every === '1h' ? '12h' : '1h');
+        await wait(300);
+        const opener = el('s-geoip_provider-change');
+        opener.focus();
+        opener.click();
+        el('s-geoip_provider').value = 'https://typed.example';
+        release();
+        await wait(500);
+        out.asksLater = el('s-geoip_provider')?.value === 'https://typed.example' && !opener.isConnected;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await wait(300);
+        out.asksThen = /Restart 1 running server now/.test(el('dialog').textContent);
+        delete amneziaApp.postJson;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await wait(200);
+        out.focusBack = document.activeElement === el('s-geoip_provider-change');
+        pick('s-ip_check', every);
+        await wait(700);
+
+        // The second click of a double one falls on the overlay of the dialog the first opened.
+        el('s-trusted_proxies-change').click();
+        const overlay = document.querySelector('.dialog-overlay');
+        overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+        out.doubleClick = window.Ui.isDialogOpen();
+        overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        out.oneClick = !window.Ui.isDialogOpen();
+        const values = (await amneziaApp.getJson('/api/settings')).values;
+        out.asBefore = values.log_level === level && values.ip_check === every;
+        window.Ui.closeDrawer();
+        return out;
+    });
+    check('⚙ keys on a list save once, a save without an answer is given up, the restart question waits for a dialog, a double click opens it',
+        settingsFaults.skipped || Object.values(settingsFaults).every(Boolean), settingsFaults);
     // Trusted proxies (2.7.2), in a dialog: checked by the server as typed, saved normalized.
     const proxiesSaved = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -2000,7 +2196,29 @@ function check(label, condition, detail) {
         await open({ status: { last_sent: Date.now() / 1000 - 300 } });
         out.sentAgo = /Sends to -100555 · last message 5 min ago$/.test(line());
 
+        // A Test that passed ends the refusal its row shows. A chat can be cleared where the
+        // environment holds the token (there is no Remove bot). A pinned switch says how to unpin it.
+        const stopped = { last_error: 'Forbidden: bot was blocked by the user', last_error_at: Date.now() / 1000, stopped: true };
+        await open({ status: stopped });
+        amneziaApp.postJson = async (url, ...rest) => (/telegram-test$/.test(url) ? { ok: true, error: null, chats: null } : postJson.call(amneziaApp, url, ...rest));
+        amneziaApp.getJson = async (url, ...rest) => (url === '/api/settings' ? { ...real, telegram_status: { ...stopped, last_error: null, stopped: false, last_sent: Date.now() / 1000 } } : getJson.call(amneziaApp, url, ...rest));
+        row('telegram-test').click();
+        await pause(400);
+        delete amneziaApp.postJson;
+        delete amneziaApp.getJson;
+        out.testClears = /last message just now/.test(line()) && /Sent/.test(el('s-telegram-test').textContent);
+        await open({ pinned: ['token'] });
+        row('change-bot').click();
+        el('s-telegram_chat').value = '';
+        el('s-telegram_chat').dispatchEvent(new Event('input', { bubbles: true }));
+        await pause(800);
+        out.clearChat = !el('setSave').disabled && /Nothing is sent without a chat/.test(el('setChecks').textContent);
+        window.Ui.closeDialog();
+        await open({ events: 'off', pinned: ['events'] });
+        out.unpin = /remove the variable/.test(el('s-telegram').closest('label').textContent);
+
         // An answer to a Test from a dialog that is gone is shown nowhere.
+        await open({});
         let reply;
         amneziaApp.postJson = (url, ...rest) => (/telegram-test$/.test(url) ? new Promise((r) => { reply = r; }) : postJson.call(amneziaApp, url, ...rest));
         row('change-bot').click();
@@ -2100,6 +2318,8 @@ function check(label, condition, detail) {
         button(first).click();
         seen.show = shown(first) && button(first).textContent === 'Hide' && /-j ACCEPT/.test(document.getElementById(`rules-of-${first.id}`).textContent)
             && !/awg:x/.test(document.getElementById(`rules-of-${first.id}`).textContent);
+        // Pressed twice: the second read starts before the first one's rows are back.
+        document.querySelector('[data-action="iptables-check"]').click();
         document.querySelector('[data-action="iptables-check"]').click();
         await wait(400);
         seen.reload = shown(first);
