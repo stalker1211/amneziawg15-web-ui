@@ -1535,6 +1535,62 @@ function check(label, condition, detail) {
         window.Ui.closeDrawer();
         return off && refused;
     }));
+    // The client forms (2.14.3): what comes from the server on top, read-only; I1-I5 folded with
+    // their count, opened by an error in one; what a Save would change marked. A new form says its
+    // name is missing without an alert, until one was typed.
+    const clientForms = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
+        const type = async (field, text) => { el(field).value = text; el(field).dispatchEvent(new Event('input', { bubbles: true })); await wait(700); };
+        const packets = () => /** @type {HTMLDetailsElement} */ (document.getElementById('c-packets'));
+        const count = () => document.getElementById('c-packetsSet').textContent;
+        const marked = () => [...document.querySelectorAll('#drawerBody .is-changed')].map((e) => e.querySelector('input, select, textarea')?.id || e.id || 'summary').join();
+        const armed = () => !el('drawerPrimary').disabled;
+        const alarmed = () => !!document.querySelector('#checks .callout-red') || !el('drawerStatus').hidden;
+        const server = amneziaApp.lastServers.find((s) => (s.clients || []).length);
+        const [client] = server.clients;
+        const box = () => document.querySelector('#drawerBody .read-only');
+        const out = {};
+        amneziaApp.showClientParamsModal(server.id, client.id);
+        await wait(700);
+        const { S1, H1 } = server.transport_params;
+        out.fromServer = box().previousElementSibling === document.querySelector('#drawerBody > section') && !box().querySelector('input')
+            && box().textContent.includes(`S1=${S1}`) && box().textContent.includes(`H1=${H1}`) && box().textContent.includes(server.protocol)
+            && (!server.transport_params.HeaderProtectionKey || !box().textContent.includes(server.transport_params.HeaderProtectionKey));
+        const set = ['I1', 'I2', 'I3', 'I4', 'I5'].filter((k) => (client.client_params || {})[k]).length;
+        out.folded = !packets().open && count() === (set ? `optional · ${set} set` : 'optional') && !marked() && !armed();
+        const jc = el('c-Jc').value;
+        await type('c-Jc', String((Number(jc) % 9) + 1));
+        out.marked = marked() === 'c-Jc' && armed();
+        await type('c-Jc', jc);
+        out.typedBack = !marked() && !armed();
+        const i1 = el('c-I1').value;
+        await type('c-I1', '<zz 1>');
+        out.opens = packets().open && /I1/.test(el('checks').textContent) && marked() === 'summary,c-I1' && !armed();
+        await type('c-I1', '<r 16>');
+        out.counts = count() === `optional · ${Math.max(set, 1)} set`;
+        await type('c-I1', i1);
+        const profile = el('c-iProfile');
+        profile.value = 'dns';
+        profile.dispatchEvent(new Event('change', { bubbles: true }));
+        await wait(700);
+        out.tools = !marked() && !armed();
+        window.Ui.closeDrawer();
+
+        for (const [form, open, field] of [['add', () => amneziaApp.addClient(server.id), 'c-name'], ['new', () => amneziaApp.openCreateServerModal(), 'f-name']]) {
+            await open();
+            await wait(700);
+            const said = /name/.test(el('checks').textContent) && !alarmed() && !armed();
+            await type(field, 'Smoke');
+            const named = armed() && !alarmed() && !marked();
+            await type(field, '');
+            out[form] = said && named && alarmed() && !armed();
+            window.Ui.closeDrawer();
+        }
+        return out;
+    });
+    check('the client forms: the server\'s values on top, I1-I5 folded and counted, an error in one opens them, a missing name said quietly at first',
+        Object.values(clientForms).every(Boolean), clientForms);
     check('an endpoint host previews its re-imports without a restart', await page.evaluate(async () => {
         const server = amneziaApp.lastServers.find((s) => s.status === 'running' && (s.clients || []).length);
         amneziaApp.showServerConfig(server.id);

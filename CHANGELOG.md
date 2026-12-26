@@ -33,6 +33,11 @@
 - **What is changed and not saved is purple**, here and in a client's settings, until it is saved or
   put back.
 
+### Client settings
+- **What a client takes from its server is on top**, grey with a lock: it is changed on the server.
+- The signature packets stay folded and say how many are set.
+- Add client and New server no longer open with a red box about the missing name.
+
 ### Fields
 - **Every field is one box with its name inside**, so the boxes of a form line up. Names, values and
   buttons have one size, and what a machine reads is in the fixed-width font.

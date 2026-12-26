@@ -121,7 +121,8 @@ class AmneziaApp {
             .replace(/'/g, '&#39;');
     }
 
-    formatTransportParamsSummary(protocol, transportParams = {}) {
+    // A server's transport parameters as "S1=50", "HeaderProtection=on"...
+    transportTokens(protocol, transportParams = {}) {
         const orderedKeys = (window.Protocols.supportsS34(protocol))
             ? ['S1', 'S2', 'S3', 'S4', 'H1', 'H2', 'H3', 'H4']
             : ['S1', 'S2', 'H1', 'H2', 'H3', 'H4'];
@@ -129,7 +130,7 @@ class AmneziaApp {
             .filter((key) => transportParams[key] !== undefined && transportParams[key] !== null && transportParams[key] !== '')
             .map((key) => `${key}=${transportParams[key]}`);
 
-        // Never render the key itself: this summary is shown in the client dialogs.
+        // Never the key itself: these are shown in the client drawers.
         if (window.Protocols.supportsAwg3(protocol) && String(transportParams.HeaderProtectionKey || '').trim()) {
             parts.push('HeaderProtection=on');
         }
@@ -140,7 +141,7 @@ class AmneziaApp {
             parts.push('DisableCookies=on');
         }
 
-        return parts.length > 0 ? parts.join(', ') : 'No transport parameters set';
+        return parts;
     }
 
     async apiFetch(input, init = {}) {

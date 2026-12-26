@@ -201,50 +201,65 @@ class FormUi {
         };
     }
 
+    // What a client takes from its server, on top of its fields: read here, changed there. A
+    // line each for S, H and the switches, so that no range is broken in two.
+    /** @this {AmneziaApp} */
+    fromServerHtml(server) {
+        const protocol = server.protocol || window.Protocols.DEFAULT;
+        const tokens = this.transportTokens(protocol, server.transport_params || {});
+        const lines = [/^S\d=/, /^H[12]=/, /^H[34]=/, /^(?![SH]\d=)/].map((kind) => tokens.filter((t) => kind.test(t))).filter((line) => line.length);
+        return `
+            <div class="read-only">
+                <p>${window.Ui.icon('lock', 'inline w-3 h-3 mr-1 -mt-0.5')}From the server, the same for every client: <span class="font-medium">${this.escapeHtml(protocol)}</span></p>
+                ${lines.length ? `<div class="font-mono text-[13px]">${lines.map((line) =>
+                    `<p class="flex flex-wrap gap-x-4">${line.map((t) => `<span class="whitespace-nowrap">${this.escapeHtml(t)}</span>`).join('')}</p>`).join('')}</div>`
+                    : '<p>No transport parameters set</p>'}
+            </div>`;
+    }
+
     /** @this {AmneziaApp} */
     clientFieldsHtml(server, params) {
         const P = window.Protocols;
         const protocol = server.protocol || P.DEFAULT;
         const safe = (v) => this.escapeHtml(v ?? '');
-        const anySignature = AmneziaApp.I_PARAM_KEYS.some((k) => params[k]);
-        return `
-            <p class="text-xs text-gray-700 dark:text-[#bac5d4]">From the server, the same for every client:
-                <span class="text-gray-900 dark:text-[#e5e7eb]">${safe(protocol)} · ${safe(this.formatTransportParamsSummary(protocol, server.transport_params || {}))}</span></p>
+        const group = (title, words, key) => `
             <div class="flex items-center justify-between gap-3">
-                <p class="text-xs font-medium text-gray-900 dark:text-[#e5e7eb]">Junk packets
-                    <span class="font-normal text-gray-600 dark:text-[#98a6ba]">random, before every handshake</span></p>
-                ${this.clientGroupButton('junk')}
+                <p class="row-name">${title} <span class="text-xs font-normal text-gray-600 dark:text-[#98a6ba]">${words}</span></p>
+                ${this.clientGroupButton(key)}
+            </div>`;
+        const junk = (key, fallback, unit, cls = '') => this.formField(`c-${key}`, key, params[key] ?? fallback, { type: 'number', mono: true, unit, cls });
+        return `
+            ${group('Junk packets', 'random, before every handshake', 'junk')}
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2">
+                ${junk('Jc', 8, 'junk packets', 'col-span-2 sm:col-span-1')}${junk('Jmin', 8, 'bytes')}${junk('Jmax', 80, 'bytes')}
             </div>
-            <div class="grid grid-cols-3 gap-3">
-                ${this.formField('c-Jc', 'Jc', params.Jc ?? 8, { type: 'number', mono: true, hint: 'junk packets' })}
-                ${this.formField('c-Jmin', 'Jmin', params.Jmin ?? 8, { type: 'number', mono: true, hint: 'bytes' })}
-                ${this.formField('c-Jmax', 'Jmax', params.Jmax ?? 80, { type: 'number', mono: true, hint: 'bytes' })}
-            </div>
-            <details class="help text-sm text-gray-900 dark:text-[#e5e7eb]"${anySignature ? ' open' : ''}>
-                <summary class="font-medium">Signature packets I1-I5 <span class="font-normal text-gray-600 dark:text-[#98a6ba]">optional</span></summary>
-                <div class="mt-3 flex flex-col gap-3">
+            <details id="c-packets" class="help text-sm text-gray-900 dark:text-[#e5e7eb]">
+                <summary class="row-name">Signature packets I1-I5 <span id="c-packetsSet" class="text-xs font-normal text-gray-600 dark:text-[#98a6ba]"></span></summary>
+                <div class="mt-2 flex flex-col gap-2">
                     <p class="text-xs text-gray-700 dark:text-[#bac5d4]">Sent before every handshake. Generate fills them with packets shaped like
                         QUIC or DNS, or random ones; Save keeps them. Tags: <span class="font-mono">&lt;b 0x…&gt; &lt;t&gt; &lt;r n&gt; &lt;rc n&gt; &lt;rd n&gt;</span>, checked as you type.
                         For other shapes (TLS, DTLS, SIP) try
                         <a href="https://architect.vai-rice.space" target="_blank" rel="noopener noreferrer" class="text-purple-700 hover:underline dark:text-[#c084fc]">AmneziaWG Architect</a>
                         and paste its I1-I5 here.</p>
                     ${this.signatureGeneratorHtml()}
-                    ${AmneziaApp.I_PARAM_KEYS.map((k) => `
-                        <div><label class="label" for="c-${k}">${k}</label>
-                        <textarea id="c-${k}" rows="1" class="field field-area" placeholder="e.g. &lt;b 0xc6000000010843&gt;&lt;r 16&gt;">${safe(params[k] || '')}</textarea></div>`).join('')}
+                    ${AmneziaApp.I_PARAM_KEYS.map((k) => this.fieldBox(`c-${k}`, k,
+                        `<textarea id="c-${k}" rows="1" class="field field-area" placeholder="e.g. &lt;b 0xc6000000010843&gt;&lt;r 16&gt;">${safe(params[k] || '')}</textarea>`)).join('')}
                 </div>
             </details>
             ${P.supportsAwg3(protocol) ? `
-            <div class="flex flex-col gap-3">
-                <div class="flex items-center justify-between gap-3">
-                    <p class="text-xs font-medium text-gray-900 dark:text-[#e5e7eb]">AWG 3.x timing and padding
-                        <span class="font-normal text-gray-600 dark:text-[#98a6ba]">a number or a range like 22-30; empty keeps the default</span></p>
-                    ${this.clientGroupButton('awg3')}
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    ${AmneziaApp.AWG3_CLIENT_PARAM_KEYS.map((k) => this.formField(`c-${k}`, k, params[k] || '', { mono: true, placeholder: 'default' })).join('')}
-                </div>
+            ${group('AWG 3.x timing and padding', 'a number or a range like 22-30; empty keeps the default', 'awg3')}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2">
+                ${AmneziaApp.AWG3_CLIENT_PARAM_KEYS.map((k) => this.formField(`c-${k}`, k, params[k] || '', { mono: true, placeholder: 'default' })).join('')}
             </div>` : ''}`;
+    }
+
+    // How many of I1-I5 are set, beside their title: they stay folded.
+    /** @this {AmneziaApp} */
+    syncPackets() {
+        const line = document.getElementById('c-packetsSet');
+        if (!line) return;
+        const set = AmneziaApp.I_PARAM_KEYS.filter((k) => this.control(`c-${k}`)?.value.trim()).length;
+        line.textContent = `optional${set ? ` · ${set} set` : ''}`;
     }
 
     // Generate for one group of client-side fields: the junk row, or the AWG 3.x timers
@@ -252,7 +267,7 @@ class FormUi {
     // rules), groups apart, so redrawing one leaves the others as they are.
     /** @this {AmneziaApp} */
     clientGroupButton(group) {
-        return `<button type="button" class="btn btn-secondary btn-sm flex-none" data-action="generate-client-group" data-group="${group}">Generate</button>`;
+        return `<button type="button" class="btn btn-secondary flex-none" data-action="generate-client-group" data-group="${group}">Generate</button>`;
     }
 
     // Fills the group's fields from the server's generator (POST /api/generate, the
@@ -284,11 +299,9 @@ class FormUi {
         const profiles = window.AppConfig.signatureProfiles || [];
         const safe = (v) => this.escapeHtml(v ?? '');
         return `
-            <div class="flex flex-wrap items-end gap-2">
-                <div><label class="label" for="c-iProfile">Shape</label>
-                    <select id="c-iProfile" class="field" data-tool>${profiles.map((p) => `<option value="${safe(p.id)}">${safe(p.label)}</option>`).join('')}</select></div>
-                <div id="c-iHostBox" class="min-w-0 flex-1"${profiles[0]?.host ? '' : ' hidden'}><label class="label" for="c-iHost">Host</label>
-                    <input id="c-iHost" type="text" class="field font-mono" data-tool placeholder="empty: a common name"></div>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                ${this.fieldBox('c-iProfile', 'Shape', `<select id="c-iProfile" class="field" data-tool>${profiles.map((p) => `<option value="${safe(p.id)}">${safe(p.label)}</option>`).join('')}</select>`)}
+                <div id="c-iHostBox" class="min-w-0 flex-1"${profiles[0]?.host ? '' : ' hidden'}>${this.formField('c-iHost', 'Host', '', { mono: true, placeholder: 'empty: a common name', attrs: 'data-tool' })}</div>
                 <button type="button" class="btn btn-secondary" data-action="generate-signatures">Generate</button>
             </div>
             <p id="c-iNote" class="hint" hidden></p>`;
@@ -342,6 +355,7 @@ class FormUi {
     allowedIpsFieldHtml(value) {
         return this.formField('c-allowed_ips', 'Allowed IPs', value, {
             mono: true,
+            long: true,
             hint: 'What this device sends through the tunnel. <span class="font-mono">0.0.0.0/0</span> is all '
                 + 'IPv4; a narrower list (e.g. <span class="font-mono">192.168.1.0/24</span>) is split tunnelling. '
                 + 'Adding <span class="font-mono">::/0</span> sends IPv6 in too, where the server drops it '
@@ -388,6 +402,7 @@ class FormUi {
         this.drawerCtx = ctx;
         this.drawerCheckSeq = 0;
         ctx.mount?.();
+        this.syncPackets();
         // An edit form remembers where it started, so Save arms only on a change, and each
         // field's value, so that what a Save would change shows (markChanged).
         if (ctx.snapshot !== undefined) {
@@ -464,6 +479,7 @@ class FormUi {
     /** @this {AmneziaApp} */
     scheduleDrawerCheck() {
         this.markChanged();
+        this.syncPackets();
         const box = document.getElementById('checks');
         if (box) box.innerHTML = '<p class="text-sm text-gray-600 dark:text-[#98a6ba]">Checking…</p>';
         this.syncRestLine();
@@ -499,12 +515,18 @@ class FormUi {
         if (advanced && folded > 0) advanced.open = true;
         result.errors = [...(ctx.localErrors?.() || []), ...(result.errors || [])];
         result.warnings = result.warnings || [];
+        const packets = /** @type {HTMLDetailsElement | null} */ (document.getElementById('c-packets'));
+        if (packets && result.errors.some((e) => /\bI[1-5]\b/.test(e))) packets.open = true;
+        // A new form has no name yet: until one was typed, that is said, not held against it.
+        const name = ctx.nameField && this.control(ctx.nameField).value.trim();
+        if (name) ctx.named = true;
+        const fresh = name === '' && !ctx.named && result.errors.length === 1;
 
         const box = document.getElementById('checks');
-        if (box) box.innerHTML = this.renderChecks(result);
+        if (box) box.innerHTML = this.renderChecks(result, fresh);
         const status = document.getElementById('drawerStatus');
         if (status) {
-            status.hidden = !result.errors.length;
+            status.hidden = !result.errors.length || fresh;
             status.textContent = result.errors.length === 1 ? '1 thing to fix' : `${result.errors.length} things to fix`;
         }
         ctx.onResult?.(result);
@@ -518,10 +540,11 @@ class FormUi {
     }
 
     /** @this {AmneziaApp} */
-    renderChecks({ errors, warnings }) {
+    renderChecks({ errors, warnings }, fresh = false) {
         const list = (items) => `<ul class="mt-1 list-disc pl-5 flex flex-col gap-0.5">${items.map((x) => `<li>${this.escapeHtml(x)}</li>`).join('')}</ul>`;
+        const quiet = (text) => `<span class="text-xs text-gray-600 dark:text-[#98a6ba]">${text}</span>`;
         let html = '';
-        if (errors.length) {
+        if (errors.length && !fresh) {
             html += `<div class="rounded-lg border px-3 py-2 text-sm callout-red" role="alert">
                 <strong class="font-semibold">${errors.length === 1 ? 'One thing to fix' : `${errors.length} things to fix`}</strong>${list(errors)}</div>`;
         }
@@ -529,13 +552,9 @@ class FormUi {
             html += `<div class="rounded-lg border px-3 py-2 text-sm callout-amber">
                 <strong class="font-semibold">Worth a look</strong> <span class="text-xs">(saving still works)</span>${list(warnings)}</div>`;
         }
-        if (!html) {
-            html = `<span class="inline-flex items-center gap-1.5 text-[13px] text-green-700 dark:text-[#4ade80]">${window.Ui.icon('check')}No problems found.</span>`;
-        }
-        const by = 'Checked by the server as you type.';
-        const quiet = 'text-xs text-gray-600 dark:text-[#98a6ba]';
-        return errors.length || warnings.length ? `${html}<p class="${quiet}">${by}</p>`
-            : `<p class="flex flex-wrap items-center gap-x-2">${html}<span class="${quiet}">${by}</span></p>`;
+        const state = fresh ? quiet(this.escapeHtml(errors[0].replace(/\.?$/, '.')))
+            : html ? '' : `<span class="inline-flex items-center gap-1.5 text-[13px] text-green-700 dark:text-[#4ade80]">${window.Ui.icon('check')}No problems found.</span>`;
+        return `${html}<p class="flex flex-wrap items-center gap-x-2">${state}${quiet('Checked by the server as you type.')}</p>`;
     }
 
     /** @this {AmneziaApp} */
@@ -625,12 +644,12 @@ class FormUi {
                 ? `MTU, DNS, NAT and LAN blocking copied from <span class="text-purple-700 dark:text-[#c084fc]">${this.escapeHtml(newest.name)}</span>; clients are added afterwards.`
                 : 'Creates an interface and its config; clients are added afterwards.',
             body: this.shortForm(`
-                <div class="flex flex-col gap-3">
+                <div class="flex flex-col gap-2">
                     ${this.formField('f-name', 'Name', '', { placeholder: 'e.g. Home NL' })}
                     ${this.protocolFieldHtml(protocol)}
                 </div>`, `
                 ${this.formSection('Server', `
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2">
                         ${this.formField('f-port', 'Port (UDP)', port, { type: 'number', mono: true })}
                         ${this.formField('f-subnet', 'Subnet', `10.10.${third}.0/24`, { mono: true })}
                         ${this.formField('f-mtu', 'MTU', mtu, { type: 'number', mono: true, hint: '1280-1440; 1420 suits most links, 1280 the most restrictive ones.' })}
@@ -649,6 +668,7 @@ class FormUi {
                     '<button type="button" class="btn btn-secondary btn-sm" data-action="randomize">Randomize</button>')}`),
             primaryLabel: 'Create server',
             ctx: {
+                nameField: 'f-name',
                 mount: () => this.toggleProtocolFields(protocol, 't-'),
                 // A new protocol gets a fresh set, unless the fields were typed in.
                 onProtocolChange: () => {
@@ -941,18 +961,14 @@ class FormUi {
             sub: `to <span class="text-purple-700 dark:text-[#c084fc]">${safe(server.name)}</span>`,
             body: this.shortForm(this.formSection('Client', `
                     ${this.formField('c-name', 'Name', '', { placeholder: 'e.g. Phone' })}
-                    <div>
-                        <label class="label" for="c-copyFrom">Start from</label>
-                        <select id="c-copyFrom" class="field">
-                            <option value="">Server defaults</option>
-                            ${clients.map((c) => `<option value="${safe(c.id)}">Copy ${safe(c.name)} (${safe(c.client_ip)})</option>`).join('')}
-                        </select>
-                    </div>`), `
+                    ${this.formSelect('c-copyFrom', 'Start from', [['', 'Server defaults'], ...clients.map((c) => [c.id, `Copy ${c.name} (${c.client_ip})`])], '')}`), `
+                ${this.fromServerHtml(server)}
                 ${this.formSection('Routing', this.allowedIpsFieldHtml('0.0.0.0/0'))}
                 ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, defaults))}`),
             primaryLabel: 'Create client',
             ctx: {
                 serverId,
+                nameField: 'c-name',
                 restLine,
                 collect: () => ({ name: name(), allowed_ips: this.allowedIps(), ...this.collectClientForm() }),
                 localErrors: () => (name() ? [] : ['Enter a client name.']),
@@ -1030,6 +1046,7 @@ class FormUi {
             body: `
                 ${this.stateSection('Enabled', 'Off suspends the client: it cannot connect, its config stays valid.', !client.suspended,
                     `data-action="toggle-client" data-server="${safe(serverId)}" data-client="${safe(clientId)}"`)}
+                ${this.fromServerHtml(server)}
                 ${this.formSection('Routing', this.allowedIpsFieldHtml(client.allowed_ips || '0.0.0.0/0'))}
                 ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, params))}
                 ${this.formCallout('Only this client changes. Re-import its QR code or .conf on the device afterwards.')}`,
