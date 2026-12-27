@@ -847,7 +847,7 @@ function check(label, condition, detail) {
     });
     check('a card\'s last line and its tip say each event as Activity does', said.differ.length === 0, said);
 
-    // An exit or a DNS server lost and back (2.14.3), in the card's own words; no mark on the
+    // An exit or a DNS server lost and back (2.14.5), in the card's own words; no mark on the
     // graph, and not the alert a card's last line keeps.
     const lost = await page.evaluate(() => {
         const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.replace(/\s+/g, ' ').trim(); };
@@ -1591,7 +1591,7 @@ function check(label, condition, detail) {
         window.Ui.closeDrawer();
         return off && refused;
     }));
-    // The client forms (2.14.3): what comes from the server on top, read-only; I1-I5 folded with
+    // The client forms (2.14.5): what comes from the server on top, read-only; I1-I5 folded with
     // their count, opened by an error in one; what a Save would change marked. A new form says its
     // name is missing without an alert, until one was typed.
     const clientForms = await page.evaluate(async () => {
@@ -1647,7 +1647,7 @@ function check(label, condition, detail) {
     });
     check('the client forms: the server\'s values on top, I1-I5 folded and counted, an error in one opens them, a missing name said quietly at first',
         Object.values(clientForms).every(Boolean), clientForms);
-    // What a review of 2.14.3 found in the forms: a Save that fails half way, a switch answered
+    // What a review of 2.14.5 found in the forms: a Save that fails half way, a switch answered
     // after its drawer was opened again, Create pressed twice, a check without an answer.
     const formFaults = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1754,7 +1754,7 @@ function check(label, condition, detail) {
         window.Ui.closeDrawer();
         return /client config/.test(impact) && !/restarts/.test(impact);
     }));
-    // The server drawer (2.14.3): NAT, Block LAN and the analyzer save themselves and go back when
+    // The server drawer (2.14.5): NAT, Block LAN and the analyzer save themselves and go back when
     // refused, with what is typed below them kept; the DNS is checked against Block LAN as it is,
     // and one Save takes it with the endpoint host. What a Save would change is marked.
     const serverDrawer = await page.evaluate(async () => {
@@ -1820,7 +1820,7 @@ function check(label, condition, detail) {
     check('the server drawer: switches that save themselves, the DNS with the endpoint host in one Save, and what a Save would change marked',
         Object.values(serverDrawer).every(Boolean), serverDrawer);
 
-    // Panel settings (2.14.3): rows without a Save. What the environment pins is read-only.
+    // Panel settings (2.14.5): rows without a Save. What the environment pins is read-only.
     // The sign-in is the user name and Change password, which opens its own dialog; there the
     // credential's fields follow `access` (NGINX_USER / NGINX_PASSWORD), not `sources`: with
     // both variables set, the current password is read-only too.
@@ -2104,7 +2104,7 @@ function check(label, condition, detail) {
         return Object.values(seen).every(Boolean) ? 'ok' : JSON.stringify(seen);
     });
     check('the monitor switch: on opens its password dialog (checked as typed), off asks, Cancel changes nothing', monitorSwitch === 'ok', monitorSwitch);
-    // Telegram (2.14; rows and a dialog since 2.14.3): on without a bot opens its dialog, and the
+    // Telegram (2.14; rows and a dialog since 2.14.5): on without a bot opens its dialog, and the
     // switch moves once that is saved. Test needs a token and offers the chats that wrote to the
     // bot. The token never comes back to the page. Off keeps the bot; Remove bot asks. What would
     // send (the level, Test) is stubbed, so nothing goes anywhere.

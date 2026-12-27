@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Version 2.14.3 (unreleased)
+## Version 2.14.5 (2026-12-26)
 
 ### The server card
 - **DNS has a line of its own**: the address the clients are given and who really answers it, with
