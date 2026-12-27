@@ -102,10 +102,11 @@ parameter change, old → new.
 
 ## 📈 Traffic and Activity
 
-Download (↓) and upload (↑) are from the device's side. The traffic history lives in
-the panel's memory (every 7 s for an hour, per minute for a day), so a restart starts
-it over. A server's totals, beside its graph, are its interface's kernel counters since
-it started, so clients deleted since still count.
+Download (↓) and upload (↑) are from the device's side. The traffic history is
+kept every 7 s for an hour and per minute for a day. A restart of the container leaves only
+a gap in it, and the clients keep their Last seen and place. A server's totals, beside its
+graph, are its interface's kernel counters since it started, so clients deleted since still
+count.
 
 Under **Egress** a card shows where the clients' traffic leaves, and under **DNS** the
 address they are given and who really answers it. *Leak*: their names go to your own
@@ -120,8 +121,8 @@ Activity lists what happened, newest first: changes to servers, clients and sett
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
 recovery, health problems, egress and public IP changes, a lost exit or DNS, failed sign-ins. Open it from the
 header's clock button, or for one server alone from the clock on its card or from the card's
-last line, which shows its newest event and its last alert. The last ~1000 are kept in memory;
-each is also a JSON line in `docker logs` ([Logging](#-logging)).
+last line, which shows its newest event and its last alert. The newest 1000 are kept,
+over a restart too; each is also a JSON line in `docker logs` ([Logging](#-logging)).
 
 ## 📨 Telegram
 
@@ -416,9 +417,9 @@ API with your cached credential.
 | GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 7 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
 | GET | `/api/summary` | for a dashboard, with the monitor sign-in only: `{"health": {"checked_at", "problems"}, "servers": [...]}`. `health` is what the last `/status` found (`checked_at` null before the first check, about a minute after a start). The servers and clients are named and shaped as in `/api/servers`, with `should_run` (false: stopped in the panel) and without any key or obfuscation parameter; a `diagnosis` leaves out its `device` and `server` |
 | GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 7 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
-| GET | `/api/activity` | the Activity events kept in memory: `{"events": [...newest first], "since": "<boot time>"}` |
+| GET | `/api/activity` | the newest 1000 Activity events: `{"events": [...newest first], "since": "<how far back they reach>"}` |
 | GET | `/api/geo/<ip>` | where a public address is and who holds it: `{"ip", "place", "country_code", "owner"}` (GeoIP's cache or one lookup) |
-| GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`; `null` where there is no data; totals in bytes; `since`, when the history started |
+| GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`; `null` where there is no data; totals in bytes; `since`, how far back the history reaches |
 | POST | `/api/servers` | create (`name` required; `protocol`, `port`, `subnet`, `mtu`, `dns`, `endpoint_host`, `auto_start`, `enable_nat`, `block_lan_cidrs`, `connection_analyzer`, `transport_params`, `client_defaults`) |
 | DELETE | `/api/servers/<id>` | delete server and its clients |
 | POST | `/api/servers/<id>/start` \| `/stop` | bring the interface up/down |
@@ -463,6 +464,8 @@ One container, three kinds of process under supervisord: **nginx** (Basic Auth,
 reverse proxy), the **Flask web UI** (127.0.0.1:5000), and one **`amneziawg-go`**
 daemon per server. State lives in `/etc/amnezia/web_config.json`; the WireGuard
 `.conf` files under `/etc/amnezia/amneziawg/` are generated from it, never parsed back.
+Beside it `web_activity.jsonl` keeps the Activity events, a line each, and `web_state.json` the
+traffic history and each client's Last seen, written when the container stops.
 
 ```
 web-ui/
@@ -500,7 +503,8 @@ curl -u admin:pass "http://localhost:8080/api/system/iptables-test?server_id=<se
 Server ids are 6 characters (e.g. `a1b2c3`); the interface is `wg-<id>`. To restore,
 put `/etc/amnezia` back and restart the container: the servers that were running come
 back up. The backup holds the settings, the Telegram bot's token among them, and the hashed
-sign-in too.
+sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP addresses;
+without them the panel starts with an empty Activity and empty graphs.
 
 ### It does not connect
 

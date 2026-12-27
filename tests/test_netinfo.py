@@ -419,7 +419,7 @@ class GeoIpCheckTests(_Base):
     PROVIDER = GeoIpProviderTests.PROVIDER
     PLACE = GeoIpProviderTests.PLACE
 
-    def _check(self, url, answer, public_ip="8.8.4.4"):
+    def _check(self, url, answer, public_ip: str | None = "8.8.4.4"):
         def get(asked, timeout):
             if isinstance(answer, Exception):
                 raise answer

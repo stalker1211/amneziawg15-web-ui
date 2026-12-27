@@ -392,7 +392,8 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
     def get_server_traffic(server_id):
         """The server's traffic history (services/history.py) for ?range=1h|6h|24h, per
         client, in the daemon's terms: 1h every tick, 6h and 24h per minute; a point
-        with no data is null. Kept in memory since the panel started (`since`)."""
+        with no data is null. `since` is how far back
+        it reaches; a restart of the panel leaves a gap."""
         server = server_or_404(server_id)
         range_name = request.args.get("range", "1h")
         if range_name not in amnezia_manager.history.RANGES:

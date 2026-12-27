@@ -197,8 +197,8 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, bu
 
     @system_bp.route("/api/activity")
     def activity():
-        """The events in memory since the panel started (services/activity.py), newest
-        first, the whole ring: the page filters by kind and server itself."""
+        """The newest events (services/activity.py), newest first, the whole ring, and how
+        far back it reaches (`since`): the page filters by kind and server itself."""
         return jsonify(amnezia_manager.activity.payload())
 
     @system_bp.route("/api/system/status")

@@ -369,6 +369,7 @@ function check(label, condition, detail) {
             await wait(700);
             out.fromHeader = document.getElementById('dialogTitle')?.textContent.trim() === 'Activity' && amneziaApp.activityView?.serverId === null;
             out.all = JSON.stringify(seqsShown()) === JSON.stringify(ring.map((e) => e.seq)) && ring.length > 0;
+            out.since = /^Kept since \d+ [A-Z][a-z]{2} \d\d:\d\d: the newest 1000 events\. /.test(document.getElementById('activitySince').textContent);
             out.newestFirst = seqsShown().every((s, i, a) => !i || a[i - 1] > s);
             const kinds = {};
             for (const [kind] of window.ModalUi.ACTIVITY_KINDS.slice(1)) {
@@ -1314,6 +1315,7 @@ function check(label, condition, detail) {
         const data = view.data;
         view.data = { ...data, t: [], clients: {} };
         amneziaApp.drawTrafficPlot(view);
+        out.since = /^Kept since \d+ [A-Z][a-z]{2} \d\d:\d\d: /.test(document.getElementById('trafficSince').textContent);
         out.noPoints = /started/.test(hover(at('12'))) && /No data/.test(document.getElementById('trafficTip').textContent) && hover(5) === '';
         view.data = data;
         amneziaApp.recentActivity = ring;

@@ -458,7 +458,7 @@ class AmneziaApp {
             this.updateStatus('Connected to AmneziaWG Web UI', true);
             this.resyncAppState();
             // An open Activity dialog reloads the ring: events missed while the stream
-            // was down, or a restarted panel's, whose seq starts from 1 again.
+            // was down.
             this.loadActivity();
         });
         on('error', () => {

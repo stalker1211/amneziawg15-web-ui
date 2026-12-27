@@ -479,8 +479,8 @@ class ModalUi {
         const sinceEl = document.getElementById('trafficSince');
         if (sinceEl) {
             sinceEl.textContent = since
-                ? `Kept in the panel's memory since it started ${window.ServerUi.ago(since)}: every 7 s for the last hour, per minute for 24 h. A restart of the container starts it over.`
-                : 'Kept in the panel\'s memory: nothing recorded since it started. A restart of the container starts it over.';
+                ? `Kept since ${window.ServerUi.stamp(since)}: every 7 s for the last hour, per minute for 24 h. A restart leaves a gap.`
+                : 'Nothing recorded yet.';
         }
         this.drawTrafficPlot(view);
     }
@@ -677,11 +677,10 @@ class ModalUi {
         Object.assign(tip.style, { left: `${Math.max(0, Math.min(tipLeft, block.clientWidth - tipW))}px`, top: '6px' });
     }
 
-    // What the panel recorded since it started (GET /api/activity; DEVELOPMENT.md §3,
-    // Activity events), newest first, filtered here by kind and server: from the
+        // What the panel recorded (GET /api/activity; DEVELOPMENT.md §3, Activity events), newest first, filtered here by kind and server: from the
     // header for all of it, from a server's card for that server. While open, each SSE
     // `activity` event is prepended (receiveActivity), and a stream that (re)opens loads
-    // it again (loadActivity), since a restarted panel counts seq from 1 again.
+    // it again (loadActivity): events it missed meanwhile.
     /** @this {AmneziaApp} */
     showActivity(serverId = null) {
         const view = { serverId, kind: 'all', events: [], since: null, lastSeq: 0, pending: null, error: '', options: '' };
@@ -798,16 +797,16 @@ class ModalUi {
         }
         const since = document.getElementById('activitySince');
         if (since) {
-            since.textContent = `Kept in the panel's memory${view.since ? ` since it started ${window.ServerUi.ago(Date.parse(view.since) / 1000)}` : ''}; `
-                + 'a restart of the container empties it. Each event is also a line in docker logs.';
+                        since.textContent = `${view.since ? `Kept since ${window.ServerUi.stamp(Date.parse(view.since) / 1000)}: the` : 'The'} newest 1000 events. `
+                + 'Each is also a line in docker logs.';
         }
 
         if (!shown.length) {
             list.innerHTML = view.pending ? '' : `<li class="py-6 text-center text-sm text-gray-700 dark:text-[#bac5d4]">${view.events.length
-                ? 'Nothing of this kind here.' : 'Nothing recorded since the panel started.'}</li>`;
+                ? 'Nothing of this kind here.' : 'Nothing recorded yet.'}</li>`;
             return;
         }
-        // A heading for each day: the ring covers the time since boot, often days.
+        // A heading for each day: the ring covers weeks.
         let day = '';
         list.innerHTML = shown.map((e) => {
             const at = new Date(e.ts);
