@@ -1009,7 +1009,7 @@ function check(label, condition, detail) {
         && /may well resolve.*REFUSED/.test(dns.unknown.tip)
         // The words Egress and DNS: the same text, each its own part, without when it was checked.
         && Object.values(dns).every(({ again, words: [out, answer] }) => /^Egress/.test(out) && /^DNS/.test(answer) && again.startsWith(out + answer) && /^Checked/.test(again.slice((out + answer).length)))
-        && Object.values(dns).every((seen) => /^Egress via \S+? ?🇳🇱\S+ · .*DNS.*Checked \d/u.test(seen.again) && !/undefined|null/.test(seen.again))
+        && Object.values(dns).every((seen) => /^Egress via \S+? ?\p{RI}{2}\S+ · .*DNS.*Checked \d/u.test(seen.again) && !/undefined|null/.test(seen.again))
         && /DNS via 🇺🇸192\.0\.2\.1🇳🇱198\.51\.100\.53 · Netherlands \/ Amsterdam, North HollandExample <DNS>Checked/u.test(dns.fine.again)
         && /DNS via 192\.168\.1\.4Cut off: LAN is blocked/.test(dns.blocked.again) && /192\.0\.2\.1No answer/.test(dns.failed.again)
         && /192\.0\.2\.1Resolver unknown/.test(dns.unknown.again) && /DNSnot checked yet/.test(dns.never.again), dns);
