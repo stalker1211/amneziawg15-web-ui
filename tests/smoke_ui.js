@@ -1017,6 +1017,42 @@ function check(label, condition, detail) {
         dns.blocked.mark === '⚠' && /DNS 192\.168\.1\.4 is cut off: LAN is blocked/.test(dns.blocked.server) && dns.blocked.row === 'server-settings'
         && quiet.every((seen) => seen.mark === '✓' && !seen.row), dns);
 
+    // The ↻'s notice names both checks: a real one, then each answer the DNS check can give, and
+    // the egress alone when the servers could not be loaded again.
+    const notices = await page.evaluate(async () => {
+        const app = amneziaApp;
+        const server = app.lastServers.find((s) => s.status === 'running');
+        const { postJson, loadServers, showTempMessage } = app;
+        const { egress_probe: wasOut, dns_probe: wasDns } = server;
+        const out = {};
+        let key = 'real';
+        app.showTempMessage = (text, type) => { out[key] = `${type}: ${text}`; };
+        await app.probeServerEgressIp(server.id);
+        const base = { server: '192.0.2.1', resolver: '198.51.100.53', resolver_geo_owner: 'Example DNS', blocked: false, answered: true, leak: false };
+        const none = { ...base, resolver: null, resolver_geo_owner: null, answered: false };
+        const at = 2e9;
+        for (const [name, dns, ip = '198.51.100.17', seen = at] of [
+            ['fine', base], ['bare', { ...base, resolver_geo_owner: null }], ['leak', { ...base, leak: true }], ['blocked', { ...none, blocked: true }],
+            ['failed', none], ['unknown', { ...none, answered: true }], ['never', undefined], ['old', base, '198.51.100.17', at - 60], ['noExit', none, null]]) {
+            key = name;
+            app.postJson = async () => ({ external_ip: ip, error: ip ? null : 'timed out', checked_at: at });
+            app.loadServers = async () => { Object.assign(app.lastServers.find((s) => s.id === server.id), { egress_probe: { checked_at: seen }, dns_probe: dns }); };
+            await app.probeServerEgressIp(server.id);
+        }
+        Object.assign(app, { postJson, loadServers, showTempMessage });
+        Object.assign(app.lastServers.find((s) => s.id === server.id), { egress_probe: wasOut, dns_probe: wasDns });
+        await app.loadServers();
+        return { name: server.name, ...out };
+    });
+    const wentOut = `${notices.name} reaches the internet as 198.51.100.17`;
+    check('the ↻\'s notice says how both checks went, the egress and the DNS',
+        /^\w+: .+ reaches the internet as \S+\. DNS \S+ (is answered by|leaks to) \S/.test(notices.real)
+        && notices.fine === `success: ${wentOut}. DNS 192.0.2.1 is answered by Example DNS` && notices.bare === `success: ${wentOut}. DNS 192.0.2.1 is answered by 198.51.100.53`
+        && notices.leak === `info: ${wentOut}. DNS 192.0.2.1 leaks to Example DNS` && notices.blocked === `info: ${wentOut}. DNS 192.0.2.1 is cut off: LAN is blocked`
+        && notices.failed === `info: ${wentOut}. DNS 192.0.2.1: no answer` && notices.unknown === `success: ${wentOut}. DNS 192.0.2.1 answers, resolver unknown`
+        && notices.never === `success: ${wentOut}` && notices.old === `success: ${wentOut}`
+        && notices.noExit === `error: ${notices.name}: no external access (timed out). DNS 192.0.2.1: no answer`, notices);
+
     // Every tip of the page: a bold head first, nothing undefined; a client's and a server's
     // with the last 24 hours, asked once.
     const tips = await page.evaluate(async () => {

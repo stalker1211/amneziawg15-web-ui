@@ -588,28 +588,31 @@ class AmneziaApp {
         }
     }
 
+    // A card's ↻: the egress and, in the same check, the DNS. The answer is the egress alone;
+    // the DNS comes with the servers, unless they could not be loaded again (an older check).
     async probeServerEgressIp(serverId, buttonElement = null) {
         const server = (this.lastServers || []).find((s) => s.id === serverId);
         if (server && server.status !== 'running') {
-            this.showTempMessage(`${server.name} is stopped. Start it to check its egress IP.`, 'error');
+            this.showTempMessage(`${server.name} is stopped. Start it to check its egress IP and DNS.`, 'error');
             return;
         }
         if (buttonElement) buttonElement.disabled = true;
         try {
             const probe = await this.postJson(`/api/servers/${serverId}/egress-ip`, {});
+            await this.loadServers();
             const name = server?.name || 'Server';
-            if (probe.external_ip) {
-                this.showTempMessage(`${name} reaches the internet as ${probe.external_ip}`, 'success');
-            } else {
-                this.showTempMessage(`${name}: no external access${probe.error ? ` (${probe.error})` : ''}`, 'error');
-            }
+            const now = this.lastServers.find((s) => s.id === serverId);
+            const dns = now?.egress_probe?.checked_at >= probe.checked_at ? window.ServerUi.dnsWords(now.dns_probe) : null;
+            const egress = probe.external_ip ? `${name} reaches the internet as ${probe.external_ip}`
+                : `${name}: no external access${probe.error ? ` (${probe.error})` : ''}`;
+            this.showTempMessage(dns ? `${egress}. ${dns.text}` : egress, !probe.external_ip ? 'error' : dns && !dns.ok ? 'info' : 'success');
         } catch (error) {
-            console.error('Error probing server egress IP:', error);
-            this.showTempMessage('Error probing egress IP: ' + error.message, 'error');
+            console.error('Error checking egress IP and DNS:', error);
+            this.showTempMessage('Error checking egress IP and DNS: ' + error.message, 'error');
+            this.loadServers();
         } finally {
             if (buttonElement) buttonElement.disabled = false;
         }
-        this.loadServers();
     }
 
     // Custom signature packets I1-I5 (AWG 1.5+). Multi-line textarea fields.

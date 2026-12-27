@@ -310,6 +310,17 @@ class ServerUi {
             + (probe.leak ? pill('Leak') : '');
     }
 
+    // The same in words, for the notice after a card's ↻; `ok` is false where the line has a
+    // pill. Null without a check.
+    static dnsWords(probe) {
+        if (!probe) return null;
+        const dns = `DNS ${probe.server}`;
+        if (probe.blocked) return { ok: false, text: `${dns} is cut off: LAN is blocked` };
+        if (!probe.resolver) return probe.answered ? { ok: true, text: `${dns} answers, resolver unknown` } : { ok: false, text: `${dns}: no answer` };
+        const by = probe.resolver_geo_owner || probe.resolver;
+        return probe.leak ? { ok: false, text: `${dns} leaks to ${by}` } : { ok: true, text: `${dns} is answered by ${by}` };
+    }
+
     // The numbers beside a card's graph: per direction the rate now, the sum over the clients,
     // and the total since the interface came up (`totals`, the kernel's counters, so a
     // suspended or deleted client's share stays in them); `title` is the totals'.
