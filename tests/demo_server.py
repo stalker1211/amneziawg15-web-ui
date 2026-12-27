@@ -363,6 +363,8 @@ def seed(manager):
         since=now - 5 * 3600, answers=23, failures=1, last_answer=now - 240,
         last_failure=now - 2 * 3600, last_error="HTTP 429: Too many rapid requests",
     )  # fmt: skip
+    # Not seen since Travel started this morning: what the panel kept from before.
+    manager.last_seen.note(clients["Work laptop"]["id"], int(now - 9 * 3600 - 600), "203.0.113.88:52044")
     seed_history(manager)
     seed_diagnoses(manager, home, travel, clients)
     seed_activity(manager, home, travel, clients)

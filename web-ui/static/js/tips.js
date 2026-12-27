@@ -151,6 +151,7 @@ class TipUi {
         fresh: 'Fresh: renewed about every 2 min',
         late: '<span class="tip-warn">Late</span>: over 3 min, its session is over',
         old: 'Old: over 5 min, offline',
+        before: 'From before the server started: offline',
     };
 
     // The row's own symbol before what it means.
@@ -160,9 +161,10 @@ class TipUi {
         const { traffic } = this.tipSubject(el);
         const at = Number(traffic.latest_handshake_at);
         if (!at) return '';
-        const level = S.handshakeLevel(traffic.latest_handshake_seconds);
+        const level = S.handshakeLevel(traffic.latest_handshake_seconds, traffic.active);
+        const says = level === 'old' && traffic.latest_handshake_seconds <= 300 ? 'before' : level;
         return this.tipHtml(`<strong>Last handshake</strong> ${this.tipTime(at, true)}`, [
-            level && `<span class="tip-hs" data-level="${level}">${S.handshakeIcon(level)}</span>${TipUi.HANDSHAKE[level]}`,
+            level && `<span class="tip-hs" data-level="${level}">${S.handshakeIcon(level)}</span>${TipUi.HANDSHAKE[says]}`,
         ]);
     }
 

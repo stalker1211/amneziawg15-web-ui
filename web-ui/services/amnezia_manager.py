@@ -46,6 +46,7 @@ from core.settings import IP_CHECK_SECONDS
 
 from services import activity, authlog, generator, signatures
 from services.history import TrafficHistory
+from services.last_seen import LastSeen
 from services.netinfo import NetInfo, NoAddress
 from services.probe import Probe
 from services.sessions import Sessions
@@ -138,6 +139,10 @@ class AmneziaManager:
     # checks are more frequent.
     IP_CHECK_RETRY_SECONDS = 10 * 60
 
+    # How long a clean stop waits for the monitor's tick under way: a GeoIP lookup is 2 s.
+    # supervisord and Docker kill after 10.
+    STOP_WAIT_SECONDS = 4
+
     # awg-quick runs amneziawg-go through this wrapper when the daemon logs, so its
     # output lands in AWG_LOG_FILE (scripts/amneziawg-go-logged.sh).
     LOGGED_DAEMON = "/usr/local/bin/amneziawg-go-logged"
@@ -188,7 +193,7 @@ class AmneziaManager:
         # lines and each server's last egress IP, diffed into *health* events. The lines
         # start with the problems a kept Activity still shows as open, or nothing would
         # ever clear them on the page.
-        self.sessions = Sessions()
+        self.sessions = Sessions(self.activity.open_sessions())
         # One config on two devices: a silent counter for now (services/shared_config.py).
         self.shared_configs = SharedConfigs()
         self._watch_lock = threading.Lock()
@@ -256,11 +261,14 @@ class AmneziaManager:
         if detected and self.ip_check_seconds:
             self._take_public_ip(detected)
 
-        # The last `awg show all dump`, parsed (read_telemetry), and what the loop has
-        # recorded from it (services/history.py). Memory only: the monitor never writes
-        # the config.
+        # The last `awg show all dump`, parsed (read_telemetry), and what the loop has recorded
+        # from it (services/history.py, services/last_seen.py). The monitor writes no file:
+        # a clean stop does (stop_recording), and holds `_recording` against its tick.
         self._telemetry = {"at": 0.0, "interfaces": {}, "read": False}
-        self.history = TrafficHistory()
+        self.state_file = os.path.join(config_dir, "web_state.json")
+        self._recording = threading.Lock()
+        self._stopping = False
+        self._load_state()
 
         # Bring back the servers that were running (see auto_start_servers).
         if self.auto_start_servers_enabled:
@@ -995,6 +1003,62 @@ class AmneziaManager:
         """
         with self._save_lock:
             replace_file(self.config_file, json.dumps(self.config, indent=2))
+
+    def _load_state(self):
+        """The traffic history and each client's last seen, as the last clean stop left them
+        (_save_state), then what Activity has of the clients since: after a crash that stop is
+        an older one. Nothing in the file may keep the panel from starting."""
+        self.history, self.last_seen, saved_at = TrafficHistory(), LastSeen(), 0
+        try:
+            with open(self.state_file, encoding="utf-8") as f:
+                state = json.load(f)
+            if state["v"] != 1:
+                raise ValueError(f"its version is {state['v']!r}, not 1")
+            history, last_seen, at = TrafficHistory(), LastSeen(), float(state["at"])
+            history.load(state["history"])
+            last_seen.load(state["last_seen"])
+            self.history, self.last_seen, saved_at = history, last_seen, at
+        except FileNotFoundError:
+            pass
+        except Exception as e:  # pylint: disable=broad-exception-caught  -- any damage at all
+            logger.warning("Starting without the kept graphs and Last seen, %s: %s: %s", self.state_file, type(e).__name__, e)
+        events = reversed(self.activity.payload()["events"])
+        self.last_seen.catch_up(events, saved_at, self.ACTIVE_WITHIN_SECONDS)
+
+    def _save_state(self):
+        """web_state.json, beside the config and 0600 like it: the clients' addresses are in it."""
+        clients = {client.get("id") for client in self.get_client_configs()}
+        last_seen = {cid: seen for cid, seen in self.last_seen.dump().items() if cid in clients}
+        state = {"v": 1, "at": time.time(), "history": self.history.dump(), "last_seen": last_seen}
+        replace_file(self.state_file, json.dumps(state, separators=(",", ":")))
+
+    def stop_recording(self):
+        """A clean stop of the panel (core/runtime.py): the monitor records nothing more, the
+        open sessions end, and what the memory alone holds is saved. In the main thread, with
+        the other threads running on; a step that fails is logged and the next one follows."""
+        self._stopping = True  # a tick under way asks GeoIP nothing more
+        held = self._recording.acquire(timeout=self.STOP_WAIT_SECONDS)
+        try:
+            if not held:
+                logger.warning("The traffic loop is busy: the open sessions end without an event")
+            for step in (self._end_sessions if held else None, self.activity.save, self._save_state):
+                try:
+                    if step:
+                        step()
+                except Exception as e:  # pylint: disable=broad-exception-caught  -- see above
+                    logger.error("At the stop: %s: %s", type(e).__name__, e)
+        finally:
+            if held:
+                self._recording.release()
+
+    def _end_sessions(self):
+        clients = {
+            client.get("id"): (server, client) for server in self.config["servers"] for client in server.get("clients", [])
+        }
+        for event, client_id, detail in self.sessions.end():
+            if client_id in clients:
+                server, client = clients[client_id]
+                self.activity.record("session", event, server=server, client=client, detail=detail)
 
     def run_command(self, args, env=None):
         """Run a command from an argv list and return stdout, or None on failure.
@@ -1915,8 +1979,9 @@ AllowedIPs = {client["client_ip"]}/32
         applied = True
         if self.get_server_status(server_id) == "running":
             applied = self.apply_live_config(server["interface"])
-        # What the analyzer knows of this client was the old keys' device.
+        # What the analyzer and Last seen know of this client was the old keys' device.
         self.probe.forget_client(client_id)
+        self.last_seen.forget(client_id)
         logger.info("Client %s:%s has new keys", server["name"], client["name"])
         self.activity.change("client.keys", server=server, client=client)
         return client, applied
@@ -2310,23 +2375,16 @@ PersistentKeepalive = 25
         self.start_background_task(check)
 
     def start_traffic_monitoring(self):
-        """Read telemetry every 7 s, record it in the history, and push each running
-        server's to the page, with the tick's time; then the sessions, the probe's tick
-        (services/probe.py), the shared-config counter, the failed sign-ins and the IP checks that are due."""
+        """Read telemetry every 7 s and record it (record_tick), until the panel stops; then
+        the probe's tick (services/probe.py), the shared-config counter, the failed sign-ins and
+        the IP checks that are due."""
 
         def monitor_traffic():
             while True:
                 try:
                     at = self.read_telemetry()["at"]
-                    self.record_history()
-                    for server in self.config["servers"]:
-                        traffic = self.get_traffic_for_server(server["id"])
-                        if traffic is not None:
-                            totals = self.get_server_totals(server["id"])
-                            self.events.publish(
-                                "traffic_update", {"server_id": server["id"], "at": at, "traffic": traffic, "totals": totals}
-                            )
-                    self.record_sessions()
+                    if not self.record_tick():
+                        return
                     self.probe.tick(at, self.config["servers"], self._telemetry)
                     self.count_shared_configs()
                     self.record_auth_failures()
@@ -2337,6 +2395,25 @@ PersistentKeepalive = 25
                     self.sleep(7)
 
         self.start_background_task(monitor_traffic)
+
+    def record_tick(self):
+        """The last snapshot into the history, each running server's to the page with the
+        tick's time, then the sessions. False, and nothing recorded, once the panel is
+        stopping: its open sessions have ended (stop_recording)."""
+        with self._recording:
+            if self._stopping:
+                return False
+            self.record_history()
+            at = self._telemetry["at"]
+            for server in self.config["servers"]:
+                traffic = self.get_traffic_for_server(server["id"])
+                if traffic is not None:
+                    totals = self.get_server_totals(server["id"])
+                    self.events.publish(
+                        "traffic_update", {"server_id": server["id"], "at": at, "traffic": traffic, "totals": totals}
+                    )
+            self.record_sessions()
+        return True
 
     def get_client_configs(self, server_id=None):
         """All clients, or only those of `server_id` (none for an unknown server)."""
@@ -2389,6 +2466,11 @@ PersistentKeepalive = 25
         # `read` is False when awg failed: no interface then means no reading, not
         # every server stopped.
         self._telemetry = {"at": time.time(), "interfaces": self.parse_dump(output or ""), "read": output is not None}
+        for server in self.config["servers"]:
+            for client in server.get("clients", []):
+                info, _seconds = self._peer_telemetry(server, client)
+                if info.get("handshake_at"):
+                    self.last_seen.note(client.get("id"), info["handshake_at"], info["endpoint"])
         return self._telemetry
 
     def record_sessions(self):
@@ -2409,7 +2491,8 @@ PersistentKeepalive = 25
             server, client, info = where[client_id]
             if event == "client.online":
                 endpoint = info.get("endpoint")
-                _, country = self.netinfo.lookup_geoip(self.endpoint_ip(endpoint))
+                look_up = self.netinfo.lookup_geoip_cached if self._stopping else self.netinfo.lookup_geoip
+                _, country = look_up(self.endpoint_ip(endpoint))
                 detail = {"endpoint": endpoint, "country": country}
             self.activity.record("session", event, server=server, client=client, detail=detail)
 
@@ -2494,7 +2577,9 @@ PersistentKeepalive = 25
     def get_traffic_for_server(self, server_id):
         """Per-client traffic of a running server from the last snapshot, with the rates
         over the last recorded tick, or None when the server is unknown or its interface
-        is not running."""
+        is not running. A client without a handshake since the server started is shown
+        where and when it was last seen before (services/last_seen.py), and only shown:
+        `active` and the rest are the snapshot's."""
         server = self.get_server(server_id)
         if not server or server["interface"] not in self._telemetry["interfaces"]:
             return None
@@ -2502,7 +2587,12 @@ PersistentKeepalive = 25
         traffic, rates = {}, self.history.rates(server_id)
         for client in server.get("clients", []):
             info, seconds = self._peer_telemetry(server, client)
-            endpoint_ip = self.endpoint_ip(info.get("endpoint"))
+            endpoint, seen_at, seen_seconds = info.get("endpoint"), info.get("handshake_at"), seconds
+            before = None if seen_at else self.last_seen.get(client.get("id"))
+            if before:
+                endpoint, seen_at = before["endpoint"], before["at"]
+                seen_seconds = max(0, int(self._telemetry["at"] - seen_at))
+            endpoint_ip = self.endpoint_ip(endpoint)
             geo_label, geo_country_code = self.netinfo.lookup_geoip_cached(endpoint_ip)
             received_bps, sent_bps = rates.get(client.get("id"), (0, 0))
             traffic[client.get("id")] = {
@@ -2510,12 +2600,12 @@ PersistentKeepalive = 25
                 "sent_bytes": info.get("tx", 0),
                 "received_bps": received_bps,
                 "sent_bps": sent_bps,
-                "endpoint": info.get("endpoint"),
+                "endpoint": endpoint,
                 "geo": geo_label,
                 "geo_country_code": geo_country_code,
                 "geo_owner": self.netinfo.geoip_owner(endpoint_ip),
-                "latest_handshake_at": info.get("handshake_at"),
-                "latest_handshake_seconds": seconds,
+                "latest_handshake_at": seen_at,
+                "latest_handshake_seconds": seen_seconds,
                 "active": self.is_online(seconds),
                 # None at the tick that first sees the client online: its session starts after.
                 "online_since": self.sessions.since(client.get("id")) if self.is_online(seconds) else None,

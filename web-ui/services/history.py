@@ -2,9 +2,11 @@
 
 The 7 s traffic loop reads every peer's byte counters anyway (`awg show all dump`);
 `record` turns each read into per-client deltas, so the page can draw the last hour
-at every tick and the last 24 h per minute without sampling anything itself. Memory
-only, like the telemetry snapshot: the monitor never writes web_config.json, and a
-restart of the panel starts the history over (`since`).
+at every tick and the last 24 h per minute without sampling anything itself. The monitor
+writes no file: a clean stop of the panel saves the rings (`dump`, into web_state.json) and
+the next start reads them back (`load`), so the time between is a gap. The counters are not
+saved: the first reading is a baseline, or a panel restarted alone would draw its daemons'
+whole total as one spike.
 
 Directions are the daemon's: `received` is what the server got from a device (its
 upload) and `sent` what the server sent it (its download). Only the page translates.
@@ -33,7 +35,7 @@ class TrafficHistory:
         self._clock = clock
         self._servers = {}  # server id -> _ServerHistory
         self._last_at = None
-        self.since = None  # the first tick: the panel's start
+        self.since = None  # the first tick, or the oldest minute read back
 
     def record(self, at, samples):
         """One tick of the traffic loop, at `at` (epoch seconds).
@@ -99,12 +101,47 @@ class TrafficHistory:
                     "sent_bytes": sum(e[1] for e, _ in entries if e),
                 }
             return {
-                "since": self.since,
+                # How far back it reaches: no further than the minutes are kept.
+                "since": self.since and max(self.since, now - self.MINUTES * 60),
                 "now": now,
                 "t": [round(at, 1) for at, _, _ in points],
                 "clients": clients,
                 "totals": totals,
             }
+
+    def dump(self):
+        """The rings, ready for JSON, for a clean stop to save."""
+        with self._lock:
+            return {
+                server_id: {
+                    "minutes": [[at, seconds, {cid: list(sums) for cid, sums in data.items()}] for at, seconds, data in s.minutes],
+                    "ticks": list(s.ticks),
+                }
+                for server_id, s in self._servers.items()
+            }  # fmt: skip
+
+    def load(self, kept):
+        """What `dump` gave, read back: what is still in range, nothing from the future (the
+        clock was set back). Raises on anything else, and then takes nothing."""
+        now = self._clock()
+        servers = {}
+        for server_id, rings in kept.items():
+            server = _ServerHistory()
+            for ring, entries, span in (
+                (server.minutes, rings["minutes"], self.MINUTES * 60),
+                (server.ticks, rings["ticks"], self.FINE_SECONDS),
+            ):
+                for at, seconds, data in entries:
+                    if not seconds > 0:
+                        raise ValueError(f"no length of a tick: {seconds!r}")
+                    entry = [float(at), float(seconds), {cid: _sums(*sums) for cid, sums in data.items()}]
+                    if now - span < entry[0] <= now:
+                        ring.append(entry)
+            if server.minutes or server.ticks:
+                servers[server_id] = server
+        with self._lock:
+            self._servers = servers
+            self.since = min((s.minutes[0][0] for s in servers.values() if s.minutes), default=None)
 
 
 class _ServerHistory:
@@ -158,6 +195,12 @@ class _ServerHistory:
             sums[2] = state
         while self.minutes[0][0] <= minute - TrafficHistory.MINUTES * 60:
             self.minutes.popleft()
+
+
+def _sums(received, sent, state):
+    if not isinstance(state, str) or len(state) != 1:
+        raise ValueError(f"no state of a client: {state!r}")
+    return [int(received), int(sent), state]
 
 
 def _bps(byte_count, seconds):

@@ -3,9 +3,11 @@ Activity events): client.online / client.offline from the monitor's snapshots.
 
 Each tick is an `awg show all dump` in the layout amneziawg-tools v3.1 prints, the
 recorded sample of tests/test_traffic_parsing.py, run through the manager's own
-read_telemetry and record_sessions at a fixed clock.
+read_telemetry and record_sessions at a fixed clock. A clean stop of the panel ends the
+open sessions (`stop_recording`), and the run after it begins them again.
 """
 
+import threading
 import unittest
 from unittest import mock
 
@@ -72,9 +74,12 @@ class SessionTests(unittest.TestCase):
         # From the online tick to the last tick the device sent anything, not to the offline tick.
         self.assertEqual(offline["detail"], {"duration_s": 600, "received_bytes": 80_000, "sent_bytes": 1_500_000})
 
-    def test_the_first_tick_is_a_baseline(self):
+    def test_a_client_online_at_the_first_tick_counts_from_there(self):
         online = [self.peer(c, T0 - 30, rx=10_000, tx=20_000) for c in (self.phone, self.laptop)]
-        self.assertEqual(self.tick(T0, online), [])  # no burst of "online" at boot
+        with mock.patch.object(self.manager.netinfo, "lookup_geoip", return_value=("Netherlands", "NL")):
+            events = self.tick(T0, online)  # the daemons run, the panel has just started
+        self.assertEqual([(e["event"], e["client"], e["detail"]) for e in events],
+                         [("client.online", name, {"endpoint": ENDPOINT, "country": "NL"}) for name in ("phone", "laptop")])  # fmt: skip
         later = [self.peer(self.phone, T0 - 30, rx=15_000, tx=26_000)]  # the laptop's peer is gone
         (offline,) = self.tick(T0 + 7, later)
         self.assertEqual((offline["client"], offline["event"]), ("laptop", "client.offline"))
@@ -119,6 +124,110 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(since(), T0 + 7)
         self.tick(T0 + 500, [self.peer(phone, T0 + 118, rx=3, tx=3)])
         self.assertIsNone(since())
+
+    # --- a restart of the panel ---------------------------------------------------------
+
+    def restart(self):
+        """The panel started again on the same files, its daemons left as they are."""
+        old = self.manager
+        old.save_config()  # the keys setUp gave the clients
+        old.activity.close()
+        self.manager = build_manager(config_dir=old.config_dir, config_file=old.config_file)
+        self.addCleanup(self.manager.activity.close)
+        self.server = self.manager.config["servers"][0]
+        self.phone, self.laptop = self.server["clients"]
+        self.manager.netinfo.lookup_geoip = lambda ip: (None, None)
+
+    def stop(self, at):
+        with mock.patch("services.amnezia_manager.time.time", return_value=at), \
+             mock.patch.object(self.manager.activity, "_clock", return_value=at):  # fmt: skip
+            before = len(self.manager.activity.payload()["events"])
+            self.manager.stop_recording()
+        events = self.manager.activity.payload()["events"]
+        return [(e["event"], e["client"], e["detail"]) for e in reversed(events[: len(events) - before])]
+
+    def both_online(self):
+        self.manager.netinfo.lookup_geoip = lambda ip: (None, None)
+        self.tick(T0, [])
+        self.tick(T0 + 7, [self.peer(c, T0 + 6, rx=500, tx=700) for c in (self.phone, self.laptop)])
+        self.tick(T0 + 67, [self.peer(c, T0 + 6, rx=900, tx=1700) for c in (self.phone, self.laptop)])
+
+    def test_a_stop_ends_each_open_session_once(self):
+        self.both_online()
+        self.manager.toggle_client_suspend(self.server["id"], self.laptop["id"])
+        self.tick(T0 + 74, [self.peer(self.phone, T0 + 6, rx=950, tx=1700)])  # the laptop's ended by itself
+        ended = {"duration_s": 67, "received_bytes": 950, "sent_bytes": 1700}
+        self.assertEqual(self.stop(T0 + 80), [("client.offline", "phone", ended)])
+        self.assertEqual(self.stop(T0 + 81), [])
+        # Nor does the monitor, still on its way, begin it again.
+        self.assertFalse(self.manager.record_tick())
+
+    def test_a_deleted_client_ends_with_no_event(self):
+        self.both_online()
+        self.manager.delete_client(self.server["id"], self.phone["id"])
+        self.assertEqual([(event, client) for event, client, _ in self.stop(T0 + 80)], [("client.offline", "laptop")])
+
+    def test_the_run_after_a_stop_with_new_daemons(self):
+        self.both_online()
+        self.stop(T0 + 80)
+        self.restart()
+        fresh = {"handshake": 0, "rx": 0, "tx": 0, "endpoint": "(none)"}
+        self.assertEqual(self.tick(T0 + 90, [(self.phone, fresh), (self.laptop, fresh)]), [])
+        back = self.tick(T0 + 97, [self.peer(self.phone, T0 + 95, rx=10, tx=10), (self.laptop, fresh)])
+        self.assertEqual([(e["event"], e["client"]) for e in back], [("client.online", "phone")])
+
+    def test_the_run_after_a_stop_with_daemons_that_ran_on(self):
+        self.both_online()
+        self.stop(T0 + 80)
+        self.restart()
+        peers = [self.peer(c, T0 + 6, rx=1000, tx=2000) for c in (self.phone, self.laptop)]
+        self.assertEqual([(e["event"], e["client"]) for e in self.tick(T0 + 90, peers)],
+                         [("client.online", "phone"), ("client.online", "laptop")])  # fmt: skip
+        self.assertEqual(self.tick(T0 + 97, peers), [])
+
+    def test_after_a_crash_an_open_session_is_not_begun_twice(self):
+        self.both_online()
+        # Not a session's start or end, though of the same kind.
+        self.manager.activity.record("session", "client.recovered", server=self.server, client=self.phone)
+        self.tick(T0 + 74, [self.peer(self.phone, T0 + 6, rx=950, tx=1700)])  # the laptop's ends
+        self.restart()
+        peers = [self.peer(c, T0 + 80, rx=1000, tx=2000) for c in (self.phone, self.laptop)]
+        self.assertEqual([(e["event"], e["client"]) for e in self.tick(T0 + 90, peers)], [("client.online", "laptop")])
+
+    def test_a_stop_waits_for_the_tick_that_is_under_way(self):
+        self.tick(T0, [])
+        iface = self.server["interface"]
+        dump = (
+            f"{interface_line(iface)}\n{peer_line(iface, self.phone['client_public_key'], endpoint=ENDPOINT, handshake=T0 + 6)}"
+        )
+        self.manager.run_command = lambda args: dump
+        asked, answer = threading.Event(), threading.Event()
+
+        def slow(_ip):
+            asked.set()
+            answer.wait(5)
+            return None, None
+
+        self.manager.netinfo.lookup_geoip = slow
+        with mock.patch("services.amnezia_manager.time.time", return_value=T0 + 7):
+            self.manager.read_telemetry()
+        monitor = threading.Thread(target=self.manager.record_tick)
+        monitor.start()
+        self.assertTrue(asked.wait(5))
+        threading.Timer(0.2, answer.set).start()
+        self.manager.stop_recording()
+        monitor.join(5)
+        events = [e["event"] for e in self.manager.activity.payload()["events"] if e["kind"] == "session"]
+        self.assertEqual(events, ["client.offline", "client.online"])  # newest first
+
+    def test_a_tick_that_hangs_holds_the_stop_up_no_longer_than_its_limit(self):
+        self.both_online()
+        self.manager.STOP_WAIT_SECONDS = 0.05
+        with self.manager._recording, self.assertLogs("services.amnezia_manager", "WARNING"):
+            self.assertEqual(self.stop(T0 + 80), [])
+        self.assertTrue(self.manager.state_file.endswith("web_state.json"))
+        with open(self.manager.state_file, encoding="utf-8") as f:
+            self.assertIn(self.phone["id"], f.read())
 
 
 class ThresholdTests(unittest.TestCase):

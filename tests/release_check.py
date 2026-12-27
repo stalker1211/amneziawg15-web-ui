@@ -21,7 +21,11 @@
 5. Stop one, `docker restart`: the same servers come back, the stopped one stays so.
 6. A real client on each server: its .conf as the panel issues it, brought up with
    awg-quick in a second container from the same image, handshakes and pings; through
-   the trailers server, 300 back-to-back pings at 56 and 1100 bytes lose none.
+   the trailers server, 300 back-to-back pings at 56 and 1100 bytes lose none. Then, with
+   those devices connected, what a restart keeps (2.14.6): `docker restart`, and Activity has
+   client.offline, server.start and client.online in this order, `seq` goes on, the graph has
+   its points from before and a gap, and Last seen is there at once; then `docker kill` and a
+   start, and Activity is back. Both files are mode 600.
 7. Why a device cannot connect (2.8), against those devices: (a) a server's S1/H1
    regenerated under its connected device gives Old config naming the old and new;
    (b) its replies dropped (iptables in the client container) give Maybe blocked, and
@@ -49,6 +53,7 @@ mount files from this tree.
 import argparse
 import base64
 import hashlib
+import itertools
 import json
 import re
 import shutil
@@ -173,6 +178,71 @@ def idle_cpu(seconds=120):
     return panel_cpu() - start
 
 
+def restarts(configs):
+    """What a clean stop and a crash leave of Activity, the graphs and Last seen."""
+    cases = list(configs.values())
+    activity = lambda: list(reversed(api("GET", "/api/activity")["events"]))  # oldest first
+    entries = lambda: [servers()[c["sid"]]["traffic"].get(c["cid"]) or {} for c in cases]
+    hour = lambda case: api("GET", f"/api/servers/{case['sid']}/traffic?range=1h")
+    connected = lambda: all(e.get("active") and e.get("online_since") for e in entries())
+
+    def modes():
+        names = [f"/etc/amnezia/web_{name}" for name in ("activity.jsonl", "state.json", "config.json")]
+        return in_container("stat", "-c", "%a", *names).stdout.split()
+
+    check("every device is online in the panel", wait(connected, 60))
+    time.sleep(15)  # two ticks for the graphs
+    before, points = activity(), {c["sid"]: hour(c)["t"] for c in cases}
+    start = time.time()
+    sh("docker", "stop", NAME)
+    took = time.time() - start
+    sh("docker", "start", NAME)
+    stopped = time.time() - 60
+    check(f"a clean stop in {took:.1f} s, of the 10 it has", took < 9)
+    check("the page answers again", wait(lambda: http("GET", "/")[0] == 200))
+    first = entries()  # before most devices are back
+    check("Last seen and place at once, for every client",
+          all(e.get("endpoint") and stopped - 600 < (e.get("latest_handshake_at") or 0) for e in first), first)  # fmt: skip
+    check("every device comes back", wait(connected, 120))
+    time.sleep(8)
+    after = activity()
+    check("Activity goes on, its events and their seq",
+          after[: len(before)] == before and [e["seq"] for e in after] == list(range(after[0]["seq"], after[-1]["seq"] + 1)))  # fmt: skip
+    for case in cases:
+        own = [
+            e
+            for e in after[len(before) :]
+            if e["server_id"] == case["sid"] and e["event"] in ("client.offline", "server.start", "client.online")
+        ]
+        order = [e["event"] for e in own]
+        check(f"{case['label'].split(',')[0]}: disconnected, server started, connected",
+              order == ["client.offline", "server.start", "client.online"] and own[0]["detail"]["received_bytes"] > 0, own)  # fmt: skip
+        body = hour(case)
+        t = body["t"]
+        gap = max(b - a for a, b in itertools.pairwise(t))
+        rates = [r or 0 for r in body["clients"][case["cid"]]["received_bps"]]
+        check(f"{case['label'].split(',')[0]}: the graph from before, a gap of {gap:.0f} s, no spike",
+              t[: len(points[case["sid"]])] == points[case["sid"]] and len(t) > len(points[case["sid"]]) and max(rates) < 1e6,
+              [len(t), len(points[case["sid"]]), max(rates)])  # fmt: skip
+    check("web_activity.jsonl, web_state.json and web_config.json are mode 600", modes() == ["600"] * 3, modes())
+
+    before = activity()
+    sh("docker", "kill", NAME)
+    sh("docker", "start", NAME)
+    check("killed and started: the page answers", wait(lambda: http("GET", "/")[0] == 200))
+    after = activity()
+    check(f"killed and started: Activity is back, {len(before)} events", after[: len(before)] == before)
+    check("killed and started: Last seen too", all(e.get("endpoint") for e in entries()))
+    check("killed and started: every device comes back", wait(connected, 120))
+    log = subprocess.run(["docker", "logs", NAME], capture_output=True, text=True, check=False)
+    odd = [
+        line
+        for line in (log.stdout + log.stderr).splitlines()
+        if "At the stop" in line or "clean stop" in line or "without the kept" in line
+    ]
+    check("no complaint of the stop or the start in the log", not odd, odd)
+
+
 def diagnoses(configs):
     """Step 7: real daemons, real devices (DEVELOPMENT.md §10, 2.8, parts 5 and 6)."""
     by_label = {case["label"].split(",")[0]: case for case in configs.values()}
@@ -184,7 +254,7 @@ def diagnoses(configs):
         case["before"] = {e["seq"] for e in api("GET", "/api/activity")["events"] if e["client_id"] == case["cid"]}
     # The probe has seen every device connected: step 6 takes a few seconds, and the API
     # may show a handshake from a read outside the monitor's 7 s loop (a start's).
-    seen = wait(lambda: all(servers()[c["sid"]]["traffic"][c["cid"]]["latest_handshake_at"] for c in configs.values()))
+    seen = wait(lambda: all(servers()[c["sid"]]["traffic"][c["cid"]]["active"] for c in configs.values()))
     time.sleep(8)
     check("every device connected, and no diagnosis", seen and all(diagnosis(case) is None for case in configs.values()))
 
@@ -496,6 +566,9 @@ def main():
                     ping = in_container("ping", "-A", "-q", "-c", "300", "-W", "2", "-s", str(size), gateway, name=CLIENT)
                     lost = re.search(r"(\d+)% packet loss", ping.stdout)
                     check(f"{protocol}: no loss at {size} bytes", lost and lost.group(1) == "0", ping.stdout[-200:])
+
+        print("   What a restart and a kill keep, with those devices connected", flush=True)
+        restarts(configs)
 
         print("7. Why a device cannot connect: Old config, Maybe blocked", flush=True)
         diagnoses(configs)

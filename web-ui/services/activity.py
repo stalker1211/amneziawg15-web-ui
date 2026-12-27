@@ -26,6 +26,7 @@ import threading
 import time
 from collections import deque
 from datetime import datetime
+from typing import Any
 
 from core.helpers import replace_file
 from core.logging_setup import get_logger
@@ -122,7 +123,7 @@ class Activity:
         self._events = events
         self._listener = listener  # called with each event, under the lock: it must not wait
         self._clock = clock
-        self._path = path
+        self._path: Any = path
         self._file = None  # opened at the first event, then kept, line-buffered
         self._failed = False
         self._store = store
@@ -181,6 +182,12 @@ class Activity:
                 elif item["event"] == "health.clear" and isinstance(line, str):
                     lines.pop(line, None)
         return list(lines)
+
+    def open_sessions(self):
+        """The ids of the clients whose newest start or end of a session is a start."""
+        with self._lock:
+            newest = {e["client_id"]: e["event"] for e in self._ring if e["event"] in ("client.online", "client.offline")}
+        return [client_id for client_id, event in newest.items() if event == "client.online"]
 
     def save(self):
         """At a clean stop: once more, if the last write of the file failed."""

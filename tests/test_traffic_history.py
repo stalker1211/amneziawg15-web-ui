@@ -4,11 +4,19 @@ The history turns the 7 s loop's counter readings into per-client deltas: the la
 hour per tick and 24 h per minute, in memory. These pin the arithmetic (deltas,
 resets, the first reading, gaps), the bounds of both rings and the three ranges the
 page asks for; the manager's side is the state of each client and what a stopped
-server, a suspended client or a failed read records.
+server, a suspended client or a failed read records. The last classes: what a clean stop
+saves in web_state.json, and what the next start makes of it.
 """
 
+import errno
+import json
+import os
+import stat
 import threading
+import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 # Tests exercise internals on purpose and use self-describing method names.
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,wrong-import-order
@@ -235,6 +243,192 @@ class ManagerRecordingTests(unittest.TestCase):
         # The next good read spans both intervals: 14 s, not a 7 s spike.
         self.read(T0 + 14, {"a": {"rx": 14 * MB}})
         self.assertEqual(self.manager.history.rates(self.server["id"])[self.clients["a"]["id"]][0], 8 * MB)
+
+
+class KeptHistoryTests(unittest.TestCase):
+    """dump and load: the rings over a restart."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.history = TrafficHistory(clock=self.clock)
+
+    def record(self, history, start, count, rate=MB):
+        for k in range(count):
+            at = start + 7 * k
+            history.record(at, {"s": {"a": ("o", k * 7 * rate, k), "b": ("s", None, None)}, "down": None})
+            self.clock.now = at
+
+    def restarted(self):
+        """A new history from what the old one saves, through the file's JSON."""
+        kept = json.loads(json.dumps(self.history.dump()))
+        history = TrafficHistory(clock=self.clock)
+        history.load(kept)
+        return history
+
+    def series(self, history, server="s"):
+        return [history.series(server, name, ["a", "b", "gone"]) for name in TrafficHistory.RANGES]
+
+    def test_the_same_series_after_a_save_and_a_load(self):
+        self.record(self.history, T0, 900)
+        self.assertEqual(self.series(self.restarted()), self.series(self.history))
+        self.assertEqual(self.restarted().rates("s"), {})  # of no tick yet
+
+    def test_the_first_reading_after_it_is_a_baseline_and_a_gap(self):
+        self.record(self.history, T0, 100)
+        last = self.clock.now
+        history = self.restarted()
+        # The panel alone restarted: its daemons ran on, 6 GB on their counters.
+        for k, rx in enumerate((6_000 * MB, 6_007 * MB)):
+            history.record(last + 60 + 7 * k, {"s": {"a": ("o", rx, 0)}})
+        self.clock.now = last + 67
+        hour = history.series("s", "1h", ["a"])
+        self.assertEqual(hour["t"][-3:], [last, last + 60, last + 67])
+        self.assertEqual(hour["clients"]["a"]["received_bps"][-3:], [8 * MB, 0, 8 * MB])
+        self.assertEqual(hour["since"], T0)
+
+    def test_a_restart_within_a_minute_goes_on_in_it(self):
+        self.record(self.history, T0, 3)
+        history = self.restarted()
+        history.record(T0 + 30, {"s": {"a": ("o", 0, 0)}})
+        history.record(T0 + 37, {"s": {"a": ("-", 5 * MB, 0)}})
+        self.clock.now = T0 + 37
+        (minute,) = history._servers["s"].minutes
+        self.assertEqual((minute[0], minute[1], minute[2]["a"]), (T0, 35, [19 * MB, 2, "-"]))
+
+    def test_what_is_too_old_or_from_the_future_is_left_out(self):
+        self.record(self.history, T0, 700)  # 82 min
+        self.clock.now += 86_400 - 3600  # stopped for most of a day
+        history = self.restarted()
+        self.assertFalse(history._servers["s"].ticks)
+        kept = history._servers["s"].minutes
+        self.assertGreater(kept[0][0], self.clock.now - 86_400 - 60)
+        self.assertEqual(history.since, kept[0][0])
+        self.clock.now += 86_400
+        self.assertEqual((self.restarted().since, self.restarted()._servers), (None, {}))
+        self.clock.now = T0 + 2400  # the clock was set back
+        history = self.restarted()
+        self.assertTrue(T0 + 2393 <= history._servers["s"].ticks[-1][0] <= T0 + 2400)
+        self.assertEqual(history._servers["s"].minutes[-1][0], T0 + 2400)
+        history.record(T0 + 2407, {"s": {"a": ("o", 0, 0)}})
+        self.clock.now = T0 + 2407
+        t = history.series("s", "1h", ["a"])["t"]
+        self.assertEqual(t, sorted(t))
+
+    def test_since_is_how_far_back_it_reaches(self):
+        self.history.record(T0, {"s": {"a": ("o", 0, 0)}})
+        self.clock.now = T0 + 3 * 86_400
+        self.assertEqual(self.history.series("s", "24h", ["a"])["since"], T0 + 2 * 86_400)
+
+    def test_a_deleted_server_is_forgotten(self):
+        self.record(self.history, T0, 3)
+        history = self.restarted()
+        history.record(T0 + 60, {"other": {}})
+        self.assertNotIn("s", history._servers)
+
+    def test_a_broken_one_is_refused_whole(self):
+        good = {"minutes": [[T0, 7.0, {"a": [1, 2, "o"]}]], "ticks": [[T0, 7, {"a": [1, 2, "o"]}]]}
+        self.clock.now = T0
+        TrafficHistory(clock=self.clock).load({"s": good})
+        for broken in (None, [], "x", {"s": None}, {"s": {}}, {"s": {**good, "ticks": [[T0, 7]]}}, {"s": {**good, "ticks": 5}},
+                       {"s": {**good, "ticks": [["x", 7, {}]]}}, {"s": {**good, "ticks": [[T0, float("nan"), {}]]}}, {"s": {**good, "ticks": [[T0, 0, {}]]}}, {"s": {**good, "minutes": [[T0, 7, {"a": [1, "o"]}]]}},
+                       {"s": {**good, "minutes": [[T0, 7, []]]}}, {"s": {**good, "ticks": [[T0, 7, {"a": [1, 2, 3]}]]}},
+                       {"s": {**good, "ticks": [[T0, 7, {"a": [float("nan"), 2, "o"]}]]}}):  # fmt: skip
+            with self.subTest(broken=broken):
+                history = TrafficHistory(clock=self.clock)
+                self.assertRaises((ValueError, TypeError, KeyError, AttributeError), history.load, broken)
+                self.assertEqual((history._servers, history.since), ({}, None))
+
+
+class StateFileTests(unittest.TestCase):
+    """web_state.json: written at a clean stop alone, read at the start."""
+
+    def setUp(self):
+        self.manager = self.start()
+        server = self.manager.create_wireguard_server({"name": "home", "subnet": "10.9.0.0/24", "auto_start": False})
+        self.client = self.manager.add_wireguard_client(server["id"], "phone")[0]
+        self.server = server
+
+    def start(self, old=None):
+        kept = {"config_dir": old.config_dir, "config_file": old.config_file} if old else {}
+        manager = build_manager(**kept)
+        self.addCleanup(manager.activity.close)
+        return manager
+
+    def tick(self, manager, at, rx=0):
+        iface = self.server["interface"]
+        peer = peer_line(iface, self.client["client_public_key"], endpoint="198.51.100.7:4242", handshake=int(at), rx=rx)
+        manager.run_command = lambda args: f"{interface_line(iface)}\n{peer}"
+        with mock.patch("services.amnezia_manager.time.time", return_value=at):
+            manager.read_telemetry()
+            manager.record_tick()
+
+    def stop(self, manager):
+        manager.stop_recording()
+        return Path(manager.state_file)
+
+    def test_it_is_written_at_the_stop_alone_and_for_its_owner_alone(self):
+        self.tick(self.manager, time.time())
+        self.assertFalse(os.path.exists(self.manager.state_file))
+        path = self.stop(self.manager)
+        self.assertEqual(path, Path(self.manager.config_dir, "web_state.json"))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((kept["v"], set(kept)), (1, {"v", "at", "history", "last_seen"}))
+        self.assertEqual(kept["last_seen"][self.client["id"]]["endpoint"], "198.51.100.7:4242")
+        text = path.read_text(encoding="utf-8")
+        for key in ("server_private_key", "client_private_key", "preshared_key", "client_public_key"):
+            self.assertNotIn({**self.server, **self.client}[key], text)
+
+    def test_the_graph_goes_on(self):
+        now = time.time()
+        for k in range(5):
+            self.tick(self.manager, now - 60 + 7 * k, rx=k * 7 * MB)
+        self.stop(self.manager)
+        series = self.start(self.manager).history.series(self.server["id"], "1h", [self.client["id"]])
+        self.assertEqual(series["clients"][self.client["id"]]["received_bps"], [0] + [8 * MB] * 4)
+
+    def test_a_file_that_cannot_be_used_is_a_warning_and_an_empty_start(self):
+        self.tick(self.manager, time.time())
+        path = self.stop(self.manager)
+        whole = json.loads(path.read_text(encoding="utf-8"))
+        cid = self.client["id"]
+        for text in ("", "{", "[]", "null", "\0" * 100, "[" * 100_000, json.dumps({**whole, "v": 2}), json.dumps({**whole, "v": None}),
+                     json.dumps({**whole, "at": "x"}), json.dumps({**whole, "history": 5}), json.dumps({"v": 1}),
+                     json.dumps({**whole, "last_seen": {cid: {"at": 1}}}), json.dumps({**whole, "last_seen": {cid: {"at": "x", "endpoint": "y"}}}),
+                     json.dumps({**whole, "last_seen": {cid: {"at": 5, "endpoint": 5}}})):  # fmt: skip
+            with self.subTest(text=text[:40]):
+                path.write_text(text, encoding="utf-8")
+                Path(self.manager.config_dir, "web_activity.jsonl").unlink(missing_ok=True)
+                with self.assertLogs("services.amnezia_manager", "WARNING") as logs:
+                    manager = self.start(self.manager)
+                self.assertEqual(len(logs.records), 1)
+                self.assertEqual((manager.history.dump(), manager.last_seen.dump()), ({}, {}))
+        path.unlink()
+        with self.assertNoLogs("services.amnezia_manager", "WARNING"):
+            self.start(self.manager)
+        path.mkdir()
+        with self.assertLogs("services.amnezia_manager", "WARNING"):
+            self.start(self.manager)
+
+    def test_a_full_disk_at_the_stop_is_logged_and_keeps_the_file_before(self):
+        self.tick(self.manager, time.time())
+        path = self.stop(self.manager)
+        before = path.read_bytes()
+        manager = self.start(self.manager)
+        self.tick(manager, time.time())
+        with (mock.patch("services.amnezia_manager.replace_file", side_effect=OSError(errno.ENOSPC, "full")),
+              self.assertLogs("services.amnezia_manager", "ERROR")):  # fmt: skip
+            manager.stop_recording()
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_no_step_of_a_stop_keeps_the_next_from_running(self):
+        self.tick(self.manager, time.time())
+        with (mock.patch.object(self.manager.sessions, "end", side_effect=RuntimeError("odd")),
+              mock.patch.object(self.manager.activity, "save", side_effect=RuntimeError("odd")),
+              self.assertLogs("services.amnezia_manager", "ERROR") as logs):  # fmt: skip
+            path = self.stop(self.manager)
+        self.assertEqual(len(logs.records), 2)
+        self.assertTrue(path.exists())
 
 
 if __name__ == "__main__":

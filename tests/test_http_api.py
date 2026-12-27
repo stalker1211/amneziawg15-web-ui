@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,7 @@ from unittest import mock
 from core.settings import Access, Settings
 
 from tests.support import HEADER_PROTECTION_KEY, WEB_UI_DIR, SystemPaths, build_app, build_manager, build_real_manager
+from tests.test_traffic_parsing import interface_line, peer_line
 
 DOCKERFILE = Path(__file__).resolve().parent.parent / "Dockerfile"
 
@@ -713,6 +715,126 @@ class SummaryTests(unittest.TestCase):
         app, _ = build_app()
         summary = app.test_client().get("/api/summary").get_json()
         self.assertEqual(summary, {"health": {"checked_at": None, "problems": []}, "servers": []})
+
+
+class KeptLastSeenTests(unittest.TestCase):
+    """Last seen and place outlive the daemon that knew them, and never read as online."""
+
+    NOW = int(time.time()) - 60  # the history keeps nothing older than a day
+    ENDPOINT = "198.51.100.9:4500"
+    GEO = ("Netherlands / Amsterdam, North Holland", "NL")
+
+    def setUp(self):
+        self.app, self.manager = build_app()
+        self.server = _create_server(self.app.test_client(), name="home")
+        self.phone = self.add("phone")
+
+    def add(self, name):
+        client = self.app.test_client().post(f"/api/servers/{self.server['id']}/clients", json={"name": name})
+        stored = self.manager.get_client(client.get_json()["client"]["id"])
+        stored["client_public_key"] = f"key-{name}"  # the test manager gives every client one key
+        return stored
+
+    def restart(self, clean=True):
+        old = self.manager
+        if clean:
+            with mock.patch("services.amnezia_manager.time.time", return_value=self.now), \
+                 mock.patch.object(old.activity, "_clock", return_value=self.now):  # fmt: skip
+                old.stop_recording()
+        old.save_config()  # the key `add` gave the client
+        old.activity.close()
+        self.app, self.manager = build_app(manager=build_manager(config_dir=old.config_dir, config_file=old.config_file))
+        self.addCleanup(self.manager.activity.close)
+
+    def tick(self, at, handshake=0, endpoint="(none)", running=True):
+        """One tick of the monitor; the daemon knows the phone's peer, a handshake or none."""
+        iface, self.now = self.server["interface"], at
+        dump = f"{interface_line(iface)}\n{peer_line(iface, 'key-phone', endpoint=endpoint, handshake=handshake, rx=5, tx=5)}"
+        self.manager.run_command = lambda args: dump if running else ""
+        self.manager.netinfo.lookup_geoip = self.manager.netinfo.lookup_geoip_cached = lambda ip: (
+            self.GEO if ip == "198.51.100.9" else (None, None)
+        )
+        with mock.patch("services.amnezia_manager.time.time", return_value=at), \
+             mock.patch.object(self.manager.activity, "_clock", return_value=at):  # fmt: skip
+            self.manager.read_telemetry()
+            self.assertTrue(self.manager.record_tick())
+
+    def entry(self):
+        """(its traffic entry, its status), the same in both answers."""
+        cid = self.phone["id"]
+        http = self.app.test_client()
+        answers = http.get("/api/servers").get_json()[0], http.get("/api/summary").get_json()["servers"][0]
+        listed, summary = ((s["traffic"].get(cid), next(c["status"] for c in s["clients"] if c["id"] == cid)) for s in answers)
+        self.assertEqual(summary[0], listed[0] and {k: listed[0][k] for k in summary[0]})
+        self.assertEqual(summary[1], listed[1])
+        return listed
+
+    def seen(self):
+        entry, status = self.entry()
+        self.assertEqual((entry["active"], status, entry["online_since"]), (False, "inactive", None))
+        return entry["endpoint"], entry["latest_handshake_at"], entry["latest_handshake_seconds"]
+
+    def test_a_quick_restart_shows_it_and_calls_nobody_online(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.restart()
+        self.tick(self.NOW + 20)  # the kept handshake is 30 s old
+        self.assertEqual(self.seen(), (self.ENDPOINT, self.NOW - 10, 30))
+        entry, _ = self.entry()
+        self.assertEqual((entry["geo"], entry["geo_country_code"]), self.GEO)
+        self.assertEqual((entry["received_bytes"], entry["received_bps"], entry["diagnosis"]), (5, 0, None))
+        # Neither does anything else take it for a handshake.
+        series = self.manager.history.series(self.server["id"], "1h", [self.phone["id"]])
+        self.assertEqual(series["clients"][self.phone["id"]]["state"], "o-")
+        events = [e["event"] for e in self.manager.activity.payload()["events"] if e["kind"] == "session"]
+        self.assertEqual(events, ["client.offline", "client.online"])
+
+    def test_the_devices_own_handshake_takes_over(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.restart()
+        self.tick(self.NOW + 20, self.NOW + 19, "203.0.113.5:9")
+        entry, status = self.entry()
+        self.assertEqual((entry["active"], status, entry["endpoint"], entry["geo"]), (True, "active", "203.0.113.5:9", None))
+
+    def test_a_stopped_and_started_server_keeps_it_too(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.tick(self.NOW + 7, running=False)
+        self.assertEqual(self.app.test_client().get("/api/servers").get_json()[0]["traffic"], {})
+        self.tick(self.NOW + 607)
+        self.assertEqual(self.seen(), (self.ENDPOINT, self.NOW - 10, 617))
+
+    def test_a_client_that_never_connected_has_none(self):
+        self.tick(self.NOW)
+        self.assertEqual(self.seen(), (None, None, None))
+
+    def test_new_keys_forget_the_old_configs_device(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        with mock.patch.object(self.manager.activity, "_clock", return_value=self.NOW + 1):
+            self.manager.renew_client_keys(self.server["id"], self.phone["id"])
+        self.phone["client_public_key"] = "key-phone"
+        self.tick(self.NOW + 7)
+        self.assertEqual(self.seen(), (None, None, None))
+
+    def test_after_a_crash_activity_says_what_the_file_does_not(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.restart()  # the file: seen at NOW - 10
+        self.tick(self.NOW + 20)
+        self.tick(self.NOW + 5000, self.NOW + 4998, "203.0.113.5:9")
+        self.restart(clean=False)  # its session has no end
+        self.tick(self.NOW + 6000)
+        self.assertEqual(self.seen(), ("203.0.113.5:9", self.NOW + 5000, 1000))
+
+    def test_after_a_crash_the_end_of_a_session_counts_too(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.tick(self.NOW + 5000, self.NOW + 4698, self.ENDPOINT)  # offline: its last handshake is 302 s old
+        self.restart(clean=False)  # and there never was a clean stop
+        self.tick(self.NOW + 6000)
+        self.assertEqual(self.seen(), (self.ENDPOINT, self.NOW + 4700, 1300))
+
+    def test_a_deleted_clients_is_not_saved(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.manager.delete_client(self.server["id"], self.phone["id"])
+        self.restart()
+        self.assertEqual(self.manager.last_seen.dump(), {})
 
 
 class TrafficHistoryRouteTests(unittest.TestCase):

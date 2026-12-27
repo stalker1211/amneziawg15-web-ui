@@ -9,7 +9,7 @@ from core.events import EventBroadcaster
 from core.guards import install_guards
 from core.helpers import to_bool
 from core.logging_setup import configure_logging, get_logger
-from core.runtime import create_flask_app, run_web_ui
+from core.runtime import create_flask_app, install_stop_handler, run_web_ui
 from core.settings import Access, Settings, retired_variables
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
@@ -133,6 +133,9 @@ def cache_bust():
 
 
 if __name__ == "__main__":
+    # From here on: a stop during the boot above changes nothing on disk, and the state saved
+    # at the stop before it is still there.
+    install_stop_handler(amnezia_manager.stop_recording)
     run_web_ui(
         app,
         web_ui_port=WEB_UI_PORT,

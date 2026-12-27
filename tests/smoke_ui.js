@@ -1092,7 +1092,7 @@ function check(label, condition, detail) {
         const colour = (sel, prop) => { const hit = el.querySelector(sel); return hit ? getComputedStyle(hit)[prop] : ''; };
         const hs = row.querySelector('[data-tip="handshake"]');
         el.innerHTML = amneziaApp.handshakeTip(hs);
-        out.symbol = !!el.querySelector('.tip-hs svg') && el.querySelector('.tip-hs').dataset.level === ServerUi.handshakeLevel(server.traffic[online.id].latest_handshake_seconds);
+        out.symbol = !!el.querySelector('.tip-hs svg') && el.querySelector('.tip-hs').dataset.level === ServerUi.handshakeLevel(server.traffic[online.id].latest_handshake_seconds, server.traffic[online.id].active);
         el.innerHTML = amneziaApp.trafficTip();
         out.arrows = new Set(['.arrow-down', '.arrow-up', 'td:nth-child(2)'].map((sel) => colour(sel, 'color'))).size;
         out.numbers = el.querySelectorAll('td.num').length;
@@ -1107,6 +1107,31 @@ function check(label, condition, detail) {
         tips.skipped || (tips.client?.head.startsWith(tips.clientName) && tips.client.graph === 2 && / in 24 h| since /.test(tips.client.text)
             && tips.server?.head.startsWith(tips.serverName) && tips.server.graph === 1 && tips.asked === 1
             && Object.values(tips.others).every((t) => t === 'not here' || (t?.head && !/undefined|NaN|null/.test(t.text)))), tips);
+
+    // Last seen and place from before the server started (the demo's Work laptop): shown as an
+    // offline client's, also when the kept handshake is younger than the online threshold.
+    const keptSeen = await page.evaluate(() => {
+        const { ServerUi } = window;
+        const server = (amneziaApp.lastServers || []).find((s) => s.clients.some((c) => c.name === 'Work laptop'));
+        if (!server) return { skipped: true };
+        const client = server.clients.find((c) => c.name === 'Work laptop');
+        const row = document.querySelector(`[data-name="${client.id}"]`).closest('li');
+        const cell = (name) => row.querySelector(`[data-cell="${name}"]`);
+        const entry = server.traffic[client.id];
+        const cells = (traffic) => ServerUi.liveCells({ server, client, clientTraffic: traffic, safe: (v) => amneziaApp.escapeHtml(v ?? ''),
+            isClientActiveFromTraffic: (t) => amneziaApp.isClientActiveFromTraffic(t) });
+        const quick = cells({ ...entry, latest_handshake_seconds: 40 });
+        const handshake = entry.latest_handshake_seconds;
+        entry.latest_handshake_seconds = 40;
+        const tip = amneziaApp.handshakeTip(row.querySelector('[data-tip="handshake"]'));
+        entry.latest_handshake_seconds = handshake;
+        return { place: cell('place').textContent.trim(), seen: cell('handshake').textContent.trim(),
+            dot: quick.dotTitle, online: quick.online, level: quick.level, spark: quick.spark, tip: tip.replace(/<[^>]*>/g, ' ') };
+    });
+    check('a client not seen since the server started: its last place and time, and offline however young',
+        keptSeen.skipped || (/203\.0\.113\.88/.test(keptSeen.place) && /Berlin/.test(keptSeen.place) && /^9 h \d+ min ago$/.test(keptSeen.seen)
+            && keptSeen.dot === 'Offline' && !keptSeen.online && keptSeen.level === 'old' && !keptSeen.spark
+            && /From before the server started: offline/.test(keptSeen.tip)), keptSeen);
 
     {
         // A finger, on a page of its own at an iPad's size: a name, a verdict's pill and a card's

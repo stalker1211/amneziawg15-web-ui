@@ -389,10 +389,11 @@ class ServerUi {
     }
 
     // How old a handshake is: the server takes its session for 180 s (WireGuard's
-    // RejectAfterTime), and the panel calls the client offline after 300.
-    static handshakeLevel(seconds) {
+    // RejectAfterTime), and the panel calls the client offline after 300. One from before the
+    // server started is over however young: the client is not online (`on`).
+    static handshakeLevel(seconds, on) {
         const s = seconds === null || seconds === undefined ? NaN : Number(seconds);
-        return !Number.isFinite(s) ? '' : s <= 180 ? 'fresh' : s <= 300 ? 'late' : 'old';
+        return !Number.isFinite(s) ? '' : !on || s > 300 ? 'old' : s <= 180 ? 'fresh' : 'late';
     }
 
     // Two ends: joined while the client is online, apart after.
@@ -473,7 +474,7 @@ class ServerUi {
                 : suspended ? '' : '<span class="text-gray-600 dark:text-[#98a6ba]">Not connected</span>',
             online: on ? ServerUi.onlineFor(clientTraffic.online_since) : '',
             handshake: endpoint ? ServerUi.since(clientTraffic.latest_handshake_seconds) : '',
-            level: endpoint ? ServerUi.handshakeLevel(clientTraffic.latest_handshake_seconds) : '',
+            level: endpoint ? ServerUi.handshakeLevel(clientTraffic.latest_handshake_seconds, on) : '',
             totalClass: `cl-total ${moved ? 'text-gray-700 dark:text-[#bac5d4]' : 'text-gray-600 dark:text-[#98a6ba]'}${suspended ? ` ${ServerUi.DIM}` : ''}`,
             down: ServerUi.bytes(clientTraffic.sent_bytes),
             up: ServerUi.bytes(clientTraffic.received_bytes),

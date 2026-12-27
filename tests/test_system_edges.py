@@ -9,8 +9,10 @@ each operation produces, and what it does when a command fails, are pinned down.
 import ast
 import json
 import os
+import signal
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -432,6 +434,39 @@ class BackgroundTaskTests(_Base):
         self.manager.emit_status_after_delay("abc", "running", delay_seconds=3)
         self.assertEqual(self.manager.slept[-1], 3)
         self.assertEqual(self.manager.events.published[-1], ("server_status", {"server_id": "abc", "status": "running"}))
+
+
+class StopHandlerTests(unittest.TestCase):
+    """core/runtime.py install_stop_handler, in a process of its own: what supervisord sees."""
+
+    def stopped(self, on_stop):
+        """A panel's main thread told to stop, `on_stop` its last work: (exit status, output)."""
+        code = f"""
+import logging, os, signal, sys, threading, time
+sys.path.insert(0, {WEB_UI_DIR!r})
+logging.basicConfig(stream=sys.stdout, format="%(levelname)s %(message)s")
+from core.runtime import install_stop_handler
+def say(text): os.write(1, (text + "\\n").encode())
+def on_stop():
+    {on_stop}
+install_stop_handler(on_stop)
+threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGTERM)).start()
+time.sleep(20)
+say("still here")
+"""
+        run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=15, check=False)
+        return run.returncode, run.stdout.splitlines()
+
+    def test_the_work_is_done_and_the_end_is_the_signals_own(self):
+        self.assertEqual(self.stopped("say('saved')"), (-signal.SIGTERM, ["saved"]))
+
+    def test_an_error_is_logged_and_the_panel_still_ends(self):
+        status, lines = self.stopped("raise RuntimeError('odd')")
+        self.assertEqual((status, lines), (-signal.SIGTERM, ["ERROR The clean stop failed: odd"]))
+
+    def test_a_second_signal_does_not_cut_the_save_short(self):
+        twice = "os.kill(os.getpid(), signal.SIGTERM); time.sleep(0.2); say('saved')"
+        self.assertEqual(self.stopped(twice), (-signal.SIGTERM, ["saved"]))
 
 
 class HttpsGetTests(unittest.TestCase):
