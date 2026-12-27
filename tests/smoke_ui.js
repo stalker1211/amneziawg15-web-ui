@@ -996,7 +996,9 @@ function check(label, condition, detail) {
     // Attention box. The ↻ checks both, so its tip says how both went, without an owner.
     const dns = await page.evaluate(() => {
         const server = amneziaApp.lastServers.find((s) => s.status === 'running');
-        const { dns_probe: was, dns: wasDns } = server;
+        const { dns_probe: was, dns: wasDns, egress_probe: wasEgress } = server;
+        // The exit's place too is given here: GeoIP may refuse the real one (ipapi.co's 429).
+        server.egress_probe = { ...wasEgress, external_ip: '198.51.100.7', external_ip_geo: 'Latvia / Riga', external_ip_geo_country_code: 'LV', external_ip_geo_owner: 'Example Hosting' };
         const { clients, recentActivity } = { clients: server.clients, recentActivity: amneziaApp.recentActivity };
         Object.assign(server, { clients: [], dns: ['192.0.2.7', '192.0.2.8'] }); // nothing else to look at
         amneziaApp.recentActivity = [];
@@ -1020,7 +1022,7 @@ function check(label, condition, detail) {
             leak: look({ ...base, leak: true }), blocked: look({ ...none, server: '192.168.1.4', server_geo_country_code: null, blocked: true }),
             failed: look({ ...none, error: '192.0.2.1 did not answer' }), unknown: look({ ...none, answered: true, error: 'the DNS server answered REFUSED' }), never: look(undefined),
         };
-        Object.assign(server, { dns_probe: was, dns: wasDns, clients });
+        Object.assign(server, { dns_probe: was, dns: wasDns, egress_probe: wasEgress, clients });
         amneziaApp.recentActivity = recentActivity;
         amneziaApp.renderServers(amneziaApp.lastServers);
         return out;
@@ -1036,7 +1038,7 @@ function check(label, condition, detail) {
         && /may well resolve.*REFUSED/.test(dns.unknown.tip)
         // The words Egress and DNS: the same text, each its own part, without when it was checked.
         && Object.values(dns).every(({ again, words: [out, answer] }) => /^Egress/.test(out) && /^DNS/.test(answer) && again.startsWith(out + answer) && /^Checked/.test(again.slice((out + answer).length)))
-        && Object.values(dns).every((seen) => /^Egress via \S+? ?\p{RI}{2}\S+ · .*DNS.*Checked \d/u.test(seen.again) && !/undefined|null/.test(seen.again))
+        && Object.values(dns).every((seen) => /^Egress via \S+? ?🇱🇻198\.51\.100\.7 · Latvia \/ Riga.*DNS.*Checked \d/u.test(seen.again) && !/undefined|null/.test(seen.again))
         && /DNS via 🇺🇸192\.0\.2\.1🇳🇱198\.51\.100\.53 · Netherlands \/ Amsterdam, North HollandExample <DNS>Checked/u.test(dns.fine.again)
         && /DNS via 192\.168\.1\.4Cut off: LAN is blocked/.test(dns.blocked.again) && /192\.0\.2\.1No answer/.test(dns.failed.again)
         && /192\.0\.2\.1Resolver unknown/.test(dns.unknown.again) && /DNSnot checked yet/.test(dns.never.again), dns);
