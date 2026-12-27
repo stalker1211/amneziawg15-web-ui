@@ -410,6 +410,16 @@ class StateFileTests(unittest.TestCase):
         with self.assertLogs("services.amnezia_manager", "WARNING"):
             self.start(self.manager)
 
+    def test_what_a_kill_left_half_written_goes_at_the_next_start(self):
+        folder = Path(self.manager.config_dir)
+        for name in (".web_config-abc.tmp", ".web_activity-abc.tmp", ".web_state-abc.tmp", "mine.tmp", ".htpasswd"):
+            (folder / name).write_text("half", encoding="utf-8")
+        self.start(self.manager)
+        self.assertEqual(
+            {p.name for p in folder.iterdir()} & {".web_config-abc.tmp", ".web_activity-abc.tmp", ".web_state-abc.tmp"}, set()
+        )
+        self.assertTrue((folder / "mine.tmp").exists() and (folder / ".htpasswd").exists())
+
     def test_a_full_disk_at_the_stop_is_logged_and_keeps_the_file_before(self):
         self.tick(self.manager, time.time())
         path = self.stop(self.manager)

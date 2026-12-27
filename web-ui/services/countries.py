@@ -9,6 +9,8 @@ at a connect, for a session's `client.online` knows only the first address.
 
 from core.helpers import to_bool
 
+from services.activity import stamped_at
+
 # ISO 3166-1's two-letter codes, and XK (Kosovo), which GeoIP uses and ISO leaves out. The
 # page gets them as `#appConfig`'s `countries` and names them itself.
 COUNTRIES = tuple(
@@ -22,6 +24,7 @@ COUNTRIES = tuple(
     UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW
     """.split()  # noqa: SIM905 -- a table
 )
+_CODES = frozenset(COUNTRIES)
 
 
 def warning_of(client):
@@ -42,9 +45,10 @@ def check_warning(asked, kept):
         raise ValueError("countries must be a list of two-letter codes")
     clean = set()
     for code in codes:
-        clean.add(str(code).strip().upper())
-        if not clean <= set(COUNTRIES):
+        known = str(code).strip().upper()
+        if known not in _CODES:
             raise ValueError(f"Unknown country '{str(code)[:20]}': use a two-letter code such as DE")
+        clean.add(known)
     if on and not clean:
         raise ValueError("Pick at least one country")
     return {"on": on, "countries": sorted(clean)}
@@ -57,23 +61,34 @@ def _switches(changes):
 
 class CountryWatch:
     """The countries each client was warned of already: once for each, until the client is
-    seen in a listed one, or a phone abroad would send ten a day."""
+    back in a listed one, or a phone abroad would send ten a day.
 
-    def __init__(self):
-        self._warned = {}  # client id -> codes
+    Back is `stay` seconds with no other country in between. A leaked config in use beside its
+    owner's pulls the peer's endpoint back and forth every few seconds, and each time would
+    count as a return and a new warning, just when there is something to see."""
 
-    def warns(self, client_id, country, listed):
-        """Whether a client online from `country` is worth a warning now. None, or a code that
-        cannot be picked, is no answer: no warning, and no return either."""
-        if country not in COUNTRIES:
+    def __init__(self, stay):
+        self._stay = stay
+        self._warned = {}  # client id -> {"countries": codes, "home_at": in a listed one since, or None}
+
+    def warns(self, client_id, country, listed, at):
+        """Whether a client online from `country` at `at` is worth a warning now. None, or a code
+        that cannot be picked, is no answer: no warning, and no return either."""
+        if not isinstance(country, str) or country not in _CODES:
             return False
+        warned = self._warned.get(client_id)
         if country in listed:
-            self.forget(client_id)
+            if warned and warned["home_at"] is None:
+                warned["home_at"] = at
             return False
-        warned = self._warned.setdefault(client_id, set())
-        if country in warned:
+        if warned and warned["home_at"] is not None and at - warned["home_at"] >= self._stay:
+            warned = None
+        if warned is None:
+            warned = self._warned[client_id] = {"countries": set(), "home_at": None}
+        warned["home_at"] = None
+        if country in warned["countries"]:
             return False
-        warned.add(country)
+        warned["countries"].add(country)
         return True
 
     def forget(self, client_id):
@@ -87,8 +102,8 @@ class CountryWatch:
             client_id, country = item["client_id"], item["detail"].get("country")
             if client_id not in listed:
                 continue
-            returned = item["event"] == "client.online" and country in listed[client_id]
-            if returned or (item["event"] == "client.params" and _switches(item["detail"].get("changes"))):
+            home = item["event"] == "client.online" and country in listed[client_id]
+            if home or item["event"] == "client.country":
+                self.warns(client_id, country, listed[client_id], stamped_at(item))
+            elif item["event"] == "client.params" and _switches(item["detail"].get("changes")):
                 self.forget(client_id)
-            elif item["event"] == "client.country":
-                self.warns(client_id, country, listed[client_id])

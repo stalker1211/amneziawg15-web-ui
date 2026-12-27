@@ -128,6 +128,13 @@ class KeptActivityTests(unittest.TestCase):
         self.addCleanup(activity.close)
         return activity
 
+    @staticmethod
+    def odd(**change):
+        """A line that is JSON and no event: what it holds is used as a key, or counted with."""
+        event = {"seq": 2, "ts": "2026-10-02T18:52:52Z", "kind": "session", "event": "client.online", "server_id": "s",
+                 "server": "home", "client_id": "c", "client": "phone", "detail": {}}  # fmt: skip
+        return (json.dumps({**event, **change}) + "\n").encode()
+
     def kept(self):
         return [json.loads(line) for line in Path(self.path).read_text(encoding="utf-8").splitlines()]
 
@@ -164,7 +171,9 @@ class KeptActivityTests(unittest.TestCase):
         self.start().change("server.start")
         whole = Path(self.path).read_bytes()
         for tail in (b'{"seq": 2, "ts": "2026-10-0', b"\0" * 512, b"\xff\xfe not text", b"[1, 2]\n", b"{}\n", b"[" * 100_000,
-                     b'{"seq": "2", "ts": "2026-10-02T18:52:52Z", "kind": "change", "event": "x"}\n'):  # fmt: skip
+                     b'{"seq": "2", "ts": "2026-10-02T18:52:52Z", "kind": "change", "event": "x"}\n',
+                     *(self.odd(**{key: value}) for key in ("server_id", "server", "client_id", "client") for value in ([], {}, 0, False)),
+                     *(self.odd(seq=seq) for seq in (True, 0, -1, 10**30)), self.odd(kind=None), self.odd(event=[]), self.odd(ts=5)):  # fmt: skip
             with self.subTest(tail=tail[:30]):
                 Path(self.path).write_bytes(whole + tail)
                 activity = self.start()

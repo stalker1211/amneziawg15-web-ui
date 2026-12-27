@@ -40,7 +40,7 @@ from contextlib import contextmanager
 from typing import Any, ClassVar
 
 from core import nginx_conf
-from core.helpers import is_valid_ip, replace_file, sanitize_config_value, to_bool
+from core.helpers import is_valid_ip, remove_leftovers, replace_file, sanitize_config_value, to_bool
 from core.logging_setup import get_logger
 from core.settings import IP_CHECK_SECONDS
 
@@ -178,6 +178,7 @@ class AmneziaManager:
         self.config_dir = config_dir
         self.wireguard_config_dir = wireguard_config_dir or os.path.join(config_dir, "amneziawg")
         self.config_file = config_file or os.path.join(config_dir, "web_config.json")
+        remove_leftovers(config_dir)
 
         # Live updates for the page (core/events.py), published from plain threads.
         self.events = events
@@ -196,7 +197,7 @@ class AmneziaManager:
         # ever clear them on the page.
         self.sessions = Sessions(self.activity.open_sessions())
         # The countries each client was warned of (services/countries.py).
-        self.country_watch = CountryWatch()
+        self.country_watch = CountryWatch(self.ACTIVE_WITHIN_SECONDS)
         # One config on two devices: a silent counter for now (services/shared_config.py).
         self.shared_configs = SharedConfigs()
         self._watch_lock = threading.Lock()
@@ -2527,11 +2528,14 @@ PersistentKeepalive = 25
         for server in self.config["servers"]:
             for client in server.get("clients", []):
                 warning = warning_of(client)
+                if not warning["on"]:
+                    self.country_watch.forget(client.get("id"))  # a tick may have overlapped the switch-off
+                    continue
                 info, seconds = self._peer_telemetry(server, client)
-                if not warning["on"] or client.get("suspended") or not self.is_online(seconds):
+                if client.get("suspended") or not self.is_online(seconds):
                     continue
                 _, country = self.netinfo.lookup_geoip_cached(self.endpoint_ip(info.get("endpoint")))
-                if self.country_watch.warns(client.get("id"), country, warning["countries"]):
+                if self.country_watch.warns(client.get("id"), country, warning["countries"], self._telemetry["at"]):
                     detail = {"endpoint": info.get("endpoint"), "country": country}
                     self.activity.record("session", "client.country", server=server, client=client, detail=detail)
 
@@ -2627,10 +2631,17 @@ PersistentKeepalive = 25
         for client in server.get("clients", []):
             info, seconds = self._peer_telemetry(server, client)
             endpoint, seen_at, seen_seconds = info.get("endpoint"), info.get("handshake_at"), seconds
+            # Old config / Maybe blocked, or None (services/probe.py).
+            diagnosis = self.probe.diagnosis(client.get("id"))
             before = None if seen_at else self.last_seen.get(client.get("id"))
             if before:
-                endpoint, seen_at = before["endpoint"], before["at"]
+                # A device that tries in vain has an endpoint now, and no handshake.
+                endpoint, seen_at = endpoint or before["endpoint"], before["at"]
                 seen_seconds = max(0, int(self._telemetry["at"] - seen_at))
+                if diagnosis and not diagnosis["last_handshake"]:
+                    changed = diagnosis["params_changed_at"]
+                    changed = changed if changed and changed > seen_at else None
+                    diagnosis = {**diagnosis, "last_handshake": seen_at, "params_changed_at": changed}
             endpoint_ip = self.endpoint_ip(endpoint)
             geo_label, geo_country_code = self.netinfo.lookup_geoip_cached(endpoint_ip)
             received_bps, sent_bps = rates.get(client.get("id"), (0, 0))
@@ -2648,8 +2659,7 @@ PersistentKeepalive = 25
                 "active": self.is_online(seconds),
                 # None at the tick that first sees the client online: its session starts after.
                 "online_since": self.sessions.since(client.get("id")) if self.is_online(seconds) else None,
-                # Old config / Maybe blocked, or None (services/probe.py).
-                "diagnosis": self.probe.diagnosis(client.get("id")),
+                "diagnosis": diagnosis,
             }
         return traffic
 

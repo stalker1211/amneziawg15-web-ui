@@ -464,6 +464,7 @@ def redate(manager, online):
         for seq, (ago, item) in enumerate(sorted(dated.values(), key=lambda x: -x[0]), 1):
             activity._ring.append({**item, "seq": seq, "ts": utc_stamp(now - ago * 60)})
         activity._seq = len(activity._ring)
+        activity.since = activity._ring[0]["ts"]
     manager.sessions._clients = {
         client["id"]: {"rx": None, "tx": None, "session": {"since": now - online[client["name"]] * 60, "last_at": now,
                                                            "received": 0, "sent": 0} if client["name"] in online else None}

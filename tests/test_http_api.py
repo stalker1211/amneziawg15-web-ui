@@ -802,6 +802,23 @@ class KeptLastSeenTests(unittest.TestCase):
         self.tick(self.NOW + 607)
         self.assertEqual(self.seen(), (self.ENDPOINT, self.NOW - 10, 617))
 
+    def test_a_device_that_tries_in_vain_shows_where_it_tries_from(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.restart()
+        self.tick(self.NOW + 20, endpoint="203.0.113.5:9")  # its handshakes arrive, none completes
+        self.assertEqual(self.seen(), ("203.0.113.5:9", self.NOW - 10, 30))
+
+    def test_the_evidence_knows_the_kept_handshake(self):
+        self.tick(self.NOW, self.NOW - 10, self.ENDPOINT)
+        self.restart()
+        self.tick(self.NOW + 20)
+        for changed, says in ((self.NOW - 500, None), (self.NOW + 5, self.NOW + 5)):  # before it, after it
+            found = {"verdict": "maybe_blocked", "last_handshake": None, "params_changed_at": changed}
+            with mock.patch.object(self.manager.probe, "diagnosis", return_value=found):
+                shown = self.manager.get_traffic_for_server(self.server["id"])[self.phone["id"]]["diagnosis"]
+            self.assertEqual(shown, {**found, "last_handshake": self.NOW - 10, "params_changed_at": says})
+            self.assertIsNone(found["last_handshake"])  # the probe's own stays as it was
+
     def test_a_client_that_never_connected_has_none(self):
         self.tick(self.NOW)
         self.assertEqual(self.seen(), (None, None, None))

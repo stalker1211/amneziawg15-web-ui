@@ -517,8 +517,9 @@ curl -u admin:pass "http://localhost:8080/api/system/iptables-test?server_id=<se
 Server ids are 6 characters (e.g. `a1b2c3`); the interface is `wg-<id>`. To restore,
 put `/etc/amnezia` back and restart the container: the servers that were running come
 back up. The backup holds the settings, the Telegram bot's token among them, and the hashed
-sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP addresses;
-without them the panel starts with an empty Activity and empty graphs.
+sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP addresses, and the first the
+user names typed at failed sign-ins, where a password lands now and then; without them the panel
+starts with an empty Activity and empty graphs.
 
 ### It does not connect
 

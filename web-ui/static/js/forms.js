@@ -1113,12 +1113,16 @@ class FormUi {
     // --- a client's country warning (services/countries.py) --------------------------------
     // The switch, and while it is on the countries it may connect from. They save themselves,
     // apart from the form under them, and are drawn on their own from the last answer.
+    static countryWarning(client) {
+        return client.country_warning || { on: false, countries: [] }; // an older panel sends none
+    }
+
     /** @this {AmneziaApp} */
     countryRows(serverId, client) {
         const safe = (v) => this.escapeHtml(v ?? '');
         const S = window.ServerUi;
         const asked = this.countryAsked.get(client.id);
-        const stored = client.country_warning || { on: false, countries: [] }; // an older panel's answer has none
+        const stored = FormUi.countryWarning(client);
         const { countries } = stored;
         const on = asked ?? stored.on;
         const own = `data-server="${safe(serverId)}" data-client="${safe(client.id)}"`;
@@ -1159,7 +1163,7 @@ class FormUi {
         const on = el.checked;
         const client = this.findClient(serverId, clientId);
         if (!client) return;
-        if (on && !client.country_warning.countries.length) {
+        if (on && !FormUi.countryWarning(client).countries.length) {
             el.checked = false;
             this.openCountriesDialog(serverId, clientId);
             return;
@@ -1211,7 +1215,7 @@ class FormUi {
         if (!client) return;
         const safe = (v) => this.escapeHtml(v ?? '');
         const S = window.ServerUi;
-        const stored = client.country_warning;
+        const stored = FormUi.countryWarning(client);
         const seen = this.countriesSeen(serverId, clientId);
         // Any word's beginning, without its accents: "ger" is Germany, not Algeria; "turkiye" Türkiye.
         const plain = (text) => ` ${text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ').trimStart()}`;
@@ -1227,9 +1231,9 @@ class FormUi {
                     hint: 'Pick the countries it may connect from. Activity warns of any other, once until it is back.' })}
                 <div id="cw-list" class="pick-list" role="group" aria-label="Countries">
                     ${rows.map((r, i) => `<label class="pick-row${i && r.group !== rows[i - 1].group ? ' pick-next' : ''}" data-find="${safe(plain(r.name))}">
-                        <input type="checkbox" value="${r.code}" tabindex="${i ? -1 : 0}" ${r.group === 0 ? 'checked' : ''}>
+                        <input type="checkbox" value="${safe(r.code)}" tabindex="${i ? -1 : 0}" ${r.group === 0 ? 'checked' : ''}>
                         <span class="flex-1 min-w-0 truncate">${S.flagHtml(r.code)}${safe(r.name)}</span>
-                        ${seen.has(r.code) ? `<span class="flex-none text-xs text-gray-600 dark:text-[#98a6ba]">seen ${S.stamp(seen.get(r.code) / 1000).split(' ').slice(0, 2).join(' ')}</span>` : ''}
+                        ${seen.has(r.code) ? `<span class="flex-none text-xs text-gray-600 dark:text-[#98a6ba]">seen ${safe(S.stamp(seen.get(r.code) / 1000).split(' ').slice(0, 2).join(' '))}</span>` : ''}
                     </label>`).join('')}
                     <p id="cw-none" class="px-2.5 py-2 text-xs text-gray-600 dark:text-[#98a6ba]" hidden>No such country.</p>
                 </div>

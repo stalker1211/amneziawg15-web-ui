@@ -80,9 +80,10 @@ def parse_event(line):
         stamped_at(item)
     except (ValueError, KeyError, TypeError, RecursionError):
         return None
-    texts = (item["kind"], item["event"], *(item[key] or "" for key in ("server_id", "server", "client_id", "client")))
-    whole = type(item["seq"]) is int and isinstance(item["detail"], dict) and all(isinstance(text, str) for text in texts)
-    return item if whole else None
+    names = [item[key] for key in ("server_id", "server", "client_id", "client") if item[key] is not None]
+    whole = isinstance(item["detail"], dict) and all(isinstance(text, str) for text in (item["kind"], item["event"], *names))
+    # The page counts with seq: past 2^53 one more is the same number to it.
+    return item if whole and type(item["seq"]) is int and 0 < item["seq"] < 2**53 else None
 
 
 def field_changes(old, new, fields=None, values: frozenset[str] | None = VALUE_FIELDS):

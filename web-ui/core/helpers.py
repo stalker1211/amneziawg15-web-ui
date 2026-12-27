@@ -1,5 +1,7 @@
 """Shared utility helpers for configuration, files, validation and outbound HTTPS."""
 
+import contextlib
+import glob
 import http.client
 import ipaddress
 import json
@@ -33,6 +35,14 @@ def replace_file(path, data):
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
+
+
+def remove_leftovers(directory):
+    """The temp files of replace_file that a kill in the middle of a write left there: they
+    hold keys and addresses, and nobody would ever look for them."""
+    for path in glob.glob(os.path.join(glob.escape(directory), ".web_*-*.tmp")):
+        with contextlib.suppress(OSError):
+            os.unlink(path)
 
 
 def to_bool(value, default=False):

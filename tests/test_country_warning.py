@@ -5,6 +5,7 @@ another one. Each tick is an `awg show all dump` through the manager's own read 
 """
 
 import json
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -49,14 +50,15 @@ class _Base(unittest.TestCase):
         self.assertEqual(response.status_code, status, response.get_json())
         return response.get_json()
 
-    def tick(self, ip, online=True):
+    def tick(self, ip, online=True, after=60):
         """A tick, a minute later, with the phone at `ip`: the countries it warned of."""
-        self.now += 60
+        self.now += after
         iface, before = self.server["interface"], self.warned()
         handshake = self.now - (5 if online else 900)
         peer = peer_line(iface, self.phone["client_public_key"], endpoint=f"{ip}:4242", handshake=handshake)
         self.manager.run_command = lambda args: f"{interface_line(iface)}\n{peer}"
-        with mock.patch("services.amnezia_manager.time.time", return_value=self.now):
+        with mock.patch("services.amnezia_manager.time.time", return_value=self.now), \
+             mock.patch.object(self.manager.activity, "_clock", return_value=self.now):  # fmt: skip
             self.manager.read_telemetry()
             self.assertTrue(self.manager.record_tick())
         return self.warned()[len(before) :]
@@ -87,7 +89,15 @@ class RuleTests(_Base):
         # A change of address within a session counts: client.online knows only its first.
         self.assertEqual([self.tick(ip) for ip in (HOME, FRANCE, FRANCE, POLAND, FRANCE, POLAND)],
                          [[], ["FR"], [], ["PL"], [], []])  # fmt: skip
-        self.assertEqual([self.tick(ip) for ip in (HOME2, FRANCE)], [[], ["FR"]])
+        self.assertEqual([self.tick(HOME2), self.tick(HOME, after=300), self.tick(FRANCE)], [[], [], ["FR"]])
+        # Nor need it be seen all that time: it slept at home, and went abroad.
+        self.assertEqual([self.tick(HOME2), self.tick(FRANCE, after=5 * 3600)], [[], ["FR"]])
+
+    def test_two_devices_on_one_config_warn_once(self):
+        # A leaked config in use beside its owner's: the peer's endpoint goes back and forth.
+        seen = [country for _ in range(100) for ip in (HOME, FRANCE) for country in self.tick(ip, after=7)]
+        self.assertEqual(seen, ["FR"])
+        self.assertEqual([self.tick(HOME), self.tick(HOME, after=300), self.tick(FRANCE)], [[], [], ["FR"]])
 
     def test_offline_and_online_again_is_no_return(self):
         self.assertEqual(self.tick(FRANCE), ["FR"])
@@ -120,12 +130,19 @@ class RuleTests(_Base):
         self.save(on=True)
         self.assertEqual(self.tick(FRANCE), ["FR"])
 
+    def test_a_tick_that_overlapped_the_switch_off_is_undone(self):
+        self.save(on=False)
+        self.manager.country_watch.warns(self.phone["id"], "FR", ["NL"], T0)  # it had read the old setting
+        self.tick(FRANCE)
+        self.save(on=True)
+        self.assertEqual(self.tick(FRANCE), ["FR"])
+
     def test_another_list_repeats_nothing(self):
         self.assertEqual(self.tick(FRANCE), ["FR"])
         self.save(on=True, countries=["NL"])
         self.assertEqual([self.tick(ip) for ip in (FRANCE, HOME2)], [[], ["DE"]])
         self.save(on=True, countries=["NL", "FR"])  # it is all right, after all
-        self.assertEqual([self.tick(ip) for ip in (FRANCE, HOME2)], [[], ["DE"]])
+        self.assertEqual([self.tick(FRANCE), self.tick(HOME2, after=300)], [[], ["DE"]])
 
     def test_a_restart_repeats_nothing(self):
         self.assertEqual([self.tick(ip) for ip in (HOME, FRANCE, POLAND)], [[], ["FR"], ["PL"]])
@@ -135,7 +152,14 @@ class RuleTests(_Base):
         self.tick(HOME, online=False)
         self.tick(HOME)
         self.restart()
-        self.assertEqual(self.tick(FRANCE), ["FR"])
+        self.assertEqual(self.tick(FRANCE, after=300), ["FR"])
+
+    def test_a_restart_among_two_devices_repeats_nothing(self):
+        self.assertEqual([self.tick(ip, after=7) for ip in (HOME, FRANCE)], [[], ["FR"]])
+        self.tick(HOME, online=False)
+        self.tick(HOME)
+        self.restart()
+        self.assertEqual(self.tick(FRANCE), [])
 
     def test_a_restart_remembers_that_it_was_switched_off_and_on(self):
         self.assertEqual(self.tick(FRANCE), ["FR"])
@@ -212,6 +236,14 @@ class SaveTests(_Base):
         self.assertEqual(self.errors(on=True, countries=[5])[0][:15], "Unknown country")
         self.assertIsNone(self.stored()["countries"] or None)
         self.assertEqual(self.errors(on=True, countries=["NL"]), [])
+
+    def test_a_long_list_of_doubles_takes_no_time(self):
+        from services.countries import check_warning
+
+        start = time.process_time()
+        kept = check_warning({"on": True, "countries": ["NL"] * 1_000_000}, {"on": False, "countries": []})
+        self.assertEqual(kept, {"on": True, "countries": ["NL"]})
+        self.assertLess(time.process_time() - start, 1)
 
     def test_a_dry_run_saves_nothing(self):
         body = {

@@ -686,7 +686,8 @@ class ModalUi {
         Object.assign(tip.style, { left: `${Math.max(0, Math.min(tipLeft, block.clientWidth - tipW))}px`, top: '6px' });
     }
 
-        // What the panel recorded (GET /api/activity; DEVELOPMENT.md §3, Activity events), newest first, filtered here by kind and server: from the
+    // What the panel recorded (GET /api/activity; DEVELOPMENT.md §3, Activity events),
+    // newest first, filtered here by kind and server: from the
     // header for all of it, from a server's card for that server. While open, each SSE
     // `activity` event is prepended (receiveActivity), and a stream that (re)opens loads
     // it again (loadActivity): events it missed meanwhile.
@@ -806,7 +807,7 @@ class ModalUi {
         }
         const since = document.getElementById('activitySince');
         if (since) {
-                        since.textContent = `${view.since ? `Kept since ${window.ServerUi.stamp(Date.parse(view.since) / 1000)}: the` : 'The'} newest 1000 events. `
+            since.textContent = `${view.since ? `Kept since ${window.ServerUi.stamp(Date.parse(view.since) / 1000)}: the` : 'The'} newest 1000 events. `
                 + 'Each is also a line in docker logs.';
         }
 

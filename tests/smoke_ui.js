@@ -1158,7 +1158,7 @@ function check(label, condition, detail) {
     check('a client not seen since the server started: its last place and time, and offline however young',
         keptSeen.skipped || (/203\.0\.113\.88/.test(keptSeen.place) && /Berlin/.test(keptSeen.place) && /^9 h \d+ min ago$/.test(keptSeen.seen)
             && keptSeen.dot === 'Offline' && !keptSeen.online && keptSeen.level === 'old' && !keptSeen.spark
-            && /From before the server started: offline/.test(keptSeen.tip)), keptSeen);
+            && /Offline: the server has no session of it/.test(keptSeen.tip)), keptSeen);
 
     {
         // A finger, on a page of its own at an iPad's size: a name, a verdict's pill and a card's
@@ -2667,6 +2667,17 @@ function check(label, condition, detail) {
         await wait(100);
         amneziaApp.postJson = post;
         out.refused = el('d-country').checked && !el('d-country').disabled && /Could not switch the country warning/.test(el('toasts').textContent);
+        // An older panel's answer (a rollback under an open page) has no such field.
+        const own = amneziaApp.findClient(server.id, client.id);
+        const { country_warning: kept } = own;
+        delete own.country_warning;
+        amneziaApp.paintCountries();
+        out.older = !el('d-country').checked;
+        el('d-country').click();
+        out.older = out.older && !!el('cw-list');
+        window.Ui.closeDialog();
+        own.country_warning = kept;
+        amneziaApp.paintCountries();
         // Without GeoIP nothing can warn, and the row says so.
         const says = () => /GeoIP is off/.test(el('d-countries').textContent);
         const before = says();
