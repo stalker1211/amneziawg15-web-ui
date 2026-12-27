@@ -41,6 +41,9 @@
    a global `npm i -g puppeteer`).
 9. With --scan, `publish_dockerhub.sh --scan`.
 
+No panel here asks ipapi.co: its name leads back to the container (NO_GEOIP), so each lookup
+fails at once. A run made dozens, and the service refuses an address that asks too often.
+
 It reports and never publishes. It stops unless Docker is a local socket (whichever
 of the context and DOCKER_HOST wins): the checks reach the container on 127.0.0.1 and
 mount files from this tree.
@@ -69,6 +72,7 @@ IMAGE, NAME, CLIENT, PORT = "amneziawg-web-ui:check", "awg-release-check", "awg-
 MONITOR, MONITOR_PORT = "awg-release-monitor", 18100  # the monitor sign-in's container and volume
 HOST = "awg.check"  # the panel's alias on its network: what client configs dial
 BASE = f"http://127.0.0.1:{PORT}"
+NO_GEOIP = ("--add-host", "ipapi.co:127.0.0.1")
 failures = []
 
 
@@ -468,13 +472,15 @@ def main():
     print("3. Boot without a bind mount; the sign-in", flush=True)
     cleanup()
     sh("docker", "network", "create", NAME)
-    tun = ["--network", NAME, "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun"]
+    tun = ["--network", NAME, "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun", *NO_GEOIP]
     sh("docker", "run", "-d", "--name", NAME, *tun, "--network-alias", HOST, "-p", f"127.0.0.1:{PORT}:80", IMAGE)
     try:
         if not check("the page answers", wait(lambda: http("GET", "/")[0] == 200)):
             sys.exit(f"\nStopped: nothing answers on {BASE} (docker logs {NAME})")
         check("/ with the password 200, without 401, a wrong one 401",
               [http("GET", "/", password=p)[0] for p in ("changeme", None, "wrong")] == [200, 401, 401])  # fmt: skip
+        host = in_container("getent", "hosts", "ipapi.co").stdout.split()[:1]
+        check("ipapi.co is not asked: its name leads to the container", host == ["127.0.0.1"], host)
         page = http("GET", "/")[1]
         scripts = re.findall(r'src="(/static/[^"?]+)', page)
         check(f"{len(scripts)} scripts load", scripts and all(http("GET", s)[0] == 200 for s in scripts))
