@@ -97,7 +97,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(values["trusted_proxies"], "192.168.1.10, 10.0.0.0/8, fd00::1")
         self.assertEqual(settings.check({"trusted_proxies": ""}), ({"trusted_proxies": ""}, []))  # trusts none
-        for bad in ("192.168.1.300", "caddy", "0.0.0.0/0", "::/0"):
+        for bad in ("192.168.1.300", "caddy", "0.0.0.0/0", "::/0", "fe80::1%eth0"):
             _, errors = settings.check({"trusted_proxies": bad})
             self.assertEqual(len(errors), 1, bad)
         pinned = Settings({"TRUSTED_PROXIES": "192.168.1.10"})
@@ -363,6 +363,28 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(result, {"restarted": ["x"], "failed": []})
         stop.assert_called_once_with(server["id"], keep_status=True)
         start.assert_called_once_with(server["id"])
+
+    def test_a_sign_in_nginx_cannot_match_is_refused(self):
+        # Each locked everybody out (tried on nginx): # begins a comment, musl's crypt takes 256 bytes.
+        def errors(**access):
+            return self.http.post("/api/validate", json={"access": access}).get_json()["errors"]
+
+        for bad in ({"user": "#bob"}, {"password": "a" * 257}, {"password": "я" * 129}, {"user": 5}, {"password": ["x" * 9]}):
+            self.assertEqual(len(errors(**bad)), 1, bad)
+            self.post({"access": {"current_password": "changeme", **bad}}, 400)
+        self.assertEqual(errors(user="bob#", password="a" * 256), [])
+        self.post({"access": {"current_password": 5, "password": "n3w-secret"}}, 400)
+        self.assertEqual(self.http.post("/api/validate", json={"settings": 5, "access": {}}).status_code, 200)
+        self.assertTrue(self.access.verify("changeme"))
+
+    def test_nginx_settings_that_cannot_be_written_are_logged(self):
+        # They are saved; it stopped the save half way, and a boot altogether.
+        self.manager.nginx_include_path = os.path.join(tempfile.mkdtemp(), "a-file", "settings.conf")
+        Path(self.manager.nginx_include_path).parent.write_text("", encoding="utf-8")
+        with self.assertLogs("services.amnezia_manager", "ERROR") as logs:
+            self.post({"settings": {"trusted_proxies": "192.168.1.10"}})
+        self.assertIn("so nginx keeps its settings", logs.output[0])
+        self.assertEqual(self.stored()["trusted_proxies"], "192.168.1.10")
 
     def test_a_password_change_with_a_wrong_current_password_applies_nothing(self):
         body = {"access": {"current_password": "wrong", "password": "n3w-secret"}, "settings": {"awg_log_level": "debug"}}

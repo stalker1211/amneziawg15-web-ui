@@ -84,6 +84,12 @@ class NginxAuthConfigTests(unittest.TestCase):
         # The upgrade headers went with /socket.io/ (2.5).
         self.assertNotRegex(_nginx_text(), r"(?i)upgrade")
 
+    def test_a_missing_static_file_is_not_logged(self):
+        # /static/ asks for no password, and the line held the path as decoded: a %0A in it began
+        # a line of the visitor's own, a failed sign-in to services/authlog.py (tried on nginx).
+        self.assertNotIn("auth_basic", self.locations["/static/"])
+        self.assertIn("log_not_found off;", self.locations["/static/"])
+
     def test_status_is_localhost_only(self):
         body = self.locations["/status"]
         self.assertIn("allow 127.0.0.1;", body)

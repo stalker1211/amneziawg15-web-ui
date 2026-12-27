@@ -104,6 +104,18 @@ class LegacyConfigMigrationTests(unittest.TestCase):
         text = self.manager.generate_wireguard_client_config(self.server, self.client, include_comments=True)
         self.assertEqual(normalize_conf(text), read_golden("client-awg15.conf"))
 
+    def test_a_server_without_obfuscation_writes_no_headers(self):
+        # Until 1.6 it could be off. H1 = 0 is one the daemon refuses ("Invalid argument"), so no
+        # device could load the config; left out, they are WireGuard's own 1 to 4 on both ends.
+        self.server["transport_params"] = {}
+        client = self.server["clients"][0]
+        for text in (
+            self.manager._build_server_config_content(self.server),
+            self.manager.generate_wireguard_client_config(self.server, client, include_comments=False),
+        ):
+            self.assertNotRegex(text, r"(?m)^[SH]\d = ")
+        self.assertIn("Jc = ", text)
+
     def test_legacy_obfuscation_dicts_are_not_kept(self):
         self.manager.save_config()
         self.assertNotIn("obfuscation", Path(self.config_file).read_text(encoding="utf-8"))

@@ -111,9 +111,30 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("gone", self.history._servers)
         self.assertEqual(self.history._servers["s"].counters, {})
 
-    def test_a_clock_going_back_records_nothing(self):
+    def test_a_clock_set_back_goes_on_without_a_pause_or_a_spike(self):
+        # It waited for the clock to catch up, then divided the pause's bytes by one tick.
+        for n in range(20):
+            self.tick(T0 + 7 * n, a=("o", 7 * MB * n, 0))
+        for n in range(20, 40):
+            at = T0 + 7 * n - 100
+            self.tick(at, a=("o", 7 * MB * n, 0))
+            self.assertEqual(self.history.rates("s")["a"], (8 * MB, 0))
+        times = [tick[0] for tick in self.history._servers["s"].ticks]
+        self.assertEqual(times, sorted(set(times)))
+        minutes = [minute[0] for minute in self.history._servers["s"].minutes]
+        self.assertEqual(minutes, sorted(set(minutes)))
+        rates = [rate for rate in self.history.series("s", "24h", ["a"])["clients"]["a"]["received_bps"] if rate]
+        self.assertLessEqual(max(rates), 8 * MB)
+
+    def test_a_clock_set_back_before_everything_starts_over(self):
         self.tick(T0, a=("o", 0, 0))
-        self.history.record(T0 - 5, {"s": {"a": ("o", MB, 0)}})
+        self.tick(T0 - 9000, a=("o", MB, 0))
+        self.assertEqual([tick[0] for tick in self.history._servers["s"].ticks], [T0 - 9000])
+        self.assertEqual(self.history.since, T0 - 9000)
+
+    def test_the_same_reading_twice_counts_once(self):
+        for _ in range(2):
+            self.tick(T0, a=("o", 0, 0))
         self.assertEqual(len(self.history._servers["s"].ticks), 1)
 
     def test_minute_sums_at_their_boundaries(self):

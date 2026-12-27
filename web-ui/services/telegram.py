@@ -332,7 +332,7 @@ class Telegram:
             self._last_sent, self._last_error, self._last_error_at = int(self._clock()), None, None
             self._stopped = False
             return
-        if self._last_error is None:
+        if self._last_error is None or (error.permanent and not self._stopped):
             logger.warning(
                 "Telegram did not take a message: %s%s",
                 error,

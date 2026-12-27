@@ -6,6 +6,7 @@ import http.client
 import ipaddress
 import json
 import os
+import socket
 import ssl
 import tempfile
 from typing import NamedTuple
@@ -13,15 +14,17 @@ from urllib.parse import urlparse
 
 
 def sanitize_config_value(value):
-    """Make sure config values are single-line to keep config format intact."""
-    return str(value).replace("\r", " ").replace("\n", " ").strip()
+    """Make sure config values are single-line to keep config format intact, and text that
+    a file can hold: half an emoji (a lone surrogate, which JSON lets through) is dropped."""
+    text = str(value).encode("utf-8", "ignore").decode("utf-8")
+    return text.replace("\r", " ").replace("\n", " ").strip()
 
 
 def replace_file(path, data):
     """Write `data` (text or bytes) as the file `path`, whole or not at all: a temp file
     beside it, synced, then renamed over it. 0600 from the start, for the keys in
-    web_config.json and the addresses in the two files beside it. Raises OSError, and
-    then the old file is as it was."""
+    web_config.json and the servers' .conf, and the addresses in the two files beside it.
+    Raises OSError, and then the old file is as it was."""
     directory, name = os.path.split(path)
     os.makedirs(directory or ".", exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.splitext(name)[0]}-", suffix=".tmp", dir=directory or ".")
@@ -37,10 +40,11 @@ def replace_file(path, data):
         raise
 
 
-def remove_leftovers(directory):
-    """The temp files of replace_file that a kill in the middle of a write left there: they
-    hold keys and addresses, and nobody would ever look for them."""
-    for path in glob.glob(os.path.join(glob.escape(directory), ".web_*-*.tmp")):
+def remove_leftovers(directory, name):
+    """The temp files of replace_file that a kill in the middle of a write left there, for the
+    files named like `name` (a glob, without the suffix): they hold keys and addresses, and
+    nobody would ever look for them."""
+    for path in glob.glob(os.path.join(glob.escape(directory), f".{name}-*.tmp")):
         with contextlib.suppress(OSError):
             os.unlink(path)
 
@@ -115,6 +119,19 @@ def https_post(url, payload, timeout, max_bytes=MAX_BODY_BYTES):
     return _https("POST", url, timeout, headers={"Content-Type": "application/json"}, body=body, max_bytes=max_bytes)
 
 
+def _connect_ipv4(address, timeout, source_address):
+    """socket.create_connection over IPv4 alone, for a connection from an IPv4 address: it
+    names only the last address's error, and an IPv6 one's ("Name has no usable address") would
+    hide why the IPv4 ones failed."""
+    (host, port), error = address, None
+    for *_, target in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
+        try:
+            return socket.create_connection((str(target[0]), port), timeout, source_address)
+        except OSError as e:
+            error = e
+    raise error or OSError("no IPv4 address")
+
+
 def _https(method, url, timeout, *, source_ip=None, headers=None, body=None, max_bytes=MAX_BODY_BYTES):
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
@@ -127,6 +144,9 @@ def _https(method, url, timeout, *, source_ip=None, headers=None, body=None, max
         source_address=(source_ip, 0) if source_ip else None,
         context=ssl.create_default_context(),
     )
+    if source_ip:
+        # http.client's own hook for it.
+        connection._create_connection = _connect_ipv4  # pyright: ignore[reportAttributeAccessIssue]
     try:
         connection.request(method, path, body=body, headers={"User-Agent": USER_AGENT, **(headers or {})})
         response = connection.getresponse()

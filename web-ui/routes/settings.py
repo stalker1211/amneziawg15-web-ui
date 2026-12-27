@@ -37,6 +37,12 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
     def invalid_input(error):
         return jsonify({"error": str(error)}), 400
 
+    @settings_bp.errorhandler(OSError)
+    def cannot_write(error):
+        # A full volume, as a rule. By its reason alone: str(error) may name more.
+        logger.exception("Unhandled error in %s %s", request.method, request.path)
+        return jsonify({"error": error.strerror or type(error).__name__}), 500
+
     def first_line(argv):
         output = amnezia_manager.run_command(argv) or ""
         return output.splitlines()[0].strip() if output.strip() else None
@@ -97,9 +103,17 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
             # Whether the name changed, never what to: the user name is half the credential.
             amnezia_manager.activity.record("change", "access.change", detail={"user_changed": access.user() != old_user})
 
+        stored = amnezia_manager.config.setdefault("settings", {})
         old_values = dict(settings.values)
-        changed = settings.update(amnezia_manager.config.setdefault("settings", {}), changes)
+        before = dict(stored), old_values, dict(settings.sources)
+        changed = settings.update(stored, changes)
         if changed:
+            # Before anything follows them: settings that cannot be saved are refused.
+            try:
+                amnezia_manager.save_config()
+            except Exception:
+                amnezia_manager.config["settings"], settings.values, settings.sources = before
+                raise
             # Each setting's old and new value, but the provider URL and the token only by name.
             shown = frozenset(FIELDS) - NOT_LOGGED - SECRET
             changes = field_changes(old_values, settings.values, fields=changed, values=shown)
@@ -107,7 +121,6 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
             amnezia_manager.apply_settings()
             if "log_level" in changed:
                 logging.getLogger().setLevel(settings.values["log_level"])
-            amnezia_manager.save_config()
             logger.info("Settings changed: %s", ", ".join(changed))
 
         # amneziawg-go reads its level once at start: running servers keep theirs until

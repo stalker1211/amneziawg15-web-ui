@@ -7,6 +7,8 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
+New: [alerts in a Telegram chat](#-telegram), and a [warning](#country-warning) when a client connects from a country you did not pick.
+
 Current version: **2.14.7**
 
 <picture>

@@ -211,7 +211,8 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             settings = amnezia_manager.settings
             if settings is None:
                 abort(400, description="This panel has no settings")
-            values, errors = settings.check(data.get("settings") or {})
+            changes = data.get("settings")
+            values, errors = settings.check(changes if isinstance(changes, dict) else {})
             access = data.get("access")
             credential = access if isinstance(access, dict) else {}
             errors += Access.check_new(credential.get("user"), credential.get("password"))
@@ -348,15 +349,17 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
 
     @server_bp.route("/api/servers/<server_id>/start", methods=["POST"])
     def start_server(server_id):
+        server = server_or_404(server_id)
         if amnezia_manager.start_server(server_id):
             return jsonify({"status": "started"})
-        return jsonify({"error": "Server not found or failed to start"}), 404
+        return jsonify({"error": f"{server['name']} did not start: see the panel's log"}), 500
 
     @server_bp.route("/api/servers/<server_id>/stop", methods=["POST"])
     def stop_server(server_id):
+        server = server_or_404(server_id)
         if amnezia_manager.stop_server(server_id):
             return jsonify({"status": "stopped"})
-        return jsonify({"error": "Server not found or failed to stop"}), 404
+        return jsonify({"error": f"{server['name']} did not stop: see the panel's log"}), 500
 
     @server_bp.route("/api/servers/<server_id>/rename", methods=["POST"])
     def rename_server(server_id):
@@ -449,11 +452,13 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             "Block LAN": server.get("block_lan_cidrs", amnezia_manager.default_block_lan_cidrs),
             "Connection analyzer": bool(server.get("connection_analyzer")),
         }
-        server["enable_nat"] = to_bool(data.get("enable_nat"), old["NAT"])
-        server["block_lan_cidrs"] = to_bool(data.get("block_lan_cidrs"), old["Block LAN"])
-        # Panel-only (services/probe.py): no iptables, no restart, not in any .conf.
-        server["connection_analyzer"] = to_bool(data.get("connection_analyzer"), old["Connection analyzer"])
-        amnezia_manager.save_config()
+        fields = {
+            "enable_nat": to_bool(data.get("enable_nat"), old["NAT"]),
+            "block_lan_cidrs": to_bool(data.get("block_lan_cidrs"), old["Block LAN"]),
+            # Panel-only (services/probe.py): no iptables, no restart, not in any .conf.
+            "connection_analyzer": to_bool(data.get("connection_analyzer"), old["Connection analyzer"]),
+        }
+        amnezia_manager.set_and_save(server, fields)
         new = {
             "NAT": server["enable_nat"],
             "Block LAN": server["block_lan_cidrs"],

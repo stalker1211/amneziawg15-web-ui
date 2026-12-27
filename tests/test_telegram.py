@@ -290,6 +290,16 @@ class FailureTests(_Api):
         self.assertNotIn(TOKEN, "".join(logs.output))
         self.assertEqual((bot.status()["last_error"], bot.status()["waiting"]), (None, 0))
 
+    def test_a_refusal_after_an_outage_is_said_too(self):
+        # One line a streak: the first said only "cannot be reached", and that it stopped, nobody.
+        self.answers = [OSError("down"), refusal(403, "Forbidden: bot was blocked by the user")]
+        bot = Harness()
+        bot.offer(an_event())
+        with self.assertLogs("services.telegram", "WARNING") as logs:
+            bot.run()
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn("nothing more is sent until", logs.output[1])
+
     def test_a_429_waits_as_long_as_it_says(self):
         self.answers = [refusal(429, "Too Many Requests: retry after 17", retry_after=17), OK]
         bot = Harness()

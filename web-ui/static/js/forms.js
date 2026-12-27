@@ -728,7 +728,11 @@ class FormUi {
                     };
                     const server = await this.postJson('/api/servers', payload);
                     window.Ui.closeDrawer();
-                    this.showTempMessage(`${server.name} created${payload.auto_start ? ' and started' : ''}`, 'success');
+                    if (payload.auto_start && server.status !== 'running') {
+                        this.showTempMessage(`${server.name} was created but did not start: see the panel's log`, 'error');
+                    } else {
+                        this.showTempMessage(`${server.name} created${payload.auto_start ? ' and started' : ''}`, 'success');
+                    }
                     this.loadServers();
                 },
             },
@@ -882,10 +886,15 @@ class FormUi {
                 };
                 const transport = this.collectTransportForm();
                 let restarted = false;
+                let down = false;
                 try {
                     if (changed.includes('s-endpoint_host')) await send('endpoint-host', { endpoint_host: values.get('s-endpoint_host') }, ['s-endpoint_host']);
                     if (changed.includes('s-dns')) await send('dns', { dns: values.get('s-dns') }, ['s-dns']);
-                    if (changed.some(isTransport)) restarted = !!(await send('transport-params', transport, changed.filter(isTransport))).restarted;
+                    if (changed.some(isTransport)) {
+                        const answer = await send('transport-params', transport, changed.filter(isTransport));
+                        restarted = !!answer.restarted;
+                        down = !!answer.was_running && !restarted;
+                    }
                 } catch (error) {
                     if (some) this.loadServers();
                     throw error;
@@ -893,6 +902,10 @@ class FormUi {
                 window.Ui.closeDrawer();
                 await this.loadServers();
                 const fresh = (this.lastServers || []).find((s) => s.id === info.id);
+                if (down) {
+                    this.showTempMessage(`${info.name} saved, but it did not restart: see the panel's log`, 'error');
+                    return;
+                }
                 const stale = (fresh?.clients || []).filter((c) => c.config_outdated).length;
                 this.showTempMessage(`${info.name} saved${restarted ? ' and restarted' : ''}. ${stale
                     ? `${stale} client config${stale === 1 ? '' : 's'} to re-import.`

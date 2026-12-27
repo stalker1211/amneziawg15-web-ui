@@ -65,6 +65,8 @@ def _proxies(raw):
         if not item:
             continue
         try:
+            if "%" in item:  # a scope id: any text, which nginx may refuse at its next start
+                raise ValueError("a scope id")
             network = ipaddress.ip_network(item, strict=False)
         except ValueError:
             raise ValueError(f"Trusted proxies: '{item}' is not an IP address or CIDR") from None
@@ -304,6 +306,7 @@ class Access:
     DEFAULT_USER = "admin"
     DEFAULT_PASSWORD = "changeme"
     MONITOR_USER = "monitor"
+    MAX_PASSWORD_BYTES = 256
 
     def __init__(self, htpasswd_path, environ=None):
         self.path = htpasswd_path
@@ -391,18 +394,25 @@ class Access:
         """Whether `password` is the stored one: the main sign-in's, or the one in `path`."""
         _user, stored = self._entry(path)
         parts = stored.split("$")
-        if len(parts) < 4 or parts[1] != "6":
+        if len(parts) < 4 or parts[1] != "6" or not isinstance(password, str):
             return False
         return hmac.compare_digest(self.hash_password(password, salt=parts[2]), stored)
 
     @staticmethod
     def check_new(user, password):
-        """Errors in a proposed user name or password (they go into a colon-separated file)."""
+        """Errors in a proposed user name or password: they go into a colon-separated file,
+        where nginx takes a line that starts with # for a comment. Its crypt (musl's) takes no
+        password over MAX_PASSWORD_BYTES, so a longer one would let nobody in."""
         errors = []
-        if user is not None and (not user or ":" in user or any(c.isspace() for c in user)):
-            errors.append("The user name must be non-empty, without spaces or ':'")
-        if password is not None and (len(password) < 8 or "\n" in password or "\r" in password):
-            errors.append("The new password must be at least 8 characters, on one line")
+        if user is not None and (
+            not isinstance(user, str) or not user or ":" in user or user[0] == "#" or any(c.isspace() for c in user)
+        ):
+            errors.append("The user name must be non-empty, without spaces or ':', and not start with '#'")
+        if password is not None:
+            if not isinstance(password, str) or len(password) < 8 or "\n" in password or "\r" in password:
+                errors.append("The new password must be at least 8 characters, on one line")
+            elif len(password.encode("utf-8", "replace")) > Access.MAX_PASSWORD_BYTES:
+                errors.append(f"The new password must be at most {Access.MAX_PASSWORD_BYTES} bytes")
         return errors
 
     def change(self, current_password, user=None, password=None):

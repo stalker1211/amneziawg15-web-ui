@@ -573,8 +573,8 @@ def _host(url):
 
 
 def _is_public(ip):
-    """Whether GeoIP can place `ip`: an address that is not private, loopback,
-    link-local, multicast, reserved or unspecified. Nor one with a scope id ("%eth0"): it may
+    """Whether GeoIP can place `ip`: an address that is not private, carrier-grade NAT's
+    (100.64.0.0/10, Tailscale's too), loopback, link-local, multicast, reserved or unspecified. Nor one with a scope id ("%eth0"): it may
     be any text, and http.client's error for a bad one quotes the URL, provider's path and all."""
     try:
         addr = ipaddress.ip_address(str(ip).strip())
@@ -582,7 +582,7 @@ def _is_public(ip):
         return False
     if getattr(addr, "scope_id", None) is not None:
         return False
-    return not (
+    return addr.is_global and not (
         addr.is_private
         or addr.is_loopback
         or addr.is_link_local

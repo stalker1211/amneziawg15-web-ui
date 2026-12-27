@@ -143,8 +143,10 @@ class NewKeysTests(unittest.TestCase):
                 self.assertNotIn("client.keys", [e["event"] for e in self.manager.activity.payload()["events"]])
 
     def test_a_conf_that_cannot_be_put_back_is_logged(self):
+        full = OSError(28, "No space left on device")
         with (
-            mock.patch.object(self.manager, "write_server_conf", side_effect=OSError(28, "No space left on device")),
+            mock.patch.object(self.manager, "write_server_conf", side_effect=["written", full]),
+            mock.patch.object(self.manager, "save_config", side_effect=full),
             self.assertLogs("services.amnezia_manager", "ERROR") as logs,
             self.assertLogs("routes.servers", "ERROR"),
         ):

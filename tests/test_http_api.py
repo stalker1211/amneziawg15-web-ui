@@ -1018,14 +1018,30 @@ class ServerRouteTests(_RealSystemApp):
         self.assertEqual(self.client.post(self._url("start"), json={}).get_json(), {"status": "started"})
         self.assertEqual(self.fake.argvs()[0], ["/usr/bin/awg-quick", "up", self.server["interface"]])
         self.assertEqual(self.client.post(self._url("stop"), json={}).get_json(), {"status": "stopped"})
-        self.assertEqual(self.fake.argvs()[-2], ["/usr/bin/awg-quick", "down", self.server["interface"]])
+        self.assertIn(["/usr/bin/awg-quick", "down", self.server["interface"]], self.fake.argvs())
 
-    def test_failed_start_is_reported(self):
+    def test_a_failed_start_or_stop_is_reported(self):
+        self.paths.interfaces.add(self.server["interface"])
+        for action, step, word in (("start", "up", "start"), ("stop", "down", "stop")):
+            self.fake.respond(["/usr/bin/awg-quick", step], 1)
+            with self.assertLogs("services.amnezia_manager", "ERROR"):
+                response = self.client.post(self._url(action), json={})
+            self.assertEqual(response.status_code, 500)
+            self.assertIn(f"{self.server['name']} did not {word}", response.get_json()["error"])
+            self.assertEqual(self.client.post(f"/api/servers/nope/{action}", json={}).status_code, 404)
+
+    def test_a_save_that_leaves_the_server_down_says_so(self):
+        # The page shows it (forms.js): was_running without restarted, and a new server's status.
+        self.paths.interfaces.add(self.server["interface"])
         self.fake.respond(["/usr/bin/awg-quick", "up"], 1)
+        server = self.manager.get_server(self.server["id"])
         with self.assertLogs("services.amnezia_manager", "ERROR"):
-            response = self.client.post(self._url("start"), json={})
-        self.assertEqual(response.status_code, 404)
-        self.assertIn("failed to start", response.get_json()["error"])
+            answer = self.client.post(
+                self._url("transport-params"), json={**server["transport_params"], "protocol": server["protocol"], "S1": 77}
+            ).get_json()
+            created = self.client.post("/api/servers", json={"name": "n", "subnet": "10.99.0.0/24", "port": 51999}).get_json()
+        self.assertEqual((answer["was_running"], answer["restarted"]), (True, False))
+        self.assertEqual(created["status"], "stopped")
 
     def test_delete_stops_a_running_server_first(self):
         self.paths.interfaces.add(self.server["interface"])
@@ -1139,6 +1155,38 @@ class ServerRouteTests(_RealSystemApp):
         self.assertEqual(params({"name": "d", "copy_from_client_id": "gone"}),
                          {key: defaults[key] for key in ("Jc", "Jmin", "Jmax")})  # fmt: skip
 
+    def test_an_emptied_client_field_is_the_default_again(self):
+        # It was dropped as "not sent", so the stored value stayed and the page said "saved".
+        server = self.manager.get_server(self.server["id"])
+        server["protocol"] = "AWG 3.1"
+        typed = {"Jc": 5, "Jmin": 100, "Jmax": 200, "RekeyAfterTime": "100-110", "ContentPaddingAddition": "20-30"}
+        client = self.client.post(self._url("clients"), json={"name": "a", "client_params": typed}).get_json()["client"]
+
+        def save(params):
+            body = {"server_id": server["id"], "client_params": params}
+            self.assertEqual(self.client.post("/api/validate", json=body).get_json()["errors"], [])
+            saved = self.client.post(self._url("clients", client["id"], "client-params"), json={"client_params": params})
+            self.assertEqual(saved.status_code, 200, saved.get_json())
+            return saved.get_json()["client"]["client_params"]
+
+        kept = save({"RekeyAfterTime": ""})
+        self.assertNotIn("RekeyAfterTime", kept)
+        self.assertEqual({key: kept[key] for key in typed if key != "RekeyAfterTime"},
+                         {key: value for key, value in typed.items() if key != "RekeyAfterTime"})  # fmt: skip
+        # Judged as /api/validate judges it: Jmin 8, not the stored 100, against Jmax 50.
+        self.assertEqual(
+            {key: save({"Jmin": "", "Jmax": 50})[key] for key in ("Jc", "Jmin", "Jmax")}, {"Jc": 5, "Jmin": 8, "Jmax": 50}
+        )
+        config = self.client.get(self._url("clients", client["id"], "config-both")).get_json()["clean_config"]
+        self.assertNotIn("RekeyAfterTime", config)
+        self.assertIn("ContentPaddingAddition = 20-30", config)
+
+    def test_half_an_emoji_in_a_name_is_dropped(self):
+        # JSON lets a lone surrogate through; no file and no event stream can hold it.
+        response = self.client.post(self._url("rename"), json={"name": "home \ud83d"})
+        self.assertEqual((response.status_code, self.manager.get_server(self.server["id"])["name"]), (200, "home"))
+        self.assertIn("server.rename", [e["event"] for e in self.manager.activity.payload()["events"]])
+
     def test_each_server_lists_only_its_clients(self):
         other = _create_server(self.client, "o", "10.63.0.0/24", 51963)
         self.client.post(self._url("clients"), json={"name": "mine"})
@@ -1167,6 +1215,19 @@ class RouteErrorTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("Jmin", response.get_json()["error"])
+
+    def test_an_address_with_a_scope_id_is_a_400(self):
+        # The scope may be any text: "fe80::1%a\\nPostUp = x" was a line of the client's .conf.
+        for bad in ("fe80::1%eth0", ["fe80::1%a\nPostUp = x/128"]):
+            response = self.client.post(f"{self.url}/clients", json={"name": "x", "allowed_ips": bad})
+            self.assertEqual(response.status_code, 400, bad)
+        self.assertEqual(self.manager.get_server(self.server["id"])["clients"], [])
+
+    def test_a_number_out_of_every_range_is_a_400(self):
+        for field in ("port", "mtu"):
+            body = f'{{"name": "x", "subnet": "10.66.0.0/24", "port": 51966, "{field}": 1e999}}'
+            response = self.client.post("/api/servers", data=body, content_type="application/json")
+            self.assertEqual(response.status_code, 400, response.get_json())
 
     def test_full_subnet_is_a_400(self):
         # A /30 holds the server and exactly one client.
@@ -1301,6 +1362,33 @@ class SystemRouteExtraTests(_RealSystemApp):
         self.assertEqual(
             health(),
             [("health.problem", server["id"], {"problem": down}), ("health.clear", server["id"], {"problem": down})],
+        )
+
+    def test_status_waits_out_the_panels_own_restart(self):
+        # Docker's check in the middle of one found the server down, and Telegram said so.
+        server = self.manager.get_server(self.server["id"])
+        server["status"] = "running"
+        with mock.patch.object(self.manager, "sleep", side_effect=lambda _seconds: self._running(server)) as sleep:
+            self.assertEqual(self._status(uptime=600).status_code, 200)
+            self.assertEqual(sleep.call_count, 1)
+            self.assertEqual(self._status(uptime=630).status_code, 200)
+            self.assertEqual(sleep.call_count, 1)  # nothing wrong: no second look
+        self.assertEqual([e for e in self.manager.activity.payload()["events"] if e["kind"] == "health"], [])
+
+    def test_status_keeps_a_known_problem_while_another_server_restarts(self):
+        down = self.manager.get_server(self.server["id"])
+        other = self.manager.get_server(_create_server(self.client, "o", "10.67.0.0/24", 51967)["id"])
+        down["status"] = "running"
+        self.paths.interfaces.clear()
+        other["status"] = "stopped"
+        self.assertEqual(self._status(uptime=600).status_code, 503)
+        self.assertEqual(self._status(uptime=630).status_code, 503)
+        other["status"] = "running"  # its restart is under way: one line names both
+        with mock.patch.object(self.manager, "sleep", side_effect=lambda _seconds: other.update(status="stopped")) as sleep:
+            self.assertEqual(self._status(uptime=660).status_code, 503)
+            self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(
+            [e["event"] for e in self.manager.activity.payload()["events"] if e["kind"] == "health"], ["health.problem"]
         )
 
     def test_the_summary_tells_a_server_that_is_down_from_one_stopped(self):

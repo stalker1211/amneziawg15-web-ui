@@ -36,7 +36,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, ClassVar
 
 from core import nginx_conf
@@ -173,12 +173,15 @@ class AmneziaManager:
         # Request handlers and the traffic monitor are separate threads; config
         # writes go through this one at a time (see save_config).
         self._save_lock = threading.Lock()
+        # So do a server's .conf writes, the rendering included: an older one must not land last.
+        self._conf_lock = threading.Lock()
         # Around the firewall scripts: two saves at once must not both clean up, then both set up.
         self._iptables_lock = threading.RLock()
         self.config_dir = config_dir
         self.wireguard_config_dir = wireguard_config_dir or os.path.join(config_dir, "amneziawg")
         self.config_file = config_file or os.path.join(config_dir, "web_config.json")
-        remove_leftovers(config_dir)
+        remove_leftovers(config_dir, "web_*")
+        remove_leftovers(self.wireguard_config_dir, "wg-*")
 
         # Live updates for the page (core/events.py), published from plain threads.
         self.events = events
@@ -252,12 +255,12 @@ class AmneziaManager:
         self.settings = settings
         if settings is not None:
             if settings.resolve(self.config.setdefault("settings", {})):
-                self.save_config()
+                self._save_fact("the settings")
             self.apply_settings()
         self.ensure_directories()
         # Saved at once, so a public IP change before the next save is still caught.
         if self.backfill_config_fingerprints():
-            self.save_config()
+            self._save_fact("the clients' fingerprints")
         detected = self.detect_public_ip()
         self.public_ip = detected or self.last_known_public_ip()
         # The last check of it: when, and whether an answer came (the page's ↻).
@@ -309,7 +312,7 @@ class AmneziaManager:
         if stale:
             for server in stale:
                 server["public_ip"] = new_ip
-            self.save_config()
+            self._save_fact("the new public IP")
         if old and old != new_ip:
             detail = {"old": old, "new": new_ip, "label": self.netinfo.lookup_geoip(new_ip)[0]}
             self.activity.record("health", "public_ip.change", detail=detail)
@@ -581,7 +584,10 @@ class AmneziaManager:
         self.ip_check_seconds = IP_CHECK_SECONDS[values["ip_check"]]
         self.telegram.configure(values["telegram_token"], values["telegram_chat"], values["telegram_events"])
         if self.nginx_include_path:
-            nginx_conf.write(values, self.nginx_include_path, self.run_command)
+            try:
+                nginx_conf.write(values, self.nginx_include_path, self.run_command)
+            except OSError as e:
+                logger.error("Could not write %s, so nginx keeps its settings: %s", self.nginx_include_path, e)
 
     def auto_start_servers(self):
         """At boot, restore each server's last start/stop state.
@@ -592,7 +598,7 @@ class AmneziaManager:
         """
         logger.info("Restoring the servers that were running...")
         for server in self.config["servers"]:
-            if server.get("status") != "running" or not os.path.exists(server["config_path"]):
+            if server.get("status") != "running":
                 continue
             if self.get_server_status(server["id"]) == "running":
                 continue
@@ -1008,6 +1014,56 @@ class AmneziaManager:
         with self._save_lock:
             replace_file(self.config_file, json.dumps(self.config, indent=2))
 
+    def _save_fact(self, what):
+        """Save what is so already, whatever becomes of the file: a server that is up, a new
+        public IP, the environment's settings. A full volume is logged and the next save has
+        it, or it would keep the panel, and with it every server, from starting."""
+        try:
+            self.save_config()
+        except OSError as e:
+            logger.error("Could not save %s, so a restart may not know: %s", what, e)
+
+    def _save_or_undo(self, undo, conf_of=None):
+        """Write a change already made in memory: the .conf of the server `conf_of`, when
+        given, then the config. One that cannot be written (a full volume) is refused: `undo`
+        takes it back, the .conf follows, and the error goes on to the page. Otherwise the panel
+        would show, and hand out in client configs, what a restart forgets."""
+        written = False
+        try:
+            if conf_of:
+                self.write_server_conf(conf_of)
+                written = True
+            self.save_config()
+        except Exception:
+            undo()
+            if conf_of and written:
+                try:
+                    self.write_server_conf(conf_of)
+                except OSError as e:
+                    logger.error("Could not put %s back after a failed save: %s", conf_of["config_path"], e)
+            raise
+
+    @staticmethod
+    def _undo_of(records, keys):
+        """What puts `keys` of these servers and clients back as they are now."""
+        before = [(record, {key: record[key] for key in keys if key in record}) for record in records]
+
+        def undo():
+            for record, old in before:
+                for key in keys:
+                    if key in old:
+                        record[key] = old[key]
+                    else:
+                        record.pop(key, None)
+
+        return undo
+
+    def set_and_save(self, record, fields, conf_of=None):
+        """Set a server's or a client's `fields` and save them, or neither (_save_or_undo)."""
+        undo = self._undo_of([record], fields)
+        record.update(fields)
+        self._save_or_undo(undo, conf_of)
+
     def _load_state(self):
         """The traffic history and each client's last seen, as the last clean stop left them
         (_save_state), then what Activity has of the clients since: after a crash that stop is
@@ -1224,8 +1280,13 @@ class AmneziaManager:
         # so the created file and subsequent updates cannot drift apart.
         self.write_server_conf(server_config)
 
+        def undo():
+            self.config["servers"] = [s for s in self.config["servers"] if s is not server_config]
+            with suppress(OSError):
+                os.unlink(config_path)
+
         self.config["servers"].append(server_config)
-        self.save_config()
+        self._save_or_undo(undo)
         self.activity.change("server.create", server=server_config)
 
         # Auto-start if enabled (from environment or request)
@@ -1236,18 +1297,25 @@ class AmneziaManager:
         return server_config
 
     def write_server_conf(self, server):
-        """Render and write a server's .conf from current state, mode 0600.
+        """Render and write a server's .conf from current state, mode 0600, whole or not at
+        all (replace_file): a full volume leaves the old one.
 
         Single writer for the interface config: it embeds PrivateKey (and, on AWG
         3.0, HeaderProtectionKey), so it must not be world-readable — awg-quick
         warns about that on every start.
         """
-        content = self._build_server_config_content(server)
-        path = server["config_path"]
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.chmod(path, 0o600)
+        with self._conf_lock:
+            content = self._build_server_config_content(server)
+            replace_file(server["config_path"], content)
         return content
+
+    def _renew_server_conf(self, server):
+        """The .conf from the state again, before awg-quick reads it: it may be missing or
+        damaged, and the state is what counts. Where it cannot be written, the one there serves."""
+        try:
+            self.write_server_conf(server)
+        except OSError as e:
+            logger.error("Could not write %s: %s", server["config_path"], e)
 
     def _build_server_config_content(self, server):
         """Build full server config content (Interface + all Peer blocks)."""
@@ -1273,11 +1341,9 @@ MTU = {mtu}
             def _opt_line(key):
                 return self._config_line(p, key)
 
-            content += f"""{_opt_line("S1")}{_opt_line("S2")}{_opt_line("S3")}{_opt_line("S4")}H1 = {p.get("H1", 0)}
-H2 = {p.get("H2", 0)}
-H3 = {p.get("H3", 0)}
-H4 = {p.get("H4", 0)}
-{_opt_line("HeaderProtectionKey")}{_opt_line("RandomTrailers")}{_opt_line("DisableCookies")}"""
+            # A server from before 1.6 may have no H1-H4: left out, since the daemon refuses 0.
+            for key in (*self.TRANSPORT_PARAM_KEYS, *self.TRANSPORT_AWG3_PARAM_KEYS, *self.TRANSPORT_AWG31_PARAM_KEYS):
+                content += _opt_line(key)
 
         for client in server.get("clients") or []:
             if client.get("suspended"):
@@ -1308,6 +1374,7 @@ AllowedIPs = {client["client_ip"]}/32
         next_transport_params = self.validate_transport_params(next_protocol, params)
         old = {"Protocol": server.get("protocol"), **(server.get("transport_params") or {})}
         changes = activity.field_changes(old, {"Protocol": next_protocol, **next_transport_params})
+        undo = self._undo_of([server, *(server.get("clients") or [])], self.TRANSPORT_CHANGE_KEYS)
 
         server["protocol"] = next_protocol
         server["transport_params"] = dict(next_transport_params)
@@ -1317,10 +1384,7 @@ AllowedIPs = {client["client_ip"]}/32
         for client in server.get("clients") or []:
             client["client_params"] = self.extract_client_params(client.get("client_params") or {})
 
-        # Rewrite server config file
-        self.write_server_conf(server)
-
-        self.save_config()
+        self._save_or_undo(undo, conf_of=server)
         if changes:
             self.activity.change("server.transport", server=server, changes=changes)
 
@@ -1338,6 +1402,11 @@ AllowedIPs = {client["client_ip"]}/32
         }
 
     PREVIOUS_PROTECTION_KEYS = 3
+    # What update_server_transport_params changes, on the server and (the last) its clients.
+    TRANSPORT_CHANGE_KEYS = (
+        *("protocol", "transport_params", "transport_changed_at", "previous_header_protection_keys"),
+        "client_params",
+    )
 
     def record_transport_change(self, server, old_key, changes):
         """What the probe needs to read a device left on an old config (services/probe.py),
@@ -1420,7 +1489,7 @@ AllowedIPs = {client["client_ip"]}/32
     def validate_mtu(value):
         try:
             mtu = int(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"MTU must be an integer, got {value!r}") from exc
         if not 1280 <= mtu <= 1440:
             raise ValueError(f"MTU must be between 1280 and 1440, got {mtu}")
@@ -1430,7 +1499,7 @@ AllowedIPs = {client["client_ip"]}/32
     def validate_port(value):
         try:
             port = int(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"Port must be an integer, got {value!r}") from exc
         if not 1 <= port <= 65535:
             raise ValueError(f"Port must be between 1 and 65535, got {port}")
@@ -1491,6 +1560,8 @@ AllowedIPs = {client["client_ip"]}/32
             if not part:
                 continue
             try:
+                if "%" in part:  # a scope id: any text, and no device takes it
+                    raise ValueError("a scope id")
                 network = str(ipaddress.ip_network(part, strict=False))
             except ValueError as exc:
                 raise ValueError(f"Invalid AllowedIPs entry '{part}': expected a CIDR such as 0.0.0.0/0 or ::/0") from exc
@@ -1744,17 +1815,26 @@ AllowedIPs = {client["client_ip"]}/32
             return False
 
         # Stop based on the live interface state: a stale cached "stopped" would
-        # orphan the interface and its iptables rules after the config is gone.
-        if self.get_server_status(server_id) == "running":
-            self.stop_server(server_id)
-
-        # Remove config file
-        if os.path.exists(server["config_path"]):
-            os.remove(server["config_path"])
+        # orphan the interface and its iptables rules after the config is gone, and so
+        # would a stop that failed: it would run on with nothing left to stop it by.
+        # One that should run but is down (its daemon died) still has its rules.
+        self.save_config()  # a full volume refuses the delete here, before its clients lose the VPN
+        runs = self.interface_state(server["interface"]) is not None or server.get("status") == "running"
+        if runs and not self.stop_server(server_id):
+            raise RuntimeError(f"{server['name']} could not be stopped, so it was not deleted")
 
         # Remove the server (its clients live in its list and go with it)
+        at = next((i for i, s in enumerate(self.config["servers"]) if s is server), None)
+        if at is None:
+            return True  # deleted by another request while this one stopped it
         self.config["servers"] = [s for s in self.config["servers"] if s["id"] != server_id]
-        self.save_config()
+        self._save_or_undo(lambda: self.config["servers"].insert(at, server))
+        try:
+            os.remove(server["config_path"])
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.error("Could not remove %s of the deleted server: %s", server["config_path"], e)
         self.activity.change("server.delete", server=server)
         return True
 
@@ -1810,12 +1890,14 @@ AllowedIPs = {client["client_ip"]}/32
             "config_issued_at": None,
         }
 
+        def undo():
+            server["clients"] = [c for c in server["clients"] if c is not client_config]
+
         server["clients"].append(client_config)
 
         # Rewrite the whole file from state rather than appending a peer block, so
         # the config always matches self.config exactly.
-        self.write_server_conf(server)
-        self.save_config()
+        self._save_or_undo(undo, conf_of=server)
         # Check the live interface, not the cached status field: it is only
         # refreshed by GET /api/servers, so a stale "stopped" would skip the
         # hot-reload and leave the new peer absent from the running daemon.
@@ -1840,17 +1922,19 @@ AllowedIPs = {client["client_ip"]}/32
         if not client or client.get("server_id") != server_id:
             return None
 
-        raw_client_params = self.default_client_defaults()
-        raw_client_params.update(self.extract_client_params(client.get("client_params") or {}))
-        if isinstance(params, dict):
-            raw_client_params.update(self.extract_client_params(params))
+        # A field that was sent replaces the stored one, an empty one too: it is the daemon's
+        # default again (Jc, Jmin, Jmax: ours), as /api/validate checked it. The rest stay.
+        sent = params if isinstance(params, dict) else {}
+        stored = self.extract_client_params(client.get("client_params") or {})
+        raw_client_params = {key: value for key, value in stored.items() if key not in sent}
+        raw_client_params.update(self.extract_client_params(sent))
 
         validated = self.validate_client_params(raw_client_params)
         old = {**(client.get("client_params") or {}), "AllowedIPs": client.get("allowed_ips")}
+        fields: dict[str, Any] = {"client_params": validated}
         if allowed_ips is not None:
-            client["allowed_ips"] = self.validate_allowed_ips(allowed_ips)
-        client["client_params"] = validated
-        self.save_config()
+            fields["allowed_ips"] = self.validate_allowed_ips(allowed_ips)
+        self.set_and_save(client, fields)
         changes = activity.field_changes(old, {**validated, "AllowedIPs": client.get("allowed_ips")})
         if changes:
             self.activity.change("client.params", server=server, client=client, changes=changes)
@@ -1864,7 +1948,7 @@ AllowedIPs = {client["client_ip"]}/32
             return None
         old = warning_of(client)
         new = check_warning(asked, old)
-        self._set_and_save(client, "country_warning", new)
+        self.set_and_save(client, {"country_warning": new})
         if not new["on"]:
             self.country_watch.forget(client_id)
         before, after = ({"Country warning": each["on"], "Countries": each["countries"] or None} for each in (old, new))
@@ -1873,24 +1957,13 @@ AllowedIPs = {client["client_ip"]}/32
             self.activity.change("client.params", server=server, client=client, changes=changes)
         return client
 
-    def _set_and_save(self, server, key, value):
-        """Set a server's or a client's field, save, and return the old value. A write that fails puts it
-        back: the change is refused, so client configs must not carry it."""
-        old = server.get(key)
-        server[key] = value
-        try:
-            self.save_config()
-        except Exception:
-            server[key] = old
-            raise
-        return old
-
     def update_endpoint_host(self, server_id, endpoint_host):
         """Set the host client configs dial; no restart (the server's .conf has no Endpoint)."""
         server = self.get_server(server_id)
         if not server:
             return None
-        old = self._set_and_save(server, "endpoint_host", self.validate_endpoint_host(endpoint_host))
+        old = server.get("endpoint_host")
+        self.set_and_save(server, {"endpoint_host": self.validate_endpoint_host(endpoint_host)})
         changes = activity.field_changes({"Endpoint host": old}, {"Endpoint host": server["endpoint_host"]})
         if changes:
             self.activity.change("server.endpoint", server=server, changes=changes)
@@ -1902,7 +1975,8 @@ AllowedIPs = {client["client_ip"]}/32
         server = self.get_server(server_id)
         if not server:
             return None
-        old = self._set_and_save(server, "dns", self.parse_new_dns(dns))
+        old = server.get("dns")
+        self.set_and_save(server, {"dns": self.parse_new_dns(dns)})
         changes = activity.field_changes({"DNS": old}, {"DNS": server["dns"]})
         if changes:
             self.activity.change("server.dns", server=server, changes=changes)
@@ -1916,8 +1990,7 @@ AllowedIPs = {client["client_ip"]}/32
         if not server:
             return None
         old = server.get("name")
-        server["name"] = self.sanitize_name(new_name)
-        self.save_config()
+        self.set_and_save(server, {"name": self.sanitize_name(new_name)})
         changes = activity.field_changes({"Name": old}, {"Name": server["name"]})
         if changes:
             self.activity.change("server.rename", server=server, changes=changes)
@@ -1932,9 +2005,7 @@ AllowedIPs = {client["client_ip"]}/32
         if not client or client.get("server_id") != server_id:
             return None
         old = client.get("name")
-        client["name"] = self.sanitize_name(new_name)
-        self.write_server_conf(server)
-        self.save_config()
+        self.set_and_save(client, {"name": self.sanitize_name(new_name)}, conf_of=server)
         changes = activity.field_changes({"Name": old}, {"Name": client["name"]})
         if changes:
             self.activity.change("client.rename", server=server, client=client, changes=changes)
@@ -1950,10 +2021,7 @@ AllowedIPs = {client["client_ip"]}/32
         if not client or client.get("server_id") != server_id:
             return None
 
-        client["suspended"] = not client.get("suspended", False)
-        self.write_server_conf(server)
-
-        self.save_config()
+        self.set_and_save(client, {"suspended": not client.get("suspended", False)}, conf_of=server)
 
         if self.get_server_status(server_id) == "running":
             self.apply_live_config(server["interface"])
@@ -1983,20 +2051,9 @@ AllowedIPs = {client["client_ip"]}/32
             "client_public_key": client_keys["public_key"],
             "preshared_key": preshared_key,
         }
-        old = {key: client[key] for key in new}
-        client.update(new)
-        try:
-            self.write_server_conf(server)
-            self.save_config()
-        except Exception:
-            # A full volume: back to the keys the daemon and the saved config have, or the QR
-            # would hand out ones that connect nowhere.
-            client.update(old)
-            try:
-                self.write_server_conf(server)
-            except OSError as e:
-                logger.error("Could not put %s back after New keys failed: %s", server["config_path"], e)
-            raise
+        # On a full volume back to the keys the daemon and the saved config have, or the QR
+        # would hand out ones that connect nowhere.
+        self.set_and_save(client, new, conf_of=server)
 
         applied = True
         if self.get_server_status(server_id) == "running":
@@ -2018,14 +2075,13 @@ AllowedIPs = {client["client_ip"]}/32
         if not client:
             return False
 
+        at = server["clients"].index(client)
         server["clients"] = [c for c in server["clients"] if c["id"] != client_id]
 
         # Rebuild the config from state. Previously this stripped the peer block by
         # matching a "# Client: <name>" comment, which deleted both blocks when two
         # clients shared a name.
-        self.write_server_conf(server)
-
-        self.save_config()
+        self._save_or_undo(lambda: server["clients"].insert(at, client), conf_of=server)
 
         # Apply live config if server is running
         if self.get_server_status(server_id) == "running":
@@ -2073,11 +2129,7 @@ MTU = {server["mtu"]}
             config += f"""Jc = {params.get("Jc", 0)}
 Jmin = {params.get("Jmin", 0)}
 Jmax = {params.get("Jmax", 0)}
-{_opt_line("S1")}{_opt_line("S2")}{_opt_line("S3")}{_opt_line("S4")}H1 = {params.get("H1", 0)}
-H2 = {params.get("H2", 0)}
-H3 = {params.get("H3", 0)}
-H4 = {params.get("H4", 0)}
-"""
+{"".join(_opt_line(key) for key in self.TRANSPORT_PARAM_KEYS)}"""
 
             if i_lines:
                 config += "\n".join(i_lines) + "\n"
@@ -2202,6 +2254,7 @@ PersistentKeepalive = 25
 
         try:
             with self._changing(server_id):
+                self._renew_server_conf(server)
                 # Use awg-quick to bring up the interface, then set up its iptables rules
                 result = self.run_command(["/usr/bin/awg-quick", "up", server["interface"]], env=self.daemon_env())
                 iptables_success = result is not None and self.setup_iptables(
@@ -2214,8 +2267,7 @@ PersistentKeepalive = 25
                 # What the old daemon answered stays [ASSURED] and hides an old config.
                 self.probe.forget_flows(server["port"])
 
-                server["status"] = "running"
-                self.save_config()
+                self._save_status(server, "running")
 
                 logger.info("Server %s started successfully", server["name"])
                 self.activity.change("server.start", server=server)
@@ -2232,6 +2284,12 @@ PersistentKeepalive = 25
             logger.error("Failed to start server %s: %s", server_id, e)
         return False
 
+    def _save_status(self, server, status):
+        """Keep the last start or stop for the next boot. The interface is up or down already,
+        so a save that fails does not make it a failed start or stop."""
+        server["status"] = status
+        self._save_fact(f"that {server['name']} is {status}")
+
     def stop_server(self, server_id, keep_status=False):
         """Stop a WireGuard server using awg-quick with iptables cleanup.
 
@@ -2244,23 +2302,26 @@ PersistentKeepalive = 25
 
         try:
             with self._changing(server_id):
-                # Cleanup iptables rules first
-                iptables_cleaned = self.cleanup_iptables(
+                self._renew_server_conf(server)  # `down` refuses without one
+                result = self.run_command(["/usr/bin/awg-quick", "down", server["interface"]])
+                # An interface that is gone anyway (its daemon died) is stopped too.
+                stopped = result is not None or self.interface_state(server["interface"]) is None
+                # Its rules go after it: a server that would not stop runs on with its Block LAN
+                # and NAT, and none runs for a moment without them.
+                iptables_cleaned = stopped and self.cleanup_iptables(
                     server["interface"],
                     server["subnet"],
                     enable_nat=server.get("enable_nat"),
                     block_lan_cidrs=server.get("block_lan_cidrs"),
                 )
-
-                # Use awg-quick to bring down the interface
-                result = self.run_command(["/usr/bin/awg-quick", "down", server["interface"]])
-            if result is not None:
+            if stopped:
+                news = result is not None or server.get("status") == "running"
                 if not keep_status:
-                    server["status"] = "stopped"
-                    self.save_config()
+                    self._save_status(server, "stopped")
 
                 logger.info("Server %s stopped successfully", server["name"])
-                self.activity.change("server.stop", server=server)
+                if news:  # not again for one that was stopped already
+                    self.activity.change("server.stop", server=server)
                 if iptables_cleaned:
                     logger.info("iptables rules cleaned up for %s", server["interface"])
                 self.emit_status_after_delay(server_id, "stopped")

@@ -1752,6 +1752,40 @@ function check(label, condition, detail) {
     });
     check('the client forms: the server\'s values on top, I1-I5 folded and counted, an error in one opens them, a missing name said quietly at first',
         Object.values(clientForms).every(Boolean), clientForms);
+    // A server that does not come up is no "created and started", nor "saved".
+    const downAfter = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const el = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
+        const { postJson, showTempMessage } = amneziaApp;
+        const said = [];
+        const answers = [
+            [/\/api\/servers$/, { name: 'Smoke', status: 'stopped' }],
+            [/transport-params$/, { was_running: true, restarted: false }],
+        ];
+        amneziaApp.postJson = (url, ...rest) => {
+            const found = answers.find(([match]) => match.test(url));
+            return found ? Promise.resolve(found[1]) : postJson.call(amneziaApp, url, ...rest);
+        };
+        amneziaApp.showTempMessage = (text, kind) => { said.push(`${kind}: ${text}`); };
+        const type = async (field, text) => { el(field).value = text; el(field).dispatchEvent(new Event('input', { bubbles: true })); await wait(700); };
+        await amneziaApp.openCreateServerModal();
+        await wait(700);
+        await type('f-name', 'Smoke');
+        el('drawerForm').requestSubmit();
+        await wait(900);
+        await amneziaApp.showServerConfig(amneziaApp.lastServers.find((s) => s.status === 'running').id);
+        await wait(700);
+        await type('t-S1', String(Number(el('t-S1').value) + 1));
+        el('drawerForm').requestSubmit();
+        await wait(900);
+        const closed = !window.Ui.isDrawerOpen();
+        window.Ui.closeDrawer();
+        delete amneziaApp.postJson;
+        delete amneziaApp.showTempMessage;
+        return { said, closed };
+    });
+    check('a server that does not start after Create or Save is said to be down', downAfter.closed && downAfter.said.length === 2
+        && /^error: Smoke was created but did not start/.test(downAfter.said[0]) && /^error: .* saved, but it did not restart/.test(downAfter.said[1]), downAfter);
     // What a review of 2.14.5 found in the forms: a Save that fails half way, a switch answered
     // after its drawer was opened again, Create pressed twice, a check without an answer.
     const formFaults = await page.evaluate(async () => {

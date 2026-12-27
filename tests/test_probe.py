@@ -588,9 +588,75 @@ class EndTests(unittest.TestCase):
     def test_a_moved_handshake_recovers(self):
         h = self.old_config()
         h.set_peer("a", handshake_at=1021)
+        h.flows()  # it stopped trying in vain
         h.tick(21)
         self.assertIsNone(h.probe.diagnosis("a"))
         self.assertEqual(h.events, [("client.recovered", "a", {"verdict": "old_config", "duration_s": 21})])
+
+    def test_another_device_on_the_same_config_is_not_a_recovery(self):
+        # The phone is left on the old config, the laptop has the new one and renews every two
+        # minutes: "recovered" and "old config" took turns, an alert each.
+        h = self.old_config()
+        for n in range(1, 200):
+            h.flows(flow_line(A, 29))
+            h.set_peer("a", handshake_at=1000 + 120 * (7 * n // 120))
+            h.tick(14 + 7 * n)
+        self.assertEqual(h.events, [])
+        h.flows()  # the phone was re-imported, or gave up
+        h.set_peer("a", handshake_at=9000)
+        h.tick(2000)
+        self.assertEqual([event for event, _, _ in h.events], ["client.recovered"])
+
+    def test_re_imported_and_still_blocked_is_judged_anew(self):
+        # The server reads its attempts now, but the row said Old config as long as the block held.
+        h = self.old_config()
+        # The fixture's device cannot be re-imported: the server gets the device's parameters
+        # instead, and the verdict is one judged by them.
+        h.server("s0")["transport_params"] = dict(OLD_A)
+        h.probe._verdicts["a"]["params"] = dict(OLD_A)
+        h.flows()
+        for n in range(3, 8):
+            h.set_peer("a", endpoint=endpoint(A), rx=148 * n)
+            h.tick(7 * n)
+        self.assertEqual(h.probe.diagnosis("a")["verdict"], "maybe_blocked")
+        self.assertEqual([event for event, _, _ in h.events], ["client.maybe_blocked"])
+
+    def test_new_server_parameters_end_a_verdict_judged_by_the_old_ones(self):
+        h = Harness(params0=OLD_A)
+        attempt(h, 148)
+        h.tick(21)
+        self.assertEqual(h.probe.diagnosis("a")["verdict"], "maybe_blocked")
+        h.events.clear()
+        h.server("s0")["transport_params"] = dict(CUR0)  # Randomize, between two ticks
+        h.tick(28)
+        self.assertIsNone(h.probe.diagnosis("a"))
+        for at in (35, 42, 49):
+            h.flows(flow_line(A, 29))
+            h.tick(at)
+        self.assertEqual(h.probe.diagnosis("a")["verdict"], "old_config")
+        self.assertEqual([event for event, _, _ in h.events], ["client.old_config"])
+
+    def test_parameters_changed_during_a_capture_judge_nothing(self):
+        h = Harness()
+        h.inline = False
+        for at in (0, 7):
+            h.flows(flow_line(A, 29))
+            h.tick(at)
+        h.server("s0")["transport_params"] = dict(OLD_A)
+        h.held.pop()()
+        h.tick(14)
+        self.assertIsNone(h.probe.diagnosis("a"))
+
+    def test_a_strangers_huge_datagrams_are_not_searched(self):
+        # Every offset of one is tried: 64 of 64 KB took minutes of a core.
+        h = Harness()
+        h.sends[A] = [bytes(65_507)] * 3 + sent(A)
+        with mock.patch.object(probe.initiation, "identify", wraps=probe.initiation.identify) as identify:
+            for at in (0, 7, 14):
+                h.flows(flow_line(A, 29))
+                h.tick(at)
+        self.assertEqual(identify.call_count, len(sent(A)))
+        self.assertEqual(h.probe.diagnosis("a")["verdict"], "old_config")
 
     def test_a_peer_missing_from_the_dump_is_not_a_recovery(self):
         h = self.old_config()

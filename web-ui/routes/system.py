@@ -18,6 +18,9 @@ logger = get_logger(__name__)
 # /status forgives a server that should run but is down this long after the container
 # starts: the boot restore is bringing it back.
 STATUS_GRACE_SECONDS = 60
+# A problem not seen before is looked at again after this: the panel's own start, stop or
+# reload passes through states that are one. Within the health check's 10 s.
+STATUS_RECHECK_SECONDS = 3
 
 
 def tagged_rules(amnezia_manager):
@@ -394,6 +397,11 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, bu
         if uptime_seconds < STATUS_GRACE_SECONDS:
             return uptime
         problems = health_problems(amnezia_manager)
+        known = amnezia_manager.last_health()["problems"]
+        if any(problem not in known for problem in problems):
+            amnezia_manager.sleep(STATUS_RECHECK_SECONDS)
+            again = health_problems(amnezia_manager)
+            problems = [problem for problem in again if problem in problems or problem in known]
         # Docker asks every 30 s: the *health* events are what made it (un)healthy.
         amnezia_manager.record_health(problems)
         if problems:

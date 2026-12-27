@@ -44,15 +44,18 @@ def _load_script():
 class ApiStatusTests(unittest.TestCase):
     def setUp(self):
         self.script = _load_script()
-        self.requests = []
+        self.requests, self.timeouts, self.fail_refresh = [], [], False
 
     def run_script(self, *args, payload=PAYLOAD, error=None):
         """main() with these arguments against the payload: (exit code, stdout, stderr)."""
 
         def urlopen(request, timeout):
             self.requests.append(request)
+            self.timeouts.append((request.get_method(), timeout))
             if error:
                 raise error
+            if self.fail_refresh and request.get_method() == "POST":
+                raise urllib.error.URLError("timed out")
             body = PROBE if request.get_method() == "POST" else payload
             return io.BytesIO(json.dumps(body).encode())
 
@@ -113,6 +116,15 @@ class ApiStatusTests(unittest.TestCase):
         for request in posts:
             self.assertEqual((request.get_header("Content-type"), request.data), ("application/json", b"{}"))
         self.assertEqual(out.count("Egress IP = 198.51.100.99 (SE / Sweden / Stockholm)"), 3)
+
+    def test_an_egress_that_was_not_refreshed_is_said(self):
+        # A dead exit takes the panel longer than the script's own 5 s to find.
+        self.fail_refresh = True
+        code, out, err = self.run_script("--refresh-egress")
+        self.assertEqual(code, 0)
+        self.assertEqual(err.count("was not refreshed, the last one follows: "), len(PAYLOAD))
+        self.assertIn("\tEgress IP = 198.51.100.17", out)
+        self.assertEqual({timeout for method, timeout in self.timeouts if method == "POST"}, {30})
 
     def test_errors_are_reported(self):
         cases = (

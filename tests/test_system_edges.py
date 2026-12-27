@@ -178,21 +178,64 @@ class StartStopTests(_Base):
         self.assertTrue(self.manager.start_server(server["id"]))
         self.assertIn(["conntrack", "-D", "-p", "udp", "--orig-port-dst", port], self.fake.argvs())
 
-    def test_stop_cleans_iptables_before_taking_the_interface_down(self):
+    def test_stop_takes_the_interface_down_then_cleans_iptables(self):
         server = self._server(enable_nat=True, block_lan_cidrs=False)
         self.assertTrue(self.manager.stop_server(server["id"]))
 
-        cleanup, down, _dump = self.fake.calls
+        down, cleanup, _dump = self.fake.calls
         self.assertEqual(cleanup["args"], ["/app/scripts/cleanup_iptables.sh", server["interface"], server["subnet"]])
         self.assertEqual((cleanup["env"]["ENABLE_NAT"], cleanup["env"]["BLOCK_LAN_CIDRS"]), ("1", "0"))
         self.assertEqual(down["args"], ["/usr/bin/awg-quick", "down", server["interface"]])
         self.assertEqual(self._saved()["servers"][0]["status"], "stopped")
 
-    def test_failed_stop_returns_false(self):
+    def test_a_server_that_does_not_stop_keeps_its_firewall_rules(self):
+        # It runs on: without them its clients would reach the LAN and the panel.
+        server = self._server()
+        self.manager.start_server(server["id"])
+        self.paths.interfaces.add(server["interface"])
+        self.fake.respond(["/usr/bin/awg-quick", "down"], 1)
+        self.fake.calls.clear()
+        with self.assertLogs(MODULE, "ERROR"):
+            self.assertFalse(self.manager.stop_server(server["id"]))
+        self.assertEqual(self.fake.argvs(), [["/usr/bin/awg-quick", "down", server["interface"]]])
+        self.assertEqual(self._saved()["servers"][0]["status"], "running")
+
+    def test_an_interface_that_is_gone_already_counts_as_stopped(self):
+        # Its daemon died: awg-quick down fails, and only the rules are left to take away.
         server = self._server()
         self.fake.respond(["/usr/bin/awg-quick", "down"], 1)
         with self.assertLogs(MODULE, "ERROR"):
-            self.assertFalse(self.manager.stop_server(server["id"]))
+            self.assertTrue(self.manager.stop_server(server["id"]))
+        self.assertIn(["/app/scripts/cleanup_iptables.sh", server["interface"], server["subnet"]], self.fake.argvs())
+
+    def test_stopping_a_stopped_server_is_no_event(self):
+        server = self._server()
+        self.manager.start_server(server["id"])
+        self.fake.respond(["/usr/bin/awg-quick", "down"], 1)  # its daemon died
+        for _ in range(3):
+            with self.assertLogs(MODULE, "ERROR"):
+                self.assertTrue(self.manager.stop_server(server["id"]))
+        events = [event["event"] for event in self.manager.activity.payload()["events"]]
+        self.assertEqual(events.count("server.stop"), 1)
+
+    def test_start_and_stop_write_the_conf_from_the_state(self):
+        # A damaged or missing one: `up` would start an empty server, and `down` refuses.
+        server = self._server()
+        conf = Path(server["config_path"])
+        good = conf.read_text(encoding="utf-8")
+        for call in (self.manager.start_server, self.manager.stop_server):
+            for damage in (lambda: conf.write_text("", encoding="utf-8"), conf.unlink):
+                damage()
+                self.assertTrue(call(server["id"]))
+                self.assertEqual(conf.read_text(encoding="utf-8"), good)
+
+    def test_a_conf_that_cannot_be_written_does_not_keep_a_server_down(self):
+        server = self._server()
+        full = OSError(28, "No space left on device")
+        with mock.patch(f"{MODULE}.replace_file", side_effect=full), self.assertLogs(MODULE, "ERROR") as logs:
+            self.assertTrue(self.manager.start_server(server["id"]))
+            self.assertTrue(self.manager.stop_server(server["id"]))
+        self.assertEqual(["Could not write" in line or "Could not save" in line for line in logs.output], [True] * 4)
 
     def test_unknown_server(self):
         self.assertFalse(self.manager.start_server("nope"))
@@ -241,47 +284,119 @@ class IptablesScriptTests(_Base):
 
 
 class IptablesRuleTests(unittest.TestCase):
-    """The scripts themselves, run with a stand-in iptables that records every call
-    (and fails each -D, which ends cleanup's delete-until-gone loops)."""
+    """The scripts themselves, run with a stand-in iptables that keeps its rules in a file per
+    table, lists them as the real one does (the comment quoted) and deletes one copy by an
+    identical spec; and a stand-in `ip` for the default route."""
 
     SCRIPTS = Path(WEB_UI_DIR).parent / "scripts"
-    PANEL_DROP = "-A INPUT -i wg-t -p tcp --dport 8080 -m comment --comment awg:wg-t -j DROP"
-    ACCEPT = "-A INPUT -i wg-t -m comment --comment awg:wg-t -j ACCEPT"
+    PANEL_DROP = '-A INPUT -i wg-t -p tcp --dport 8080 -m comment --comment "awg:wg-t" -j DROP'
+    ACCEPT = '-A INPUT -i wg-t -m comment --comment "awg:wg-t" -j ACCEPT'
+    IPTABLES = """\
+import os, pathlib, sys
+args = sys.argv[1:]
+table = "filter"
+if args[0] == "-t":
+    table, args = args[1], args[2:]
+store = pathlib.Path(__file__).with_name(table)
+rules = store.read_text().splitlines() if store.exists() else []
+rule = " ".join(f'"{a}"' if ":" in a else a for a in args[1:])
+if args[0] == "-S":
+    print("\\n".join(["-P INPUT ACCEPT", *rules]))
+elif os.environ.get("FAILS", "none") in rule:
+    sys.exit(1)
+elif args[0] == "-A":
+    rules.append(f"-A {rule}")
+else:
+    rules.remove(f"-A {rule}")  # raises where there is none: exit 1
+store.write_text("\\n".join(rules))
+"""
 
-    def _run(self, script, block_lan="1", nat="1"):
-        tmp = Path(tempfile.mkdtemp(prefix="awg-ipt-"))
-        log = tmp / "calls"
-        fake = tmp / "iptables"
-        fake.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncase " $* " in *" -D "*) exit 1;; esac\n', encoding="utf-8")
-        fake.chmod(0o755)
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="awg-ipt-"))
+        for name, text in (
+            ("iptables", f"#!{sys.executable}\n{self.IPTABLES}"),
+            ("ip", '#!/bin/sh\necho "$ROUTE"\n'),
+            # Beside setup, which runs it; the repo keeps the scripts at 644, the image makes them executable.
+            ("cleanup_iptables.sh", (self.SCRIPTS / "cleanup_iptables.sh").read_text(encoding="utf-8")),
+            ("setup_iptables.sh", (self.SCRIPTS / "setup_iptables.sh").read_text(encoding="utf-8")),
+        ):
+            (self.tmp / name).write_text(text, encoding="utf-8")
+            (self.tmp / name).chmod(0o755)
+
+    def _run(self, script, interface="wg-t", code=0, **env):
         env = {
-            **os.environ,
-            "PATH": f"{tmp}:{os.environ['PATH']}",
-            "WAN_IF": "eth0",
+            **{k: v for k, v in os.environ.items() if k != "WAN_IF"},
+            "PATH": f"{self.tmp}:{os.environ['PATH']}",
+            "ROUTE": "default via 172.17.0.1 dev eth0",
             "NGINX_PORT": "8080",
-            "BLOCK_LAN_CIDRS": block_lan,
-            "ENABLE_NAT": nat,
+            "BLOCK_LAN_CIDRS": "1",
+            "ENABLE_NAT": "1",
+            **env,
         }
-        # Through bash: the repo keeps the scripts at 644; the image makes them executable.
-        subprocess.run(["bash", str(self.SCRIPTS / script), "wg-t", "10.77.0.0/24"], env=env, check=True, capture_output=True)
-        calls = log.read_text(encoding="utf-8").splitlines()
-        return [c for c in calls if " -A " in f" {c} "], [c for c in calls if " -D " in f" {c} "]
+        argv = ["bash", str(self.tmp / script), interface, "10.77.0.0/24"]
+        ran = subprocess.run(argv, env=env, check=False, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, code, ran.stderr)
+        return self._rules()
+
+    def _rules(self):
+        files = [self.tmp / table for table in ("filter", "nat")]
+        return [line for file in files if file.exists() for line in file.read_text(encoding="utf-8").splitlines()]
 
     def test_block_lan_drops_the_panel_ahead_of_the_tunnels_accept(self):
-        added, _ = self._run("setup_iptables.sh")
+        added = self._run("setup_iptables.sh")
         self.assertLess(added.index(self.PANEL_DROP), added.index(self.ACCEPT))
         self.assertEqual(len(added), 4 + 4 + 1)  # what /api/system/iptables-test expects
 
     def test_without_block_lan_the_panel_stays_reachable_through_the_tunnel(self):
-        added, _ = self._run("setup_iptables.sh", block_lan="0", nat="0")
+        added = self._run("setup_iptables.sh", BLOCK_LAN_CIDRS="0", ENABLE_NAT="0")
         self.assertNotIn(self.PANEL_DROP, added)
         self.assertEqual(len(added), 4)
 
-    def test_cleanup_deletes_each_rule_by_the_spec_setup_added(self):
-        # -D matches only an identical spec: a rule spelled differently would stay.
-        added, _ = self._run("setup_iptables.sh")
-        _, deleted = self._run("cleanup_iptables.sh")
-        self.assertEqual({rule.replace("-A ", "-D ", 1) for rule in added}, set(deleted))
+    def test_cleanup_deletes_every_tagged_rule_and_no_other(self):
+        other = self._run("setup_iptables.sh", interface="wg-t2")  # its tag begins like wg-t's
+        for _ in range(2):  # a second setup doubles none
+            self.assertEqual(len(self._run("setup_iptables.sh")), 9 + 9)
+        self.assertEqual(self._run("cleanup_iptables.sh"), other)
+
+    def test_cleanup_finds_the_rules_of_another_route_and_port(self):
+        # It wrote them anew from today's route and port, so the old ones stayed for good.
+        self._run("setup_iptables.sh")
+        self.assertEqual(self._run("cleanup_iptables.sh", ROUTE="", NGINX_PORT="80"), [])
+
+    def test_the_wan_interface_is_the_word_after_dev(self):
+        for route in ("default dev ppp0 scope link", "default via 10.0.0.1 dev ppp0 proto dhcp\ndefault via 10.0.0.2 dev eth9"):
+            nat = [rule for rule in self._run("setup_iptables.sh", ROUTE=route) if "MASQUERADE" in rule]
+            self.assertEqual(len(nat), 1)
+            self.assertIn("-o ppp0 ", nat[0])
+
+    def test_a_rule_that_cannot_be_added_or_removed_is_said(self):
+        self.assertEqual(len(self._run("setup_iptables.sh", code=1, FAILS="172.16.0.0/12")), 8)
+        self.assertEqual(len(self._run("cleanup_iptables.sh", code=1, FAILS="MASQUERADE")), 1)
+
+
+class StartScriptTests(unittest.TestCase):
+    """scripts/start.sh's writer of the credential files, on its own."""
+
+    def _write(self, before):
+        tmp = Path(tempfile.mkdtemp(prefix="awg-start-"))
+        file = tmp / ".htpasswd"
+        file.write_text("admin:$6$old\n", encoding="utf-8")
+        before(tmp)
+        source = (Path(WEB_UI_DIR).parent / "scripts" / "start.sh").read_text(encoding="utf-8")
+        writer = source[source.index("write_htpasswd() {") : source.index("\n}\n", source.index("write_htpasswd() {")) + 3]
+        script = f"chown() {{ :; }}\n{writer}\nwrite_htpasswd '{file}' admin '$6$new' && echo written"
+        ran = subprocess.run(["sh", "-c", script], check=False, capture_output=True, text=True)
+        return ran, file.read_text(encoding="utf-8")
+
+    def test_a_credential_is_replaced(self):
+        ran, stored = self._write(lambda tmp: None)
+        self.assertEqual((ran.stdout, stored), ("written\n", "admin:$6$new\n"))
+
+    def test_one_that_cannot_be_written_keeps_the_old(self):
+        # An empty file let nobody in, and a boot without NGINX_PASSWORD made it admin/changeme.
+        ran, stored = self._write(lambda tmp: (tmp / ".htpasswd.tmp").mkdir())
+        self.assertEqual((ran.stdout, stored), ("", "admin:$6$old\n"))
+        self.assertIn("could not write", ran.stderr)
 
 
 class LiveConfigTests(_Base):
@@ -344,7 +459,7 @@ class AutoStartTests(_Base):
         # `status` is the last start/stop; until 2.4 a creation-time flag decided.
         was_running = self._server("was-running", "10.51.0.0/24", 51951)
         stopped = self._server("stopped-by-hand", "10.52.0.0/24", 51952)
-        no_conf = self._server("no-conf", "10.53.0.0/24", 51953)
+        no_conf = self._server("no-conf", "10.53.0.0/24", 51953)  # written again
         broken = self._server("broken", "10.54.0.0/24", 51954)
         already_up = self._server("already-up", "10.57.0.0/24", 51957)
         for server in (was_running, no_conf, broken, already_up):
@@ -359,7 +474,8 @@ class AutoStartTests(_Base):
             self.manager.auto_start_servers()
 
         brought_up = [argv[2] for argv in self.fake.argvs() if argv[:2] == ["/usr/bin/awg-quick", "up"]]
-        self.assertEqual(sorted(brought_up), sorted([was_running["interface"], broken["interface"]]))
+        self.assertEqual(sorted(brought_up), sorted([was_running["interface"], no_conf["interface"], broken["interface"]]))
+        self.assertTrue(os.path.exists(no_conf["config_path"]))
         self.assertEqual(self.manager.get_server(stopped["id"])["status"], "stopped")
 
     def test_the_old_creation_flag_is_dropped_on_load(self):
@@ -504,6 +620,27 @@ class HttpsGetTests(unittest.TestCase):
     def test_bound_to_a_source_address_only_when_given_one(self):
         _, cls, _ = self._get(source_ip="10.0.0.1")
         self.assertEqual(cls.call_args.kwargs["source_address"], ("10.0.0.1", 0))
+
+    def test_from_a_source_address_only_ipv4_is_tried(self):
+        # An IPv6 address cannot be reached from it, and its error came last and hid the real one.
+        from core import helpers
+
+        _, _, connection = self._get(source_ip="10.0.0.1")
+        found = [(2, 1, 6, "", ("192.0.2.1", 443)), (2, 1, 6, "", ("192.0.2.2", 443))]
+        with (
+            mock.patch.object(helpers.socket, "getaddrinfo", return_value=found) as asked,
+            mock.patch.object(
+                helpers.socket, "create_connection", side_effect=[TimeoutError("timed out"), "connected"]
+            ) as tried,
+        ):
+            self.assertEqual(connection._create_connection(("a.test", 443), 3, ("10.0.0.1", 0)), "connected")
+            tried.side_effect = TimeoutError("timed out")
+            with self.assertRaisesRegex(TimeoutError, "timed out"):
+                connection._create_connection(("a.test", 443), 3, ("10.0.0.1", 0))
+        self.assertEqual(asked.call_args.args, ("a.test", 443, helpers.socket.AF_INET, helpers.socket.SOCK_STREAM))
+        self.assertEqual(tried.call_args_list[0].args, (("192.0.2.1", 443), 3, ("10.0.0.1", 0)))
+
+    def test_not_bound_without_one(self):
         _, cls, _ = self._get()
         self.assertIsNone(cls.call_args.kwargs["source_address"])
 

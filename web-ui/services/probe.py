@@ -57,6 +57,7 @@ ATTEMPTS_MAX_BYTES = 2048  # more per tick is a session, not attempts
 TICKS = 2  # ticks running a trigger needs
 CAPTURE_SECONDS = 10
 CAPTURE_LIMIT = 64
+DATAGRAM_LIMIT = 2048  # bytes; an initiation above it is no device's (148 + S1, within an MTU)
 REST_SECONDS = 300
 
 _FIELD = re.compile(r"(src|dst|sport|dport)=(\S+)")
@@ -241,8 +242,8 @@ class Probe:
             peers = interfaces[server["interface"]]
             for client in server.get("clients", []):
                 clients[client.get("id")] = (server, client, peers.get(client.get("client_public_key")) or {})
-        self._end_verdicts(at, clients)
         refreshed = self._watch_flows(at, running)
+        self._end_verdicts(at, clients, refreshed)
         grew = self._watch_clients(at, clients)
         if self._job is not None and self._job["done"]:
             job, self._job = self._job, None
@@ -329,7 +330,9 @@ class Probe:
                 self._capture(servers_by_port[source[0]], source, flow["since"], clients)
                 return
         for client_id, state in self._clients.items():
-            if state["ticks"] < TICKS or client_id in self._verdicts:
+            held = self._verdicts.get(client_id)
+            # The server reads an old config's attempts now: it was re-imported, and is judged anew.
+            if state["ticks"] < TICKS or (held and held["diagnosis"]["verdict"] == "maybe_blocked"):
                 continue
             server, _client, info = clients[client_id]
             match = _ENDPOINT.fullmatch(info.get("endpoint") or "")
@@ -367,7 +370,9 @@ class Probe:
         def run():
             try:
                 datagrams = self.capture(port, src, sport, CAPTURE_SECONDS, CAPTURE_LIMIT)
-                found = [initiation.identify(datagram, private_key, keys) for datagram in datagrams]
+                # Every offset of one is tried: a stranger's 64 KB ones would take minutes of CPU.
+                small = [datagram for datagram in datagrams if len(datagram) <= DATAGRAM_LIMIT]
+                found = [initiation.identify(datagram, private_key, keys) for datagram in small]
                 job["initiations"] = [one for one in found if one is not None]
                 if job["initiations"]:
                     job["country"] = self.lookup_geoip(src)[1]
@@ -392,7 +397,7 @@ class Probe:
     def _judge(self, at, job, running, clients):
         """The verdicts a finished capture gives, per non-suspended client it names."""
         server = running.get(job["server_id"])
-        if server is None:  # stopped meanwhile
+        if server is None or (server.get("transport_params") or {}) != job["params"]:  # stopped or changed meanwhile
             return
         by_key = {client.get("client_public_key"): client for client in server.get("clients", [])}
         named = {}
@@ -406,16 +411,18 @@ class Probe:
         params = job["params"]
         for client_id, initiations in named.items():
             server, client, info = clients[client_id]
+            names = initiation.mismatch(initiations, params)
             held = self._verdicts.get(client_id)
-            if held is not None:  # the same device from a new port
-                held["source"] = job["source"]
-                held["diagnosis"]["endpoint"] = format_endpoint(*job["source"][1:])
-                held["diagnosis"]["last_attempt"] = int(at)
-                continue
+            if held is not None:
+                self._resting[job["source"]] = at + REST_SECONDS
+                if names == held["diagnosis"]["mismatch"]:  # the same device from a new port
+                    held["source"] = job["source"]
+                    held["diagnosis"]["endpoint"] = format_endpoint(*job["source"][1:])
+                    held["diagnosis"]["last_attempt"] = int(at)
+                    continue
             handshake_at = info.get("handshake_at")
             if handshake_at != job["handshakes"].get(client_id):
                 continue  # it connected meanwhile
-            names = initiation.mismatch(initiations, params)
             if names:
                 verdict, attempts = "old_config", len(initiations)
             elif sum(initiation.matches(one, params) for one in initiations) >= 2:
@@ -447,6 +454,7 @@ class Probe:
                 "handshake_at": handshake_at,
                 "source": job["source"],
                 "rx_base": rx_base,
+                "params": params,
                 "diagnosis": diagnosis,
             }
             detail = {key: value for key, value in diagnosis.items() if key != "since"}
@@ -458,16 +466,25 @@ class Probe:
         seen = [value for value in (flow.get("seen_at"), state.get("grew_at")) if value]
         return int(max(seen) if seen else at)
 
-    def _end_verdicts(self, at, clients):
-        """A moved handshake recovers a verdict; a suspend, a delete or a server stop
-        ends it silently."""
+    def _end_verdicts(self, at, clients, refreshed):
+        """A moved handshake recovers a verdict; a suspend, a delete, a server stop or other
+        server parameters (it was judged by the old ones) end it silently. Not an old config
+        whose own device still tries, `refreshed`: the handshake is that of another device on
+        the same config, and the two would take turns, an alert each."""
         for client_id, verdict in list(self._verdicts.items()):
             entry = clients.get(client_id)
-            if entry is None or entry[1].get("suspended") or entry[0]["id"] != verdict["server_id"]:
+            if (
+                entry is None
+                or entry[1].get("suspended")
+                or entry[0]["id"] != verdict["server_id"]
+                or (entry[0].get("transport_params") or {}) != verdict["params"]
+            ):
                 del self._verdicts[client_id]
                 continue
             server, client, info = entry
             handshake_at = info.get("handshake_at")
+            if verdict["diagnosis"]["verdict"] == "old_config" and verdict["source"] in refreshed:
+                continue
             if handshake_at is not None and handshake_at != verdict["handshake_at"]:
                 del self._verdicts[client_id]
                 diagnosis = verdict["diagnosis"]

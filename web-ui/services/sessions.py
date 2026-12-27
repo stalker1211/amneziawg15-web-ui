@@ -28,7 +28,7 @@ def ended(session):
     """client.offline's detail: from the session's first tick to the last one its received
     counter grew."""
     return {
-        "duration_s": int(session["last_at"] - session["since"]),
+        "duration_s": max(0, int(session["last_at"] - session["since"])),  # the clock may be set back
         "received_bytes": session["received"],
         "sent_bytes": session["sent"],
     }

@@ -22,9 +22,14 @@ mkdir -p /etc/amnezia
 hash_password() {
     printf '%s' "$1" | openssl passwd -6 -stdin
 }
-# write_htpasswd <file> <user> <hash>
+# write_htpasswd <file> <user> <hash>: whole or not at all. On a full volume the old one
+# stays, or an empty file would let nobody in.
 write_htpasswd() {
-    printf '%s:%s\n' "$2" "$3" > "$1.tmp"
+    if ! printf '%s:%s\n' "$2" "$3" > "$1.tmp"; then
+        rm -f "$1.tmp"
+        echo "WARNING: could not write $1 (is the volume full?); what is stored there stays" >&2
+        return 1
+    fi
     # nginx's workers run as `nginx`: a root-only file is a 500 on every request.
     chown root:nginx "$1.tmp"
     chmod 640 "$1.tmp"
@@ -38,8 +43,7 @@ if [ -n "${NGINX_PASSWORD:-}" ]; then
         echo "FATAL: failed to generate the nginx Basic Auth password hash" >&2
         exit 1
     fi
-    write_htpasswd "$HTPASSWD" "$user" "$hash"
-    echo "Basic Auth: user '$user', password from NGINX_PASSWORD"
+    write_htpasswd "$HTPASSWD" "$user" "$hash" && echo "Basic Auth: user '$user', password from NGINX_PASSWORD"
 elif [ -s "$HTPASSWD" ]; then
     if [ -n "${NGINX_USER:-}" ] && [ "$NGINX_USER" != "$stored_user" ]; then
         write_htpasswd "$HTPASSWD" "$NGINX_USER" "$(cut -d: -f2- "$HTPASSWD")"
@@ -49,8 +53,8 @@ elif [ -s "$HTPASSWD" ]; then
     echo "Basic Auth: user '$(cut -d: -f1 "$HTPASSWD")', the stored password"
 else
     user="${NGINX_USER:-admin}"
-    write_htpasswd "$HTPASSWD" "$user" "$(hash_password changeme)"
-    echo "WARNING: Basic Auth is $user/changeme (no NGINX_PASSWORD, nothing stored): change it in Settings"
+    write_htpasswd "$HTPASSWD" "$user" "$(hash_password changeme)" \
+        && echo "WARNING: Basic Auth is $user/changeme (no NGINX_PASSWORD, nothing stored): change it in Settings"
 fi
 
 # The monitor sign-in: a second credential, user `monitor`, that opens GET /api/summary
@@ -64,8 +68,7 @@ if [ -n "${MONITOR_PASSWORD:-}" ]; then
         echo "FATAL: failed to generate the monitor sign-in's password hash" >&2
         exit 1
     fi
-    write_htpasswd "$MONITOR_HTPASSWD" monitor "$hash"
-    echo "Monitor sign-in: on, password from MONITOR_PASSWORD"
+    write_htpasswd "$MONITOR_HTPASSWD" monitor "$hash" && echo "Monitor sign-in: on, password from MONITOR_PASSWORD"
     # Settings refuses this (core/settings.py Access); a boot only says so.
     salt=$(cut -d'$' -f3 "$HTPASSWD")
     if [ "$(printf '%s' "$MONITOR_PASSWORD" | openssl passwd -6 -salt "$salt" -stdin)" = "$(cut -d: -f2- "$HTPASSWD")" ]; then

@@ -86,6 +86,15 @@ class SessionTests(unittest.TestCase):
         # Counted from the baseline: the panel did not see the start.
         self.assertEqual(offline["detail"], {"duration_s": 0, "received_bytes": 0, "sent_bytes": 0})
 
+    def test_a_clock_set_back_makes_no_negative_session(self):
+        from services.sessions import Sessions
+
+        sessions = Sessions()
+        sessions.tick(10_000, [("a", True, 100, 0)])
+        sessions.tick(2_800, [("a", True, 200, 0)])
+        ((event, _, detail),) = sessions.tick(2_807, [("a", False, 200, 0)])
+        self.assertEqual((event, detail["duration_s"]), ("client.offline", 0))
+
     def test_a_failed_read_ends_nothing_and_a_stop_ends_all(self):
         self.tick(T0, [])
         with mock.patch.object(self.manager.netinfo, "lookup_geoip", return_value=(None, None)):

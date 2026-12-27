@@ -46,11 +46,17 @@ class TrafficHistory:
         `samples` was deleted, and its history goes.
         """
         with self._lock:
-            if self._last_at is not None and at <= self._last_at:
+            if at == self._last_at:
                 return
+            if self._last_at is not None and at < self._last_at:
+                # The clock was set back. What it recorded ahead of itself goes, as in load:
+                # waiting for it to catch up froze the graph, then drew the pause as one tick.
+                for server in self._servers.values():
+                    server.forget_after(at)
+                self._last_at = None
             interval = at - self._last_at if self._last_at is not None else self.TICK_SECONDS
             self._last_at = at
-            if self.since is None:
+            if self.since is None or self.since > at:
                 self.since = at
             for server_id in [sid for sid in self._servers if sid not in samples]:
                 del self._servers[server_id]
@@ -158,6 +164,12 @@ class _ServerHistory:
 
     def stopped(self):
         self.counters, self.from_zero = {}, True
+
+    def forget_after(self, at):
+        while self.ticks and self.ticks[-1][0] >= at:
+            self.ticks.pop()
+        while self.minutes and self.minutes[-1][0] > at:
+            self.minutes.pop()
 
     def add(self, at, interval, clients):
         data, counters = {}, {}

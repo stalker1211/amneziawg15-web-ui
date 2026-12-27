@@ -7,7 +7,8 @@ INTERFACE=$1
 SUBNET=$2
 
 # Detect WAN interface (default route) and configure LAN blocking.
-WAN_IF=${WAN_IF:-$(ip route show default 2>/dev/null | awk '{print $5}' | head -n1)}
+# The word after `dev`: a route without a gateway has it in another place.
+WAN_IF=${WAN_IF:-$(ip route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')}
 # BLOCK_LAN_CIDRS: 1=block VPN -> private LAN ranges and the panel, 0=allow.
 BLOCK_LAN_CIDRS=${BLOCK_LAN_CIDRS:-1}
 # The panel's port: nginx's, NGINX_PORT, inherited from the panel's environment.
@@ -57,32 +58,43 @@ TAG=(-m comment --comment "awg:$INTERFACE")
 # Start clean: a reapply, or a start after a crash, would otherwise double the rules.
 "$(dirname "$0")/cleanup_iptables.sh" "$INTERFACE" "$SUBNET" >/dev/null 2>&1 || true
 
+# Add a rule. One that fails is said at the end, after the others: Block LAN without one of its
+# drops is still better than none.
+FAILED=0
+rule() {
+    iptables "$@" || FAILED=1
+}
+
 # Block LAN (optional): drop traffic from $SUBNET to private LAN ranges, and keep the
 # tunnel's clients off the panel. nginx listens on every address, so the tunnel's own
 # address (and the container's) would otherwise open it. That rule is INPUT, which
 # the FORWARD drops never see, and it goes ahead of the tunnel's ACCEPT below.
 if [ "$BLOCK_LAN_CIDRS" = "1" ]; then
-    iptables -A INPUT -i "$INTERFACE" -p tcp --dport "$PANEL_PORT" "${TAG[@]}" -j DROP
-    iptables -A FORWARD -s "$SUBNET" -d 192.168.0.0/16 "${TAG[@]}" -j DROP
-    iptables -A FORWARD -s "$SUBNET" -d 10.0.0.0/8 "${TAG[@]}" -j DROP
-    iptables -A FORWARD -s "$SUBNET" -d 172.16.0.0/12 "${TAG[@]}" -j DROP
+    rule -A INPUT -i "$INTERFACE" -p tcp --dport "$PANEL_PORT" "${TAG[@]}" -j DROP
+    rule -A FORWARD -s "$SUBNET" -d 192.168.0.0/16 "${TAG[@]}" -j DROP
+    rule -A FORWARD -s "$SUBNET" -d 10.0.0.0/8 "${TAG[@]}" -j DROP
+    rule -A FORWARD -s "$SUBNET" -d 172.16.0.0/12 "${TAG[@]}" -j DROP
 fi
 # Allow traffic on the TUN interface
-iptables -A INPUT -i "$INTERFACE" "${TAG[@]}" -j ACCEPT
-iptables -A OUTPUT -o "$INTERFACE" "${TAG[@]}" -j ACCEPT
+rule -A INPUT -i "$INTERFACE" "${TAG[@]}" -j ACCEPT
+rule -A OUTPUT -o "$INTERFACE" "${TAG[@]}" -j ACCEPT
 
 # Allow forwarding traffic only from the VPN
-iptables -A FORWARD -i "$INTERFACE" -o "$WAN_IF" -s "$SUBNET" "${TAG[@]}" -j ACCEPT
+rule -A FORWARD -i "$INTERFACE" -o "$WAN_IF" -s "$SUBNET" "${TAG[@]}" -j ACCEPT
 
 # Allow established and related connections (each server keeps its own copy)
-iptables -A FORWARD -m state --state ESTABLISHED,RELATED "${TAG[@]}" -j ACCEPT
+rule -A FORWARD -m state --state ESTABLISHED,RELATED "${TAG[@]}" -j ACCEPT
 
 # Enable NAT for VPN traffic
 if [ -z "${ENABLE_NAT:-}" ] || [ "${ENABLE_NAT:-}" = "1" ]; then
-    iptables -t nat -A POSTROUTING -s "$SUBNET" -o "$WAN_IF" "${TAG[@]}" -j MASQUERADE
+    rule -t nat -A POSTROUTING -s "$SUBNET" -o "$WAN_IF" "${TAG[@]}" -j MASQUERADE
     echo "NAT enabled for subnet $SUBNET"
 else
     echo "NAT not enabled as per configuration"
 fi
 
+if [ "$FAILED" = "1" ]; then
+    echo "Some iptables rules of $INTERFACE could not be added" >&2
+    exit 1
+fi
 echo "iptables rules set up successfully for $INTERFACE"

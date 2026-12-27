@@ -137,6 +137,9 @@ def _print_client(client, traffic, color_enabled):
     print(f"\t  last handshake: {hs}  rx = {rx}  tx = {tx}")
 
 
+REFRESH_TIMEOUT_SECONDS = 30
+
+
 def main():
     """Main entry point."""
     p = argparse.ArgumentParser(description="Show AmneziaWG Web UI server/client status")
@@ -172,8 +175,13 @@ def main():
 
         sid = server.get("id")
         if args.refresh_egress and sid:
-            refreshed_probe, refresh_err = _call("POST", f"{base}/api/servers/{sid}/egress-ip", credentials, args.timeout)
-            if not refresh_err and isinstance(refreshed_probe, dict):
+            # A dead exit is the slow one: two services and the DNS check, each with its own wait.
+            timeout = max(args.timeout, REFRESH_TIMEOUT_SECONDS)
+            refreshed_probe, refresh_err = _call("POST", f"{base}/api/servers/{sid}/egress-ip", credentials, timeout)
+            if refresh_err or not isinstance(refreshed_probe, dict):
+                print(f"The egress IP of {server.get('name', sid)} was not refreshed, the last one follows: {refresh_err}",
+                      file=sys.stderr)  # fmt: skip
+            else:
                 server["egress_probe"] = refreshed_probe  # the whole probe, geo label included
 
         sname = _colorize(server.get("name", "-"), _Ansi.BOLD, _Ansi.CYAN, enabled=color_enabled)

@@ -65,7 +65,7 @@ class GeoIpTests(_Base):
             return self.net.lookup_geoip(ip), get
 
     def test_non_public_or_invalid_addresses_are_not_looked_up(self):
-        for ip in ("10.0.0.1", "127.0.0.1", "192.168.1.1", "203.0.113.9", "not-an-ip", "", None, 42):
+        for ip in ("10.0.0.1", "127.0.0.1", "192.168.1.1", "100.100.100.100", "203.0.113.9", "not-an-ip", "", None, 42):
             result, get = self._lookup(ip)
             self.assertEqual(result, (None, None), ip)
             get.assert_not_called()

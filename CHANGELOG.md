@@ -1,5 +1,51 @@
 # CHANGELOG
 
+## Version 2.14.8 (unreleased)
+
+A review of the whole backend, and the fixes to what it found. No device that connects today has to re-import its config.
+
+### Security
+- **Nobody without the password can forge a line in the log any more.** A request for a missing file under
+  `/static/`, which asks for no sign-in, could put a line of its own into nginx's error log: a failed
+  sign-in that never was, in Activity and Telegram, and enough of them pushed the real events out.
+- **A server that does not stop keeps its firewall rules.** They went first, so when the stop failed it ran
+  on without NAT and without *Block private LAN ranges*.
+- Rules are removed by their tag, so none stays behind after the container's network or the panel's port
+  changed. A rule that cannot be added is logged.
+
+### Clients
+- **An emptied field is the default again.** Clearing a timer, the padding or Jc, Jmin or Jmax in a client's
+  settings said "saved" and kept the old value.
+- **Old config and Maybe blocked are judged anew** when the client was re-imported but is still blocked, and
+  when the server's parameters change. With one config on two devices, of which one was re-imported, the
+  alert came every two minutes; now once.
+- AllowedIPs takes no address with a scope id (`fe80::1%eth0`), which no device can use.
+- Clients of a server from before 1.6 without obfuscation get a config their device can load: it had
+  `H1 = 0`.
+
+### Servers
+- **Deleting a server that does not stop is refused.** It said "deleted" while the interface ran on. One whose
+  daemon had died left its firewall rules behind.
+- **A start that fails says so** after creating a server or saving its parameters; the page said "started" or
+  "saved".
+- A missing or damaged `.conf` is written again at each start.
+
+### When the disk is full
+- **The servers come up.** A new public IP or a changed variable kept the panel, and every server, from
+  starting.
+- **A change that cannot be saved is undone**, and the page says why. The panel went on with it until its
+  next restart. A server's `.conf` is no longer emptied.
+- `NGINX_PASSWORD` no longer empties the stored sign-in, after which nobody could sign in.
+
+### Alerts, graphs and checks
+- **No false health alert** when Docker's check falls into the panel's own restart of a server.
+- **The traffic graphs go on when the clock is set back.** They stopped until it had caught up, then drew
+  the whole pause as one spike.
+- A failed egress check gives the real reason ("timed out"), not "Name has no usable address".
+- Telegram that stops for good after an outage says so in the log.
+- A user name that starts with `#` and a password over 256 bytes are refused: with either nobody could sign in.
+- `scripts/api_status.py --refresh-egress` says when an egress was not refreshed.
+
 ## Version 2.14.7 (2026-12-27)
 
 ### Image
