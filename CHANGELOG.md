@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Version 2.14.7 (2026-12-27)
+
+### Image
+- **Go 1.26.12** for the daemon's build, with the newest `golang.org/x/crypto`, `x/net` and `x/sys`.
+  The advisories it fixes are in Go's HTTP code, which the daemon does not contain. Servers behave as
+  before, and no device has to re-import its config.
+
 ## Version 2.14.6 (2026-12-27)
 
 ### A restart loses nothing

@@ -1,6 +1,6 @@
 # Pinned so rebuilding an old release cannot jump an Alpine major; bump deliberately.
 ARG ALPINE_VERSION=3.24
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 
 ############################
 # Build: amneziawg-go
@@ -17,9 +17,9 @@ WORKDIR /src/amneziawg-go
 # selection takes the max of both, so pinning below upstream is a no-op.
 RUN git clone https://github.com/amnezia-vpn/amneziawg-go.git . \
     && git checkout "${AWG_GO_REF}" \
-    && go get golang.org/x/crypto@v0.59.0 \
-    && go get golang.org/x/net@v0.63.0 \
-    && go get golang.org/x/sys@v0.50.0 \
+    && go get golang.org/x/crypto@v0.62.0 \
+    && go get golang.org/x/net@v0.65.0 \
+    && go get golang.org/x/sys@v0.51.0 \
     && go mod tidy \
     && make
 
