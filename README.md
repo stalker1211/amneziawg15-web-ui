@@ -7,7 +7,7 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-Current version: **2.14.5**
+Current version: **2.14.6**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -245,8 +245,8 @@ An invalid value is logged and ignored.
 |----------|---------|---------|
 | `NGINX_USER` / `NGINX_PASSWORD` | `admin` / `changeme` | The Basic Auth sign-in, stored hashed in `/etc/amnezia/.htpasswd`; see [Security](#security) |
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
-| `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co) |
-| `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers. ⚙ → Privacy can test it and shows how it has answered |
+| `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co, and ipinfo.io when that fails) |
+| `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers, then ipinfo.io. ⚙ → Privacy can test it and shows how it has answered |
 | `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server (the next one when the first fails), and each server's DNS for whoami.ds.akahelp.net (Akamai), which names the resolver behind it, or for example.com when that gets nothing. A failed check is repeated after 10 minutes. A new public IP goes into the client configs at once |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |

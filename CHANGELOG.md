@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## Version 2.14.6 (2026-12-27)
+
+### A restart loses nothing
+- **Activity is kept.** The newest 1000 events outlive a restart of the container, an image update and
+  a crash, in `web_activity.jsonl` beside `web_config.json`. "To re-import" keeps its reason with them.
+- **The traffic graphs go on**, with a gap for the time the panel was down.
+- **Last seen and place stay**, for a client that has not connected since its server started. It is
+  offline all the same, and `GET /api/summary` has them too.
+- **A stop ends the sessions**: Activity has "went offline" for each connected client, with its time and
+  traffic, then the servers' start, then the clients as they come back.
+- A health problem from before a restart is cleared once it is gone.
+- The graphs, Last seen and the end of a session are saved when the container stops, in
+  `web_state.json`. After a crash the graphs are from the stop before it.
+- Both files hold the clients' IP addresses, so a backup of `/etc/amnezia` has them now. An older image
+  ignores them.
+- The Traffic and Activity dialogs say since when they reach back.
+
+### Country warning
+- **Activity warns when a client connects from a country you did not pick**, which is how a leaked
+  config shows. Switch it on in the client's settings, under **Enabled**, and pick the countries: those
+  it was seen in come first, and none is picked for you.
+- Once for a country, until the client is back in one of yours. It is also a `warning` line in `docker
+  logs` (`client.country`) and one of Telegram's *Alerts*.
+- It never blocks, and the client's config stays as it is: nothing to re-import. Without GeoIP there is
+  no warning, and the row says so.
+- `POST /api/servers/<id>/clients/<cid>/country-warning`.
+
+### GeoIP
+- **ipinfo.io answers when ipapi.co does not**, so a refusal ("too many requests") no longer leaves the
+  page without flags and places. A GeoIP provider of your own is still asked first.
+- **A service that refuses is left alone for an hour**: asking on only prolonged it.
+- Each source but the last gets one second of a lookup's two; ipapi.co had both.
+
 ## Version 2.14.5 (2026-12-26)
 
 ### The server card
