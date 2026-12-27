@@ -257,8 +257,8 @@ class ServerUi {
                     <span id="band-${id}" class="band-nums text-gray-700 dark:text-[#bac5d4]">${ServerUi.bandNumsHtml(server)}</span>
                 </button>
                 <div class="card-side well text-gray-700 dark:text-[#bac5d4]">
-                    <div class="card-line"><span class="section-title">Egress</span>${egress}</div>
-                    <div class="card-line"><span class="section-title">DNS</span>${ServerUi.dnsHtml(server, safe)}</div>
+                    <div class="card-line"><span class="section-title" data-tip="egress-part" title="Egress">Egress</span>${egress}</div>
+                    <div class="card-line"><span class="section-title" data-tip="dns-part" title="DNS">DNS</span>${ServerUi.dnsHtml(server, safe)}</div>
                     <button type="button" class="icon-btn card-again" data-action="probe-egress" data-server="${id}" data-tip="egress" aria-label="Check egress IP and DNS again" title="Check egress IP and DNS again">${icon('refresh', 'w-3.5 h-3.5')}</button>
                 </div>
             </div>` : '';

@@ -9,10 +9,17 @@
   the Attention box. Its clients connect and resolve no name, which the card used to pass as fine.
 - **The totals moved beside the graph**, next to the rate now, with the date they count from.
 - **The ↻'s tip shows both checks**, the egress and the DNS: through what, the address found with
-  its flag, place and owner, and when it is checked next.
+  its flag, place and owner, and when it is checked next. The words **Egress** and **DNS** have
+  their own part of it.
 - A place that does not fit loses its country, then its region, instead of taking a second line.
 - The graph has a tip with the last hour's peak and average.
 - A tip over the totals no longer closes at each update.
+
+### Activity
+- **A lost way out is in Activity and in `docker logs`**: "No external access from home" when a
+  server's egress check fails after it had worked, "home has external access again" when it is back,
+  and the same for its DNS server. Once each, however often it is checked. A server that never had a
+  way out says nothing, and the card keeps its ✓. Not among Telegram's *Alerts*, only in *Everything*.
 
 ### Panel settings
 - **⚙ is half as long**: a row per setting, with its state or what it does in a few words. The rest is
@@ -41,6 +48,7 @@
 ### Fields
 - **Every field is one box with its name inside**, so the boxes of a form line up. Names, values and
   buttons have one size, and what a machine reads is in the fixed-width font.
+- **The sections' titles stand out**: larger and in the text's colour, in every form.
 
 ### Fixed
 - A second press of Create or Save while the first was being saved made two clients.

@@ -118,6 +118,9 @@
     .hint-pinned { @apply block font-medium text-rose-700 dark:text-[#fda4af]; }
     /* The eyebrow over a group: lan-dash's 11.5 px, .07em apart. */
     .section-title { @apply text-[11.5px] leading-4 font-semibold uppercase tracking-[.07em] text-gray-700 dark:text-[#bac5d4]; }
+    /* Over a section of a drawer it is a heading: larger, in ink, or the names under it outweigh it.
+       "Advanced" holds sections, so it looks the same. */
+    .drawer-body .section-title, #advanced > summary { @apply text-[13px] leading-[18px] font-semibold uppercase tracking-[.06em] text-gray-900 dark:text-[#f1f5f9]; }
 
     /* The coloured notices, in one place. On a white page the -50 backgrounds with -200
        borders were too pale to see; dark mode keeps its own look. Amber asks for

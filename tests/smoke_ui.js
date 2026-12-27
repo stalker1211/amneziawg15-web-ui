@@ -847,6 +847,59 @@ function check(label, condition, detail) {
     });
     check('a card\'s last line and its tip say each event as Activity does', said.differ.length === 0, said);
 
+    // An exit or a DNS server lost and back (2.14.3), in the card's own words; no mark on the
+    // graph, and not the alert a card's last line keeps.
+    const lost = await page.evaluate(() => {
+        const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.replace(/\s+/g, ' ').trim(); };
+        const say = (event, detail) => {
+            const [icon, tone, title, more] = amneziaApp.activityText({ event, server: '<i>home</i>', detail });
+            return `${icon} ${tone} ${text(title)} | ${text(more)}`;
+        };
+        return {
+            said: [
+                say('check.fail', { check: 'egress', error: 'https://ident.me: <b>timed out</b>' }),
+                say('check.ok', { check: 'egress', ip: '198.51.100.9', label: 'Latvia / Riga', country: 'LV' }),
+                say('check.fail', { check: 'dns', error: '192.0.2.1 did not answer' }),
+                say('check.ok', { check: 'dns', ip: '192.0.2.1' }),
+            ],
+            quiet: ['check.fail', 'check.ok'].every((name) => !window.ModalUi.MARKS.includes(name) && !window.ModalUi.FOOT_EVENTS.has(name)),
+            health: window.ModalUi.isOfKind({ kind: 'health', event: 'check.fail' }, 'health'),
+        };
+    });
+    check('an exit or a DNS server lost and back, said as the card says it', lost.quiet && lost.health
+        && lost.said[0] === 'alert pill-warn No external access from <i>home</i> | https://ident.me: <b>timed out</b>'
+        && /^check pill-ok <i>home<\/i> has external access again \| \S*198\.51\.100\.9 · Latvia \/ Riga$/u.test(lost.said[1].replace('🇱🇻 ', '🇱🇻'))
+        && lost.said[2] === 'alert pill-warn No DNS answer for <i>home</i> | 192.0.2.1 did not answer'
+        && lost.said[3] === 'check pill-ok DNS answers <i>home</i> again | 192.0.2.1', lost);
+
+    // A section's title in a drawer is a heading, over the names of its settings; on a card it is
+    // a small label beside a value.
+    const headings = await page.evaluate(async () => {
+        const server = amneziaApp.lastServers.find((s) => s.clients.length);
+        const look = (el) => { const c = getComputedStyle(el); return `${c.fontSize} ${c.fontWeight} ${c.textTransform} ${c.color}`; };
+        const card = document.querySelector('.card-line .section-title');
+        const out = { card: look(card), drawers: {} };
+        for (const [name, open] of Object.entries({
+            settings: () => amneziaApp.openSettings(), server: () => amneziaApp.showServerConfig(server.id), create: () => amneziaApp.openCreateServerModal(),
+            client: () => amneziaApp.showClientParamsModal(server.id, server.clients[0].id), add: () => amneziaApp.addClient(server.id),
+        })) {
+            await open();
+            const advanced = document.getElementById('advanced');
+            if (advanced) advanced.open = true;
+            const titles = [...document.querySelectorAll('#drawerBody .section-title'), ...document.querySelectorAll('#advanced > summary')];
+            out.drawers[name] = [titles.length, [...new Set(titles.map(look))].join(' and ')];
+            window.Ui.closeDrawer();
+        }
+        const ink = document.createElement('span');
+        ink.className = 'text-gray-900 dark:text-[#f1f5f9]';
+        document.body.append(ink);
+        out.want = `13px 600 uppercase ${getComputedStyle(ink).color}`;
+        ink.remove();
+        return out;
+    });
+    check('a section\'s title in every drawer is a heading, Advanced too, and on a card a small label', /^11\.5px /.test(headings.card)
+        && Object.values(headings.drawers).every(([n, look]) => n >= 3 && look === headings.want), headings);
+
     // The last handshake's symbol: joined and green to 180 s, joined and yellow to 300, apart after.
     const seen = await page.evaluate(() => {
         const cells = (seconds, since) => window.ServerUi.liveCells({ server: { id: 's', status: 'running' }, client: { id: 'c' }, safe: (v) => v,
@@ -928,7 +981,7 @@ function check(label, condition, detail) {
             const line = card().querySelectorAll('.card-line')[1];
             const own = line.querySelector('[data-tip="dns"]');
             return { line: text(line.innerHTML), pill: line.querySelector('.pill')?.textContent || '', tip: own ? text(amneziaApp.dnsTip(own)) : '',
-                again: text(amneziaApp.egressTip(card().querySelector('[data-tip="egress"]'))), mark: card().querySelector('[data-mark]').textContent[0],
+                again: text(amneziaApp.egressTip(card().querySelector('[data-tip="egress"]'))), words: ['egress-part', 'dns-part'].map((name) => text(amneziaApp[name === 'dns-part' ? 'dnsPart' : 'egressPart'](card().querySelector(`[data-tip="${name}"]`)))), mark: card().querySelector('[data-mark]').textContent[0],
                 server: text(amneziaApp.serverTip(card().querySelector('[data-mark]'))),
                 row: [...document.querySelectorAll('#attentionRows .attn-row')].filter((r) => /^⚠.*DNS cut off/.test(text(r.innerHTML))).map((r) => r.querySelector('button').dataset.action).join() };
         };
@@ -954,6 +1007,8 @@ function check(label, condition, detail) {
     check('its tips say what it means for the clients, and the ↻\'s what both checks found, each address with its flag, place and owner',
         /exits elsewhere/.test(dns.leak.tip) && /names do not resolve/.test(dns.blocked.tip) && /may not resolve.*did not answer/.test(dns.failed.tip)
         && /may well resolve.*REFUSED/.test(dns.unknown.tip)
+        // The words Egress and DNS: the same text, each its own part, without when it was checked.
+        && Object.values(dns).every(({ again, words: [out, answer] }) => /^Egress/.test(out) && /^DNS/.test(answer) && again.startsWith(out + answer) && /^Checked/.test(again.slice((out + answer).length)))
         && Object.values(dns).every((seen) => /^Egress via \S+? ?🇳🇱\S+ · .*DNS.*Checked \d/u.test(seen.again) && !/undefined|null/.test(seen.again))
         && /DNS via 🇺🇸192\.0\.2\.1🇳🇱198\.51\.100\.53 · Netherlands \/ Amsterdam, North HollandExample <DNS>Checked/u.test(dns.fine.again)
         && /DNS via 192\.168\.1\.4Cut off: LAN is blocked/.test(dns.blocked.again) && /192\.0\.2\.1No answer/.test(dns.failed.again)
@@ -987,6 +1042,7 @@ function check(label, condition, detail) {
         out.asked = asked;
         const row = name.closest('li');
         for (const [key, el] of Object.entries({ handshake: row.querySelector('[data-tip="handshake"]'), egress: card.querySelector('[data-tip="egress"]'),
+            egressWord: card.querySelector('[data-tip="egress-part"]'), dnsWord: card.querySelector('[data-tip="dns-part"]'),
             graph: card.querySelector('[data-tip="band"]'), city: card.querySelector('.card-place'), from: row.querySelector('[data-cell="place"] > [data-tip="addr"]'),
             publicIp: document.getElementById('refreshIpBtn'), address: row.querySelector('[data-tip="addr"]'), servers: document.querySelector('[data-tip="servers"]'),
             clients: document.querySelector('[data-tip="clients"]'), traffic: document.querySelector('[data-tip="traffic"]'), events: card.querySelector('.card-foot') })) {

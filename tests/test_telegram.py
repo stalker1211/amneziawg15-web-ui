@@ -95,7 +95,7 @@ class _Api(unittest.TestCase):
 
 # The contract's kinds (DEVELOPMENT.md §3) that are not `change`.
 SESSION = ("client.online", "client.offline", "client.old_config", "client.maybe_blocked", "client.recovered")
-HEALTH = ("health.problem", "health.clear", "egress.change", "public_ip.change")
+HEALTH = ("health.problem", "health.clear", "egress.change", "public_ip.change", "check.fail", "check.ok")
 
 
 def kind_of(name):
@@ -116,6 +116,8 @@ class LevelTests(unittest.TestCase):
         self.assertEqual(self.at("alerts"), set(LEVELS) | {"health.clear"})
         self.assertEqual(self.at("changes"), alerts | {name for name in telegram.WORDS if kind_of(name) == "change"})
         self.assertEqual(self.at("all"), set(telegram.WORDS))
+        # A lost exit or DNS is for the log: a server may be meant to have none.
+        self.assertFalse({"check.fail", "check.ok"} & self.at("changes"))
 
     def test_nothing_is_kept_without_a_token_and_a_chat(self):
         for token, chat, level in (("", CHAT, "all"), (TOKEN, "", "all"), (TOKEN, CHAT, "off")):
@@ -139,6 +141,13 @@ class WordsTests(unittest.TestCase):
             (an_event("health.clear", problem="home (wg-1) is down"), "✓ Health problem cleared: home (wg-1) is down"),
             (an_event("egress.change", old="198.51.100.1", new="198.51.100.2", label="Riga / Latvia"),
              "⚠ Egress IP of home changed: 198.51.100.1 → 198.51.100.2 (Riga / Latvia)"),
+            (an_event("check.fail", check="egress", error="https://ident.me: timed out"),
+             "• No external access from home: https://ident.me: timed out"),
+            (an_event("check.ok", check="egress", ip="198.51.100.2", label="Riga / Latvia", country="LV"),
+             "• home has external access again: 198.51.100.2 (Riga / Latvia)"),
+            (an_event("check.fail", check="dns", error="192.0.2.1 did not answer"),
+             "• No DNS answer for home: 192.0.2.1 did not answer"),
+            (an_event("check.ok", check="dns", ip="192.0.2.1"), "• DNS answers home again: 192.0.2.1"),
             (an_event("client.old_config", mismatch=["S1", "H1"], attempts=5, **endpoint),
              "⚠ home: phone is trying with an old config (S1, H1 differ), from 198.51.100.7:4242 (NL)"),
             (an_event("client.recovered", verdict="old_config", duration_s=4000), "✓ home: phone connects again after 1 h 6 min"),

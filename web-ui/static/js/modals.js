@@ -917,6 +917,11 @@ class ModalUi {
                 `${ip(d.old)} → ${ip(d.new)}${d.label ? ` · ${safe(d.label)}` : ''}`],
             'egress.change': ['globe', tones.net, `Egress IP of ${server} changed`,
                 `${ip(d.old)} → ${ip(d.new)}${d.label ? ` · ${safe(d.label)}` : ''}`],
+            // Of the exit or of the DNS server (`check`), once it had worked: the words of the card's lines.
+            'check.fail': ['alert', tones.warn, d.check === 'dns' ? `No DNS answer for ${server}` : `No external access from ${server}`,
+                safe(d.error)],
+            'check.ok': ['check', tones.good, d.check === 'dns' ? `DNS answers ${server} again` : `${server} has external access again`,
+                `${window.ServerUi.placedAddr(d.ip, safe, d.country)}${d.label ? ` · ${safe(d.label)}` : ''}`],
             'auth.fail': ['lock', tones.bad, `Failed sign-in${Number(d.count) > 1 ? `, ${Number(d.count)} times` : ''}`,
                 `from ${ip(d.address)} · ${d.user === null || d.user === undefined ? 'no user' : `user ${mono(d.user)}`}`],
         };

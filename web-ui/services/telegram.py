@@ -111,6 +111,16 @@ def _failed_sign_in(detail):
     return f"Failed sign-in{times}, from {detail.get('address')}"
 
 
+def _check(server, detail, works):
+    """The exit's or the DNS server's check, in Activity's words."""
+    dns = detail.get("check") == "dns"
+    if not works:
+        lost = "No DNS answer for" if dns else "No external access from"
+        return f"{lost} {server}: {detail.get('error')}"
+    back = f"DNS answers {server} again" if dns else f"{server} has external access again"
+    return f"{back}: {detail.get('ip')}" + (f" ({detail['label']})" if detail.get("label") else "")
+
+
 # event -> its line, from the server's name, the client's and the detail.
 WORDS = {
     "server.create": lambda s, c, d: f"Server {s} created",
@@ -147,6 +157,8 @@ WORDS = {
     "health.clear": lambda s, c, d: f"Health problem cleared: {d.get('problem')}",
     "egress.change": lambda s, c, d: f"Egress IP of {s} changed: {_moved(d)}",
     "public_ip.change": lambda s, c, d: f"Public IP changed: {_moved(d)}",
+    "check.fail": lambda s, c, d: _check(s, d, False),
+    "check.ok": lambda s, c, d: _check(s, d, True),
     "auth.fail": lambda s, c, d: _failed_sign_in(d),
 }  # fmt: skip
 

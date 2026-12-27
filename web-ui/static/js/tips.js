@@ -41,7 +41,7 @@ class TipUi {
     registerTips() {
         const tips = {
             server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip, band: this.bandTip,
-            events: this.eventsTip, egress: this.egressTip, 'public-ip': this.publicIpTip,
+            events: this.eventsTip, egress: this.egressTip, 'egress-part': this.egressPart, 'dns-part': this.dnsPart, 'public-ip': this.publicIpTip,
             diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip,
             servers: this.serversTip, clients: this.clientsTip, traffic: this.trafficTip,
         };
@@ -301,26 +301,48 @@ class TipUi {
     egressTip(el) {
         const { server } = this.tipSubject(el);
         if (!server) return '';
-        const S = window.ServerUi;
+        const { checked_at: at, external_ip: ip } = server.egress_probe || {};
+        return this.egressPart(el)
+            + `<div class="tip-part">${this.dnsPart(el)}</div>`
+            + `<div class="tip-part tip-line">${[at && `Checked ${this.tipTime(at)}`, this.nextCheck(at, !!ip)].filter(Boolean).join(' · ')}</div>`;
+    }
+
+    // Its two parts, each also the tip of the card's own word (Egress, DNS): through what, then
+    // the address found, or why there is none.
+    /** @this {AmneziaApp} */
+    egressPart(el) {
+        const { server } = this.tipSubject(el);
+        if (!server) return '';
         const safe = (v) => this.escapeHtml(v ?? '');
         const probe = server.egress_probe || {};
-        const dns = server.dns_probe || {};
         const at = probe.checked_at;
-        const ok = !!probe.external_ip;
-        const place = (ip, cc, geo, owner) => [`${S.placedAddr(ip, safe, cc)}${geo ? ` · ${safe(geo)}` : ''}`, safe(owner)];
         const egress = !at ? ['not checked yet']
-            : ok ? place(probe.external_ip, probe.external_ip_geo_country_code, probe.external_ip_geo, probe.external_ip_geo_owner)
+            : probe.external_ip ? this.placeLines(probe.external_ip, probe.external_ip_geo_country_code, probe.external_ip_geo, probe.external_ip_geo_owner)
                 : ['<span class="tip-bad">No external access</span>', safe(probe.error)];
-        const answer = !dns.server ? ['not checked yet']
-            : dns.resolver ? place(dns.resolver, dns.resolver_geo_country_code, dns.resolver_geo, dns.resolver_geo_owner)
-                : [dns.blocked ? '<span class="tip-warn">Cut off</span>: LAN is blocked' : dns.answered ? 'Resolver unknown' : '<span class="tip-warn">No answer</span>'];
         const service = safe(probe.service_name || probe.service);
         return this.tipHtml(`<strong>Egress</strong>${at && service ? ` via ${service}` : ''}`, [
             ...egress,
             this.wasLine(this.recentActivity.find((e) => e.event === 'egress.change' && e.server_id === server.id)),
-        ])
-            + `<div class="tip-part">${this.tipHtml(`<strong>DNS</strong>${dns.server ? ` via ${S.placedAddr(dns.server, safe, dns.server_geo_country_code)}` : ''}`, answer)}</div>`
-            + `<div class="tip-part tip-line">${[at && `Checked ${this.tipTime(at)}`, this.nextCheck(at, ok)].filter(Boolean).join(' · ')}</div>`;
+        ]);
+    }
+
+    /** @this {AmneziaApp} */
+    dnsPart(el) {
+        const { server } = this.tipSubject(el);
+        if (!server) return '';
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const dns = server.dns_probe || {};
+        const answer = !dns.server ? ['not checked yet']
+            : dns.resolver ? this.placeLines(dns.resolver, dns.resolver_geo_country_code, dns.resolver_geo, dns.resolver_geo_owner)
+                : [dns.blocked ? '<span class="tip-warn">Cut off</span>: LAN is blocked' : dns.answered ? 'Resolver unknown' : '<span class="tip-warn">No answer</span>'];
+        return this.tipHtml(`<strong>DNS</strong>${dns.server ? ` via ${window.ServerUi.placedAddr(dns.server, safe, dns.server_geo_country_code)}` : ''}`, answer);
+    }
+
+    // An address a check found: flag, address and place, then its owner.
+    /** @this {AmneziaApp} */
+    placeLines(ip, cc, geo, owner) {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        return [`${window.ServerUi.placedAddr(ip, safe, cc)}${geo ? ` · ${safe(geo)}` : ''}`, safe(owner)];
     }
 
     // What the DNS line's pill, or its "unknown", means for the clients.

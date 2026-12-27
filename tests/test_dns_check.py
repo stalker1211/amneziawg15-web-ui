@@ -162,7 +162,14 @@ class ProbeTests(unittest.TestCase):
         server = self.server()
         probe = self.check(server)
         self.asked.assert_called_once_with("10.40.0.1", "192.0.2.1")
-        kept = {"server": "192.0.2.1", "resolver": "198.51.100.53", "blocked": False, "answered": True, "error": None}
+        kept = {
+            "server": "192.0.2.1",
+            "resolver": "198.51.100.53",
+            "blocked": False,
+            "answered": True,
+            "error": None,
+            "lost": None,
+        }
         self.assertEqual(probe, kept)
         self.assertIn('"dns_probe"', Path(self.manager.config_file).read_text(encoding="utf-8"))
         listed = self.http.get("/api/servers").get_json()[0]["dns_probe"]

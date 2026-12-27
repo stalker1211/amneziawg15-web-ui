@@ -99,6 +99,7 @@ class DemoNetInfo(NetInfo):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.egress = {}  # server_ip -> external IP
+        self.silent = set()  # server_ip whose DNS server does not answer
 
     def lookup_geoip(self, ip):
         return GEO.get(ip, (None, None))
@@ -125,6 +126,8 @@ class DemoNetInfo(NetInfo):
         return self.egress[source_ip], service
 
     def detect_dns_resolver(self, source_ip, dns_server):
+        if source_ip in self.silent:
+            raise RuntimeError(f"{dns_server} did not answer")
         return "198.51.100.53"
 
 
@@ -403,6 +406,15 @@ def seed_activity(manager, home, travel, clients):
         record("session", f"client.{detail['verdict']}", server=srv, client=clients[name], detail=detail)
     manager.netinfo.egress[home["server_ip"]] = "198.51.100.23"
     manager.probe_server_egress_ip(home["id"])
+    # Home's exit lost and back, and Travel's DNS.
+    exit_ip = manager.netinfo.egress.pop(home["server_ip"])
+    manager.probe_server_egress_ip(home["id"])
+    manager.netinfo.egress[home["server_ip"]] = exit_ip
+    manager.probe_server_egress_ip(home["id"])
+    manager.netinfo.silent.add(travel["server_ip"])
+    manager.probe_server_egress_ip(travel["id"])
+    manager.netinfo.silent.clear()
+    manager.probe_server_egress_ip(travel["id"])
     line = "Travel 443: the daemon has 1 peer, the panel 2"
     record("health", "health.problem", server=travel, detail={"problem": line})
     record("health", "health.clear", server=travel, detail={"problem": line})
@@ -428,6 +440,7 @@ def redate(manager, online):
     ages = {
         **{("client.online", name): ago for name, ago in online.items()},
         ("client.maybe_blocked", "Tablet"): 24, ("server.networking", "Home NL"): 38,
+        ("check.fail", "Home NL"): 190, ("check.ok", "Home NL"): 180, ("check.fail", "Travel 443"): 55, ("check.ok", "Travel 443"): 45,
         ("egress.change", "Home NL"): 214, ("health.clear", "Travel 443"): 296,
         ("health.problem", "Travel 443"): 299, ("server.start", "Travel 443"): 300, ("client.old_config", "Galaxy"): 369,
         ("client.recovered", "Pixel"): 400, ("access.change", None): 640, ("settings.save", None): 642,

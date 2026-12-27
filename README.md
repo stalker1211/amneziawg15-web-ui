@@ -111,11 +111,12 @@ Under **Egress** a card shows where the clients' traffic leaves, and under **DNS
 address they are given and who really answers it. *Leak*: their names go to your own
 provider while the traffic exits elsewhere. *Cut off*: a private address while LAN is
 blocked, so no name resolves; give the server another DNS in its settings. *No answer*: the DNS
-server is silent. ↻ checks both again.
+server is silent. ↻ checks both again. When a way out or a DNS server that worked stops working,
+Activity says so once, and once when it is back; a server meant to have no way out says nothing.
 
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
-recovery, health problems, egress and public IP changes, failed sign-ins. Open it from the
+recovery, health problems, egress and public IP changes, a lost exit or DNS, failed sign-ins. Open it from the
 header's clock button, or for one server alone from the clock on its card or from the card's
 last line, which shows its newest event and its last alert. The last ~1000 are kept in memory;
 each is also a JSON line in `docker logs` ([Logging](#-logging)).
@@ -137,7 +138,7 @@ replace or remove them. Switched off, the bot is kept for the next time, and
 
 **Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
 Maybe blocked, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,
-clients online and offline too. The names of your servers and clients, their IP addresses
+clients online and offline and a lost exit or DNS too. The names of your servers and clients, their IP addresses
 and what was changed go to Telegram; S and H parameters go by name only. A panel that is down sends nothing, so watch the container by other
 means too. The token is stored in `web_config.json` beside the servers' private keys and is
 never shown again.

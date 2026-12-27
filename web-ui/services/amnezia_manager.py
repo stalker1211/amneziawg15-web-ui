@@ -187,6 +187,7 @@ class AmneziaManager:
         self._health = []
         self._health_at = None  # when /status last checked; None before the first check
         self._egress_seen = {}
+        self._stops = {}  # server id -> how often it was stopped (_run_of)
         # The scheduled IP checks (check_ips_later): how often (0: off; apply_settings), one
         # round at a time, and the servers a start is about to probe anyway.
         self.ip_check_seconds = 0
@@ -373,10 +374,10 @@ class AmneziaManager:
 
     def _probe_dns(self, server):
         """Which resolver answers the first DNS server of this server's client configs
-        (server["dns_probe"]): {server, resolver, blocked, answered, error}; `answered` tells
-        an answer that names no resolver (REFUSED, NXDOMAIN) from none. A server cut off by
-        Block LAN is not asked: the container's own question is not forwarded, so it would
-        get through where the clients' do not."""
+        (server["dns_probe"]): {server, resolver, blocked, answered, error}, and `lost`
+        (_keep_lost); `answered` tells an answer that names no resolver (REFUSED, NXDOMAIN)
+        from none. A server cut off by Block LAN is not asked: the container's own question
+        is not forwarded, so it would get through where the clients' do not."""
         dns = (server.get("dns") or [None])[0]
         probe = {"server": dns, "resolver": None, "blocked": False, "answered": False, "error": None}
         block_lan = server.get("block_lan_cidrs", self.default_block_lan_cidrs)
@@ -409,6 +410,43 @@ class AmneziaManager:
             return False
         return self.netinfo.geoip_owner(resolver) == home != exit_owner
 
+    def _run_of(self, server_id):
+        """Which run of a server this is, None while it is down: a check that began in another
+        one failed because of the stop."""
+        return self._stops.get(server_id, 0) if self.get_server_status(server_id) == "running" else None
+
+    @staticmethod
+    def _keep_lost(probe, old, worked, works):
+        """Set probe["lost"]: None until the check has worked once (a server with no way out by
+        design is never "lost"), then whether it fails. `old` is the probe before it, `worked`
+        whether that one did (it may be older than the field); `works` None: this one cannot
+        tell, so what was known stays. Returns the event the change makes, or None."""
+        lost = old.get("lost", False if worked else None)
+        probe["lost"] = lost if works is None else False if works else None if lost is None else True
+        if bool(lost) == bool(probe["lost"]):
+            return None
+        return "check.fail" if probe["lost"] else "check.ok"
+
+    def _judge_checks(self, server, probe, dns_probe, steady):
+        """The events of a check: the exit or the DNS stopped working, or works again; nothing
+        while either stays as it was. Without an exit there is no DNS to judge, nor behind Block
+        LAN (its own warning), nor in a check the server did not stay up for (not `steady`)."""
+        old, old_dns = server.get("egress_probe") or {}, server.get("dns_probe") or {}
+        # Another DNS server starts anew, but its answer ends the loss of the one before.
+        if old_dns.get("server") != dns_probe["server"] and not old_dns.get("lost"):
+            old_dns = {}
+        out = bool(probe["external_ip"]) if steady else None
+        answers = dns_probe["answered"] if out and not dns_probe["blocked"] else None
+        place = {"label": probe.get("external_ip_geo"), "country": probe.get("external_ip_geo_country_code")}
+        events = []
+        for check, event, error, found in (
+            ("egress", self._keep_lost(probe, old, old.get("external_ip"), out), probe["error"], {"ip": probe["external_ip"], **place}),
+            ("dns", self._keep_lost(dns_probe, old_dns, old_dns.get("answered"), answers), dns_probe["error"], {"ip": dns_probe["server"]}),
+        ):  # fmt: skip
+            if event:
+                events.append((event, {"check": check, **({"error": error} if event == "check.fail" else found)}))
+        return events
+
     def probe_server_egress_ip(self, server_id):
         """Probe external egress IP for a specific server from inside the container, and
         beside it which resolver answers its clients' DNS server (_probe_dns)."""
@@ -416,6 +454,7 @@ class AmneziaManager:
         if not server:
             return None
 
+        run = self._run_of(server_id)
         source_ip = server.get("server_ip")
         route = self.netinfo.get_route_for_source_ip(source_ip)
         service = self.netinfo.get_next_egress_probe_service(server)
@@ -449,8 +488,12 @@ class AmneziaManager:
             old = self._egress_seen.get(server_id) or (server.get("egress_probe") or {}).get("external_ip")
             if new:
                 self._egress_seen[server_id] = new
+            steady = run is not None and run == self._run_of(server_id)
+            events = self._judge_checks(server, probe, dns_probe, steady)
             server["egress_probe"], server["dns_probe"] = probe, dns_probe
             self.save_config()
+            for event, detail in events:
+                self.activity.record("health", event, server=server, detail=detail)
             if new and old and new != old:
                 detail = {"old": old, "new": new, "label": probe.get("external_ip_geo")}
                 self.activity.record("health", "egress.change", server=server, detail=detail)
@@ -2090,6 +2133,7 @@ PersistentKeepalive = 25
         if not server:
             return False
 
+        self._stops[server_id] = self._stops.get(server_id, 0) + 1
         try:
             # Cleanup iptables rules first
             iptables_cleaned = self.cleanup_iptables(
