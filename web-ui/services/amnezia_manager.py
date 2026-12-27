@@ -40,7 +40,7 @@ from contextlib import contextmanager
 from typing import Any, ClassVar
 
 from core import nginx_conf
-from core.helpers import is_valid_ip, sanitize_config_value, to_bool
+from core.helpers import is_valid_ip, replace_file, sanitize_config_value, to_bool
 from core.logging_setup import get_logger
 from core.settings import IP_CHECK_SECONDS
 
@@ -169,24 +169,30 @@ class AmneziaManager:
         self._save_lock = threading.Lock()
         # Around the firewall scripts: two saves at once must not both clean up, then both set up.
         self._iptables_lock = threading.RLock()
+        self.config_dir = config_dir
+        self.wireguard_config_dir = wireguard_config_dir or os.path.join(config_dir, "amneziawg")
+        self.config_file = config_file or os.path.join(config_dir, "web_config.json")
+
         # Live updates for the page (core/events.py), published from plain threads.
         self.events = events
-        # The event stream: a ring for GET /api/activity, the SSE `activity` event and
-        # a JSON line on PID 1's stdout, for docker logs (services/activity.py).
+        # The event stream: a ring for GET /api/activity, kept over a restart in a file, the
+        # SSE `activity` event and a JSON line on PID 1's stdout, for docker logs (services/activity.py).
         # And to a Telegram chat, once a token and a chat are set (services/telegram.py;
         # apply_settings). Late-bound, like netinfo below.
         self.telegram = Telegram(start_background_task=lambda target: self.start_background_task(target))
-        self.activity = activity.Activity(events, path=activity_path, listener=self.telegram.offer)
+        store = os.path.join(config_dir, "web_activity.jsonl")
+        self.activity = activity.Activity(events, path=activity_path, store=store, listener=self.telegram.offer)
         # Failed sign-ins, read from nginx's error log on each tick (services/authlog.py).
         self.auth_log = authlog.AuthLog(auth_log_path)
         # Sessions from the monitor's ticks (services/sessions.py); the last /status
-        # lines and each server's last egress IP, diffed into *health* events. Memory
-        # only, like the ring.
+        # lines and each server's last egress IP, diffed into *health* events. The lines
+        # start with the problems a kept Activity still shows as open, or nothing would
+        # ever clear them on the page.
         self.sessions = Sessions()
         # One config on two devices: a silent counter for now (services/shared_config.py).
         self.shared_configs = SharedConfigs()
         self._watch_lock = threading.Lock()
-        self._health = []
+        self._health = self.activity.open_problems()
         self._health_at = None  # when /status last checked; None before the first check
         self._egress_seen = {}
         # Checks of the exits: their order, the newest one kept per server, and per server how
@@ -218,10 +224,6 @@ class AmneziaManager:
         self.dns_servers = dns_servers
         self.default_enable_nat = default_enable_nat
         self.default_block_lan_cidrs = default_block_lan_cidrs
-
-        self.config_dir = config_dir
-        self.wireguard_config_dir = wireguard_config_dir or os.path.join(config_dir, "amneziawg")
-        self.config_file = config_file or os.path.join(config_dir, "web_config.json")
 
         # The public IP, the egress probe and GeoIP (services/netinfo.py). Late-bound, so
         # a subclass or a test that replaces run_command or start_background_task here
@@ -549,9 +551,9 @@ class AmneziaManager:
 
     def last_health(self):
         """What the last /status found, for GET /api/summary: {checked_at, problems};
-        checked_at is None before the first check."""
+        checked_at is None before the first check, and what the run before found is not said."""
         with self._watch_lock:
-            return {"checked_at": self._health_at, "problems": list(self._health)}
+            return {"checked_at": self._health_at, "problems": list(self._health) if self._health_at else []}
 
     def apply_settings(self):
         """Take GeoIP (on or off, and its provider), the daemon's log level, how often the IPs
@@ -987,26 +989,12 @@ class AmneziaManager:
         """Persist config atomically: a crash mid-write must not lose server keys.
 
         One writer at a time (request threads and request-driven saves can overlap),
-        and each write gets its own temp file, created 0600 so the keys in it are never
-        readable by others, then atomically renamed over the config. Until 2.4 it also
+        and each write gets its own temp file, renamed over the config (replace_file). Until 2.4 it also
         wrote the v2.1 layout (a top-level `clients` map, `server_name` per client) so
         the 2.1 image could be rolled back to; loading such a file still works.
         """
-        directory = os.path.dirname(self.config_file) or "."
-        os.makedirs(directory, exist_ok=True)
         with self._save_lock:
-            payload = json.dumps(self.config, indent=2)
-            fd, tmp_path = tempfile.mkstemp(prefix=".web_config-", suffix=".tmp", dir=directory)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(payload)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp_path, self.config_file)
-            except BaseException:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-                raise
+            replace_file(self.config_file, json.dumps(self.config, indent=2))
 
     def run_command(self, args, env=None):
         """Run a command from an argv list and return stdout, or None on failure.

@@ -1,13 +1,17 @@
 """Tests for the Activity events (services/activity.py, DEVELOPMENT.md §3): the
-ring, the stdout line, the stream, and the *change* events the panel's actions record.
+ring, the stdout line, the stream, the file that keeps them over a restart, and the
+*change* events the panel's actions record.
 """
 
+import errno
 import json
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.support import (
     HEADER_PROTECTION_KEY,
@@ -101,6 +105,186 @@ class ActivityTests(unittest.TestCase):
             field_changes({"geoip": True, "x": 1}, {"geoip": False, "x": 2}, fields=["geoip"], values=None),
             [{"field": "geoip", "old": True, "new": False}],
         )
+
+
+class KeptActivityTests(unittest.TestCase):
+    """web_activity.jsonl: the ring over a restart of the panel, and after a crash."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp(prefix="awg-activity-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.path = os.path.join(tmp, "web_activity.jsonl")
+        self.now = 1_790_967_172
+        self.events, self.offered = FakeEvents(), []
+
+    def start(self, **kwargs):
+        """A panel's start: its Activity, on the file of the one before. A crash is one
+        that is never closed."""
+        from services.activity import Activity
+
+        activity = Activity(
+            self.events, path=None, store=self.path, clock=lambda: self.now, listener=self.offered.append, **kwargs
+        )
+        self.addCleanup(activity.close)
+        return activity
+
+    def kept(self):
+        return [json.loads(line) for line in Path(self.path).read_text(encoding="utf-8").splitlines()]
+
+    @staticmethod
+    def seqs(activity):
+        return [e["seq"] for e in activity.payload()["events"]]
+
+    def test_the_events_and_their_seq_go_on_after_a_restart(self):
+        first = self.start()
+        self.assertFalse(os.path.exists(self.path))  # nothing recorded, nothing written
+        server = {"id": "abc123", "name": "Дом"}
+        recorded = [first.change("server.start", server=server), first.record("auth", "auth.fail", detail={"count": 4})]
+        self.assertEqual(self.kept(), recorded)  # as they are recorded: a crash loses none
+        self.now += 3600
+        published, offered = len(self.events.published), len(self.offered)
+        second = self.start()
+        # Nothing of it goes out a second time.
+        self.assertEqual((len(self.events.published), len(self.offered)), (published, offered))
+        self.assertEqual(second.payload(), {"events": recorded[::-1], "since": recorded[0]["ts"]})
+        # The page skips a seq at or below the last it has.
+        self.assertEqual(second.change("server.stop")["seq"], 3)
+        self.assertEqual(self.seqs(self.start()), [3, 2, 1])
+
+    def test_the_file_is_the_owners_alone(self):
+        activity = self.start()
+        for _ in range(2):  # written anew, then appended to
+            activity.change("server.start")
+            self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        os.chmod(self.path, 0o644)
+        self.start()
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+
+    def test_a_line_cut_short_is_skipped_and_the_next_event_is_whole(self):
+        self.start().change("server.start")
+        whole = Path(self.path).read_bytes()
+        for tail in (b'{"seq": 2, "ts": "2026-10-0', b"\0" * 512, b"\xff\xfe not text", b"[1, 2]\n", b"{}\n", b"[" * 100_000,
+                     b'{"seq": "2", "ts": "2026-10-02T18:52:52Z", "kind": "change", "event": "x"}\n'):  # fmt: skip
+            with self.subTest(tail=tail[:30]):
+                Path(self.path).write_bytes(whole + tail)
+                activity = self.start()
+                self.assertEqual(self.seqs(activity), [1])
+                activity.change("server.stop")
+                self.assertEqual([e["event"] for e in self.kept()], ["server.start", "server.stop"])
+
+    def test_a_broken_line_in_the_middle_costs_only_itself(self):
+        activity = self.start()
+        for _ in range(3):
+            activity.change("server.start")
+        lines = Path(self.path).read_bytes().splitlines(keepends=True)
+        Path(self.path).write_bytes(lines[0] + b"garbage\n" + lines[2])
+        self.assertEqual(self.seqs(self.start()), [3, 1])
+        self.assertEqual([e["seq"] for e in self.kept()], [1, 3])
+
+    def test_the_newest_thousand_are_kept_and_the_file_is_bounded(self):
+        activity = self.start(size=10)
+        longest = 0
+        for _ in range(57):
+            activity.change("server.start")
+            longest = max(longest, len(self.kept()))
+        self.assertLessEqual(longest, 20)
+        self.assertEqual([e["seq"] for e in self.kept()][-10:], list(range(48, 58)))
+        second = self.start(size=10)
+        self.assertEqual(self.seqs(second), list(range(57, 47, -1)))
+        self.assertEqual(len(self.kept()), 10)
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), [os.path.basename(self.path)])  # no temp file left
+
+    def test_since_is_the_oldest_kept_event(self):
+        activity = self.start(size=3)
+        boot = activity.payload()["since"]
+        self.now += 60
+        activity.change("server.start")
+        self.assertEqual(activity.payload()["since"], boot)  # it does reach back to the start
+        for _ in range(3):
+            self.now += 60
+            activity.change("server.start")
+        self.assertEqual(activity.payload()["since"], activity.payload()["events"][-1]["ts"])
+
+    def test_a_full_disk_costs_one_warning_and_no_event(self):
+        activity = self.start()
+        activity.change("server.start")
+        full = OSError(errno.ENOSPC, "No space left on device")
+        write = os.write
+        with self.assertLogs("services.activity", "WARNING") as logs:
+            with mock.patch("services.activity.os.write", lambda fd, data: write(fd, data[:20])):  # it takes a part
+                activity.change("server.stop")
+            with mock.patch("services.activity.replace_file", side_effect=full):
+                for _ in range(3):
+                    activity.change("server.rename")
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(self.seqs(activity), [5, 4, 3, 2, 1])
+        self.assertEqual(self.seqs(self.start()), [1])  # a crash now
+        # Room again: the next event brings what was missed, and mends the line cut short.
+        activity.change("server.start")
+        self.assertEqual([e["seq"] for e in self.kept()], [1, 2, 3, 4, 5, 6])
+
+    def test_a_file_that_was_removed_comes_back_whole(self):
+        activity = self.start()
+        activity.change("server.start")
+        os.remove(self.path)
+        with self.assertLogs("services.activity", "WARNING"):
+            activity.change("server.stop")
+        activity.change("server.start")
+        self.assertEqual([e["seq"] for e in self.kept()], [1, 2, 3])
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+
+    def test_a_clean_stop_writes_what_a_full_disk_kept_out(self):
+        activity = self.start()
+        with (mock.patch("services.activity.replace_file", side_effect=OSError(errno.ENOSPC, "full")),
+              self.assertLogs("services.activity", "WARNING")):  # fmt: skip
+            activity.change("server.start")
+            activity.save()
+        activity.save()
+        self.assertEqual(self.seqs(self.start()), [1])
+
+    def test_a_file_that_cannot_be_read_is_an_empty_start(self):
+        os.mkdir(self.path)
+        with self.assertLogs("services.activity", "WARNING"):
+            activity = self.start()
+            activity.change("server.start")
+        self.assertEqual(self.seqs(activity), [1])
+
+    def test_a_name_no_file_can_hold_stops_nothing(self):
+        # A lone surrogate, which JSON input can carry, is no UTF-8.
+        self.start().change("server.create", server={"id": "a", "name": "x\ud800"})
+        self.assertEqual(self.start().payload()["events"][0]["server"], "x\ud800")
+
+
+class KeptHealthTests(unittest.TestCase):
+    """A problem the page still shows as open must be cleared by the run after it."""
+
+    DOWN, PEERS = "Down, though it should run: home (wg-1)", "Peers differ from the panel"
+
+    def restart(self, manager=None):
+        kept = {"config_dir": manager.config_dir, "config_file": manager.config_file} if manager else {}
+        manager = build_manager(**kept)
+        self.addCleanup(manager.activity.close)
+        return manager
+
+    def health(self, manager):
+        events = reversed(manager.activity.payload()["events"])
+        return [(e["event"], e["detail"]["problem"]) for e in events if e["kind"] == "health"]
+
+    def test_a_kept_problem_that_is_gone_is_cleared_and_one_still_there_not_repeated(self):
+        manager = self.restart()
+        manager.record_health([self.DOWN, self.PEERS])
+        manager = self.restart(manager)
+        # Not this run's finding: nothing was checked yet.
+        self.assertEqual(manager.last_health(), {"checked_at": None, "problems": []})
+        manager.record_health([self.PEERS])
+        before = [("health.problem", self.DOWN), ("health.problem", self.PEERS), ("health.clear", self.DOWN)]
+        self.assertEqual(self.health(manager), before)
+        self.assertEqual(manager.last_health()["problems"], [self.PEERS])
+        manager = self.restart(manager)
+        manager.record_health([self.PEERS])
+        self.assertEqual(self.health(manager), before)
+        manager.record_health([])
+        self.assertEqual(self.health(manager)[-1], ("health.clear", self.PEERS))
 
 
 class ChangeEventTests(unittest.TestCase):

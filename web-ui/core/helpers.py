@@ -1,9 +1,11 @@
-"""Shared utility helpers for configuration, validation and outbound HTTPS."""
+"""Shared utility helpers for configuration, files, validation and outbound HTTPS."""
 
 import http.client
 import ipaddress
 import json
+import os
 import ssl
+import tempfile
 from typing import NamedTuple
 from urllib.parse import urlparse
 
@@ -11,6 +13,26 @@ from urllib.parse import urlparse
 def sanitize_config_value(value):
     """Make sure config values are single-line to keep config format intact."""
     return str(value).replace("\r", " ").replace("\n", " ").strip()
+
+
+def replace_file(path, data):
+    """Write `data` (text or bytes) as the file `path`, whole or not at all: a temp file
+    beside it, synced, then renamed over it. 0600 from the start, for the keys in
+    web_config.json and the addresses in the two files beside it. Raises OSError, and
+    then the old file is as it was."""
+    directory, name = os.path.split(path)
+    os.makedirs(directory or ".", exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.splitext(name)[0]}-", suffix=".tmp", dir=directory or ".")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data.encode("utf-8") if isinstance(data, str) else data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
 
 
 def to_bool(value, default=False):
