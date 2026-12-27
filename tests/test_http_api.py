@@ -477,7 +477,7 @@ SERVER_KEYS = {
     "totals", "traffic", "transport_params",
 }  # fmt: skip
 CLIENT_KEYS = {
-    "allowed_ips", "client_ip", "client_params", "client_public_key", "config_issued_at", "config_outdated", "created_at", "id",
+    "allowed_ips", "client_ip", "client_params", "client_public_key", "config_issued_at", "config_outdated", "country_warning", "created_at", "id",
     "name", "protocol", "server_id", "server_name", "status", "suspended",
 }  # fmt: skip
 # A client's telemetry in `traffic` (and in each traffic_update): the daemon's counters,

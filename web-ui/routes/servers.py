@@ -9,6 +9,7 @@ from core.logging_setup import get_logger
 from core.settings import Access
 from flask import Blueprint, abort, jsonify, request, send_file
 from services.activity import field_changes
+from services.countries import check_warning, warning_of
 from werkzeug.exceptions import HTTPException
 
 # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
@@ -100,6 +101,7 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             "protocol": server.get("protocol"),
             "status": amnezia_manager.client_status(client),
             "config_issued_at": client.get("config_issued_at"),
+            "country_warning": warning_of(client),
             "config_outdated": bool(server) and amnezia_manager.is_config_outdated(server, client),
         }
 
@@ -169,6 +171,7 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
           {"server": {...}}                                        new server
           {"server_id", "protocol", "transport_params": {...}}     server settings
           {"server_id", "client_params": {...}}                    add/edit client
+          {"server_id", "client_id", "country_warning": {...}}     the countries of a client
         Answers {"errors": [...], "warnings": [...]}; the settings form also gets
         the counts its warning shows. Each validator stops at its first problem, so
         there is one message per failing validator."""
@@ -222,6 +225,11 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             abort(400, description="Expected 'server', or 'server_id' with transport_params or client_params")
         server = server_or_404(data["server_id"])
         mtu = server.get("mtu", 1420)
+
+        if isinstance(data.get("country_warning"), dict):
+            _, client = client_or_404(server["id"], data.get("client_id"))
+            collect(errors, check_warning, data["country_warning"], warning_of(client))
+            return jsonify({"errors": errors, "warnings": warnings})
 
         if isinstance(data.get("transport_params"), dict):
             protocol = amnezia_manager.normalize_protocol(data.get("protocol", server.get("protocol")))
@@ -567,6 +575,14 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
                 "client": serialize_client(client),
             }
         )
+
+    @server_bp.route("/api/servers/<server_id>/clients/<client_id>/country-warning", methods=["POST"])
+    def update_country_warning(server_id, client_id):
+        """{"on", "countries": ["DE", "NL"]}, either left out as it is: a warning in Activity
+        when the client connects from a country not on its list."""
+        client_or_404(server_id, client_id)
+        client = amnezia_manager.update_country_warning(server_id, client_id, json_body())
+        return jsonify({"status": "updated", "client": serialize_client(client)})
 
     @server_bp.route("/api/servers/<server_id>/clients/<client_id>/issued", methods=["POST"])
     def mark_client_config_issued(server_id, client_id):

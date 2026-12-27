@@ -375,7 +375,7 @@ function check(label, condition, detail) {
             for (const [kind] of window.ModalUi.ACTIVITY_KINDS.slice(1)) {
                 const button = document.querySelector(`#dialog [data-activity-kind="${kind}"]`);
                 button.click();
-                const alerts = ['client.old_config', 'client.maybe_blocked', 'client.recovered']; // Health's too
+                const alerts = ['client.old_config', 'client.maybe_blocked', 'client.recovered', 'client.country']; // Health's too
                 const want = ring.filter((e) => e.kind === kind || (kind === 'health' && alerts.includes(e.event))).map((e) => e.seq);
                 // A kind may have no events here (the release checker's ring has no health).
                 kinds[kind] = JSON.stringify(seqsShown()) === JSON.stringify(want)
@@ -872,6 +872,32 @@ function check(label, condition, detail) {
         && /^check pill-ok <i>home<\/i> has external access again \| \S*198\.51\.100\.9 · Latvia \/ Riga$/u.test(lost.said[1].replace('🇱🇻 ', '🇱🇻'))
         && lost.said[2] === 'alert pill-warn No DNS answer for <i>home</i> | 192.0.2.1 did not answer'
         && lost.said[3] === 'check pill-ok DNS answers <i>home</i> again | 192.0.2.1', lost);
+
+    // A client seen in a country not on its list: an alert, as Maybe blocked, on the card's last
+    // line and in Health too. Its list is the panel's alone, so changing it is no reason to
+    // re-import and no mark on the graph.
+    const country = await page.evaluate(() => {
+        const text = (html) => { const el = document.createElement('div'); el.innerHTML = html; return el.textContent.replace(/\s+/g, ' ').trim(); };
+        const say = (code) => {
+            const [icon, tone, title, more] = amneziaApp.activityText({ event: 'client.country', server: 'home', client: '<i>x</i>', detail: { country: code, endpoint: '198.51.100.9:4500' } });
+            return `${icon} ${tone} ${text(title)} | ${text(more)}`;
+        };
+        const params = (...fields) => ({ seq: 1, ts: new Date().toISOString(), kind: 'change', event: 'client.params', server_id: 's', client_id: 'c', detail: { changes: fields.map((field) => ({ field })) } });
+        const ring = amneziaApp.recentActivity;
+        const reason = (e) => {
+            amneziaApp.recentActivity = [e];
+            return amneziaApp.reimportChanges({ id: 's' }, { id: 'c', config_issued_at: Date.now() / 1000 - 60 }).length;
+        };
+        const out = { said: [say('FR'), say('<b>')], foot: window.ModalUi.FOOT_EVENTS.has('client.country'),
+            health: window.ModalUi.isOfKind({ kind: 'session', event: 'client.country' }, 'health'),
+            reasons: [reason(params('Country warning', 'Countries')), reason(params('Countries')), reason(params('Jc', 'Countries')), reason(params('Jc'))],
+            mark: window.ModalUi.isPanelOnly(params('Countries')) };
+        amneziaApp.recentActivity = ring;
+        return out;
+    });
+    check('a country not on a client\'s list: said as an alert; its list is no reason to re-import', country.foot && country.health && country.mark
+        && country.reasons.join() === '0,0,1,1' && /^alert pill-warn <i>x<\/i> connected from France, not on its list · home \| from \S*198\.51\.100\.9:4500 FR$/u.test(country.said[0].replace('🇫🇷 ', '🇫🇷'))
+        && /connected from <b>, not on its list/.test(country.said[1]), country);
 
     // A section's title in a drawer is a heading, over the names of its settings; on a card it is
     // a small label beside a value.

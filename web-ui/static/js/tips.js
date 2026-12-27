@@ -214,7 +214,7 @@ class TipUi {
     reimportChanges(server, client) {
         const issued = Math.floor(Number(client.config_issued_at));
         const changes = this.recentActivity.filter((e) => Date.parse(e.ts) / 1000 >= issued
-            && ((e.event === 'public_ip.change' && !server.endpoint_host) || (/^client\.(params|keys)$/.test(e.event) && e.client_id === client.id)
+            && ((e.event === 'public_ip.change' && !server.endpoint_host) || (/^client\.(params|keys)$/.test(e.event) && e.client_id === client.id && !window.ModalUi.isPanelOnly(e))
                 || (/^server\.(transport|endpoint|dns)$/.test(e.event) && e.server_id === server.id)));
         const moves = changes.filter((e) => e.event === 'public_ip.change');
         const from = moves[moves.length - 1]?.detail?.old;

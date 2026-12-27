@@ -94,7 +94,7 @@ class _Api(unittest.TestCase):
 
 
 # The contract's kinds (DEVELOPMENT.md §3) that are not `change`.
-SESSION = ("client.online", "client.offline", "client.old_config", "client.maybe_blocked", "client.recovered")
+SESSION = ("client.online", "client.offline", "client.old_config", "client.maybe_blocked", "client.country", "client.recovered")
 HEALTH = ("health.problem", "health.clear", "egress.change", "public_ip.change", "check.fail", "check.ok")
 
 
@@ -111,7 +111,7 @@ class LevelTests(unittest.TestCase):
     def test_each_level_adds_to_the_one_before(self):
         self.assertEqual(self.at("off"), set())
         alerts = {"health.problem", "health.clear", "egress.change", "public_ip.change", "auth.fail"}
-        alerts |= {"client.old_config", "client.maybe_blocked", "client.recovered"}
+        alerts |= {"client.old_config", "client.maybe_blocked", "client.country", "client.recovered"}
         self.assertEqual(self.at("alerts"), alerts)
         self.assertEqual(self.at("alerts"), set(LEVELS) | {"health.clear"})
         self.assertEqual(self.at("changes"), alerts | {name for name in telegram.WORDS if kind_of(name) == "change"})

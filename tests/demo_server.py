@@ -406,6 +406,10 @@ def seed_activity(manager, home, travel, clients):
     for srv, name in ((travel, "Galaxy"), (home, "Tablet")):
         detail = {k: v for k, v in manager.diagnoses[clients[name]["id"]].items() if k != "since"}
         record("session", f"client.{detail['verdict']}", server=srv, client=clients[name], detail=detail)
+    # The MacBook may connect from two countries, and did once from a third.
+    clients["MacBook"]["country_warning"] = {"on": True, "countries": ["DE", "NL"]}
+    record("session", "client.country", server=home, client=clients["MacBook"],
+           detail={"endpoint": "203.0.113.201:50418", "country": "PL"})  # fmt: skip
     manager.netinfo.egress[home["server_ip"]] = "198.51.100.23"
     manager.probe_server_egress_ip(home["id"])
     # Home's exit lost and back, and Travel's DNS.
@@ -446,7 +450,7 @@ def redate(manager, online):
         ("egress.change", "Home NL"): 214, ("health.clear", "Travel 443"): 296,
         ("health.problem", "Travel 443"): 299, ("server.start", "Travel 443"): 300, ("client.old_config", "Galaxy"): 369,
         ("client.recovered", "Pixel"): 400, ("access.change", None): 640, ("settings.save", None): 642,
-        ("auth.fail", None): 700, ("client.params", "MacBook"): 905, ("client.suspend", "Router"): 1510,
+        ("auth.fail", None): 700, ("client.params", "MacBook"): 905, ("client.country", "MacBook"): 1980, ("client.suspend", "Router"): 1510,
         ("client.offline", "iPad"): 4441, ("server.start", "Home NL"): 4560,
     }  # fmt: skip
     activity, now = manager.activity, time.time()

@@ -8,6 +8,7 @@ import time
 from core.logging_setup import get_logger
 from flask import Blueprint, Response, jsonify, make_response, render_template, request
 from services import signatures
+from services.countries import COUNTRIES
 
 # pylint: disable=broad-exception-caught
 # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements
@@ -149,6 +150,8 @@ def page_config(amnezia_manager, access=None):
         },
         # The client drawer's Generate for I1-I5 (services/signatures.py).
         "signatureProfiles": [dict(profile) for profile in signatures.PROFILES],
+        # The codes a client's country warning may list (services/countries.py).
+        "countries": list(COUNTRIES),
         "defaults": {
             "mtu": m.default_mtu,
             "subnet": m.default_subnet,

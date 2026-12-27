@@ -51,7 +51,7 @@ class LastSeen:
             at, client_id, endpoint = stamped_at(item), item["client_id"], item["detail"].get("endpoint")
             if at <= after or client_id is None:
                 continue
-            if item["event"] == "client.online" and isinstance(endpoint, str):
+            if item["event"] in ("client.online", "client.country") and isinstance(endpoint, str):
                 self.note(client_id, int(at), endpoint)
             elif item["event"] == "client.offline" and client_id in self._clients:
                 seen = self._clients[client_id]

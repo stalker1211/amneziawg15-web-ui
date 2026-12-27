@@ -45,6 +45,7 @@ from core.logging_setup import get_logger
 from core.settings import IP_CHECK_SECONDS
 
 from services import activity, authlog, generator, signatures
+from services.countries import CountryWatch, check_warning, warning_of
 from services.history import TrafficHistory
 from services.last_seen import LastSeen
 from services.netinfo import NetInfo, NoAddress
@@ -194,6 +195,8 @@ class AmneziaManager:
         # start with the problems a kept Activity still shows as open, or nothing would
         # ever clear them on the page.
         self.sessions = Sessions(self.activity.open_sessions())
+        # The countries each client was warned of (services/countries.py).
+        self.country_watch = CountryWatch()
         # One config on two devices: a silent counter for now (services/shared_config.py).
         self.shared_configs = SharedConfigs()
         self._watch_lock = threading.Lock()
@@ -1022,8 +1025,9 @@ class AmneziaManager:
             pass
         except Exception as e:  # pylint: disable=broad-exception-caught  -- any damage at all
             logger.warning("Starting without the kept graphs and Last seen, %s: %s: %s", self.state_file, type(e).__name__, e)
-        events = reversed(self.activity.payload()["events"])
+        events = self.activity.payload()["events"][::-1]
         self.last_seen.catch_up(events, saved_at, self.ACTIVE_WITHIN_SECONDS)
+        self.country_watch.replay(events, self.get_client_configs())
 
     def _save_state(self):
         """web_state.json, beside the config and 0600 like it: the clients' addresses are in it."""
@@ -1851,8 +1855,25 @@ AllowedIPs = {client["client_ip"]}/32
             self.activity.change("client.params", server=server, client=client, changes=changes)
         return client
 
+    def update_country_warning(self, server_id, client_id, asked):
+        """Set the countries a client may connect from without a warning, or switch it
+        (services/countries.py). Not in its config: nothing to re-import, no restart."""
+        server, client = self.get_server(server_id), self.get_client(client_id)
+        if not server or not client or client.get("server_id") != server_id:
+            return None
+        old = warning_of(client)
+        new = check_warning(asked, old)
+        self._set_and_save(client, "country_warning", new)
+        if not new["on"]:
+            self.country_watch.forget(client_id)
+        before, after = ({"Country warning": each["on"], "Countries": each["countries"] or None} for each in (old, new))
+        changes = activity.field_changes(before, after)
+        if changes:
+            self.activity.change("client.params", server=server, client=client, changes=changes)
+        return client
+
     def _set_and_save(self, server, key, value):
-        """Set a server's field, save, and return the old value. A write that fails puts it
+        """Set a server's or a client's field, save, and return the old value. A write that fails puts it
         back: the change is refused, so client configs must not carry it."""
         old = server.get(key)
         server[key] = value
@@ -2398,7 +2419,7 @@ PersistentKeepalive = 25
 
     def record_tick(self):
         """The last snapshot into the history, each running server's to the page with the
-        tick's time, then the sessions. False, and nothing recorded, once the panel is
+        tick's time, then the sessions and the country warnings. False, and nothing recorded, once the panel is
         stopping: its open sessions have ended (stop_recording)."""
         with self._recording:
             if self._stopping:
@@ -2413,6 +2434,7 @@ PersistentKeepalive = 25
                         "traffic_update", {"server_id": server["id"], "at": at, "traffic": traffic, "totals": totals}
                     )
             self.record_sessions()
+            self.warn_of_countries()
         return True
 
     def get_client_configs(self, server_id=None):
@@ -2495,6 +2517,23 @@ PersistentKeepalive = 25
                 _, country = look_up(self.endpoint_ip(endpoint))
                 detail = {"endpoint": endpoint, "country": country}
             self.activity.record("session", event, server=server, client=client, detail=detail)
+
+    def warn_of_countries(self):
+        """client.country for each client online from a country that is not on its list
+        (services/countries.py), by the last snapshot. GeoIP's cache alone: an address it does
+        not have yet has its answer a tick later."""
+        if not self._telemetry["read"]:
+            return
+        for server in self.config["servers"]:
+            for client in server.get("clients", []):
+                warning = warning_of(client)
+                info, seconds = self._peer_telemetry(server, client)
+                if not warning["on"] or client.get("suspended") or not self.is_online(seconds):
+                    continue
+                _, country = self.netinfo.lookup_geoip_cached(self.endpoint_ip(info.get("endpoint")))
+                if self.country_watch.warns(client.get("id"), country, warning["countries"]):
+                    detail = {"endpoint": info.get("endpoint"), "country": country}
+                    self.activity.record("session", "client.country", server=server, client=client, detail=detail)
 
     def count_shared_configs(self):
         """Handshakes too close together for one device, in DEBUG log lines and nowhere else

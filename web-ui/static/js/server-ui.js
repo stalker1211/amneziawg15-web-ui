@@ -14,6 +14,13 @@ class ServerUi {
             : '';
     }
 
+    // "Germany" for DE, in English as the rest of the page; the code where it has no name.
+    static REGIONS = new Intl.DisplayNames(['en'], { type: 'region' });
+
+    static countryName(code) {
+        return /^[A-Z]{2}$/.test(code || '') ? ServerUi.REGIONS.of(code) || code : code || '';
+    }
+
     // The flag before an address or a place, 4 px from it; nothing without a country.
     static flagHtml(countryCode) {
         const flag = ServerUi.flag(countryCode);

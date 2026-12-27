@@ -152,6 +152,7 @@ WORDS = {
     "client.maybe_blocked": lambda s, c, d: (
         f"{s}: {c} may be blocked, handshakes answered: {d.get('attempts') or 0}, completed: none{_from(d)}"
     ),
+    "client.country": lambda s, c, d: f"{s}: {c} connected from a country not on its list{_from(d)}",
     "client.recovered": lambda s, c, d: f"{s}: {c} connects again after {_duration(d.get('duration_s'))}",
     "health.problem": lambda s, c, d: f"Health check failing: {d.get('problem')}",
     "health.clear": lambda s, c, d: f"Health problem cleared: {d.get('problem')}",

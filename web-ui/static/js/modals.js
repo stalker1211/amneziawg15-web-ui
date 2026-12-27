@@ -6,7 +6,7 @@
 // (like forms.js), so `this` is the app. Every interpolated value is escaped.
 class ModalUi {
     // The alerts and clears: a card's foot keeps the last one in sight (AmneziaApp.serverFootHtml).
-    static FOOT_EVENTS = new Set(['client.old_config', 'client.maybe_blocked', 'client.recovered',
+    static FOOT_EVENTS = new Set(['client.old_config', 'client.maybe_blocked', 'client.recovered', 'client.country',
         'health.problem', 'health.clear', 'egress.change']);
 
     // The events marked on a server's traffic graph, the most telling first: where several
@@ -17,8 +17,17 @@ class ModalUi {
         'server.stop', 'server.start'];
     static CLIENT_MARKS = new Set(['client.keys', 'client.params', 'client.suspend', 'client.resume']);
 
+    // A client.params event of nothing but its country warning, which is the panel's alone: no
+    // config changed with it, nor any traffic.
+    static PANEL_FIELDS = new Set(['Country warning', 'Countries']);
+
+    static isPanelOnly(e) {
+        const changes = e.event === 'client.params' && Array.isArray(e.detail?.changes) ? e.detail.changes : [];
+        return changes.length > 0 && changes.every((c) => ModalUi.PANEL_FIELDS.has(c.field));
+    }
+
     // Health also lists the alerts the contract calls *session*: a client's old config or
-    // maybe blocked, and its recovery.
+    // maybe blocked, its recovery, and a country not on its list.
     static isOfKind(e, kind) {
         return e.kind === kind || (kind === 'health' && ModalUi.FOOT_EVENTS.has(e.event));
     }
@@ -502,7 +511,7 @@ class ModalUi {
     /** @this {AmneziaApp} */
     trafficMarks(view, xOf, t0, t1, w) {
         const marks = [];
-        this.recentActivity.filter((e) => ModalUi.MARKS.includes(e.event)
+        this.recentActivity.filter((e) => ModalUi.MARKS.includes(e.event) && !ModalUi.isPanelOnly(e)
             && (e.server_id === view.serverId || e.event === 'public_ip.change')
             && (!ModalUi.CLIENT_MARKS.has(e.event) || e.client_id === view.emph))
             .map((e) => ({ e, at: Date.parse(e.ts) / 1000 }))
@@ -908,6 +917,8 @@ class ModalUi {
                 `${from}${safe((Array.isArray(d.mismatch) ? d.mismatch : []).join(', ') || 'Parameters')} differ · ${count(d.attempts, 'handshake')} captured`],
             'client.maybe_blocked': ['alert', tones.warn, `${client} may be blocked${onServer}`,
                 `${from}${count(d.attempts, 'handshake')} answered, none completed`],
+            'client.country': ['alert', tones.warn, `${client} connected from ${safe(window.ServerUi.countryName(d.country))}, not on its list${onServer}`,
+                where ? `from ${where}` : ''],
             'client.recovered': ['check', tones.good, `${client} connects again${onServer}`,
                 `${safe(window.ServerUi.DIAGNOSES[d.verdict]?.label || d.verdict)} cleared after ${duration(Number(d.duration_s) || 0)}`],
             'health.problem': ['alert', tones.warn, 'Health check failing', safe(d.problem)],
