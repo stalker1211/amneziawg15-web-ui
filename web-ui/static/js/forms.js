@@ -1454,7 +1454,7 @@ class FormUi {
         const lines = {
             alerts: 'Health, IP changes, Old config, Maybe blocked, failed sign-ins.',
             changes: 'The alerts, and what is changed in the panel.',
-            all: 'The alerts, the changes, and clients online and offline.',
+            all: 'The alerts, the changes, clients online and offline, and a lost exit or DNS.',
         };
         const level = state.events === 'off' ? 'alerts' : state.events;
         const pins = [state.tokenPinned && state.env.telegram_token, state.chatPinned && state.env.telegram_chat].filter(Boolean).join(', ');
@@ -1464,7 +1464,7 @@ class FormUi {
             state.on, state.eventsPinned || waiting, 'data-action="toggle-telegram"')];
         if (state.on) {
             rows.push(this.formRow('Send', this.rowLine(lines[level], { title: 'What is sent\nAlerts: health problems, a new public or egress IP, Old config, Maybe blocked and failed sign-ins, and their end.\n'
-                + 'Everything adds clients online and offline.\nThe names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only).\nA panel that is down sends nothing.' }),
+                + 'Everything adds clients online and offline, and a lost exit or DNS.\nThe names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only).\nA panel that is down sends nothing.' }),
             this.selectHtml('s-telegram_events', [['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']], level,
                 { disabled: state.eventsPinned || waiting, cls: 'w-auto', attrs: 'data-setting="telegram_events"' }), { forId: 's-telegram_events' }));
         }

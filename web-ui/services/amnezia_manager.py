@@ -27,6 +27,7 @@ services/activity.py), recorded beside its logger.info line.
 import base64
 import hashlib
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -35,6 +36,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from typing import Any, ClassVar
 
 from core import nginx_conf
@@ -44,7 +46,7 @@ from core.settings import IP_CHECK_SECONDS
 
 from services import activity, authlog, generator, signatures
 from services.history import TrafficHistory
-from services.netinfo import NetInfo
+from services.netinfo import NetInfo, NoAddress
 from services.probe import Probe
 from services.sessions import Sessions
 from services.shared_config import SharedConfigs, short_below
@@ -187,7 +189,12 @@ class AmneziaManager:
         self._health = []
         self._health_at = None  # when /status last checked; None before the first check
         self._egress_seen = {}
-        self._stops = {}  # server id -> how often it was stopped (_run_of)
+        # Checks of the exits: their order, the newest one kept per server, and per server how
+        # often its interface or rules were changed and by how many right now (_changing).
+        self._check_ids = itertools.count(1)
+        self._checked = {}
+        self._changes = {}
+        self._change_lock = threading.Lock()
         # The scheduled IP checks (check_ips_later): how often (0: off; apply_settings), one
         # round at a time, and the servers a start is about to probe anyway.
         self.ip_check_seconds = 0
@@ -410,10 +417,27 @@ class AmneziaManager:
             return False
         return self.netinfo.geoip_owner(resolver) == home != exit_owner
 
+    @contextmanager
+    def _changing(self, server_id):
+        """Around a change of a server's interface or firewall rules: a check that overlaps it
+        may fail because of it (_run_of)."""
+
+        def count(changes, now):
+            with self._change_lock:
+                had = self._changes.get(server_id, (0, 0))
+                self._changes[server_id] = (had[0] + changes, had[1] + now)
+
+        count(1, 1)
+        try:
+            yield
+        finally:
+            count(0, -1)
+
     def _run_of(self, server_id):
-        """Which run of a server this is, None while it is down: a check that began in another
-        one failed because of the stop."""
-        return self._stops.get(server_id, 0) if self.get_server_status(server_id) == "running" else None
+        """Which run of a server this is, the same as long as nothing changes under it; None
+        while it is down or being changed."""
+        changes, now = self._changes.get(server_id, (0, 0))
+        return changes if not now and self.get_server_status(server_id) == "running" else None
 
     @staticmethod
     def _keep_lost(probe, old, worked, works):
@@ -427,15 +451,17 @@ class AmneziaManager:
             return None
         return "check.fail" if probe["lost"] else "check.ok"
 
-    def _judge_checks(self, server, probe, dns_probe, steady):
+    def _judge_checks(self, server, probe, dns_probe, tells):
         """The events of a check: the exit or the DNS stopped working, or works again; nothing
         while either stays as it was. Without an exit there is no DNS to judge, nor behind Block
-        LAN (its own warning), nor in a check the server did not stay up for (not `steady`)."""
+        LAN (its own warning), nor in a check that cannot tell (not `tells`): the server was
+        stopped, started or given other firewall rules meanwhile, or a service was reached and
+        named no address."""
         old, old_dns = server.get("egress_probe") or {}, server.get("dns_probe") or {}
         # Another DNS server starts anew, but its answer ends the loss of the one before.
         if old_dns.get("server") != dns_probe["server"] and not old_dns.get("lost"):
             old_dns = {}
-        out = bool(probe["external_ip"]) if steady else None
+        out = bool(probe["external_ip"]) if tells else None
         answers = dns_probe["answered"] if out and not dns_probe["blocked"] else None
         place = {"label": probe.get("external_ip_geo"), "country": probe.get("external_ip_geo_country_code")}
         events = []
@@ -454,7 +480,7 @@ class AmneziaManager:
         if not server:
             return None
 
-        run = self._run_of(server_id)
+        check_id, run = next(self._check_ids), self._run_of(server_id)
         source_ip = server.get("server_ip")
         route = self.netinfo.get_route_for_source_ip(source_ip)
         service = self.netinfo.get_next_egress_probe_service(server)
@@ -468,35 +494,43 @@ class AmneziaManager:
             "error": None,
         }
 
-        try:
-            external_ip, service = self.netinfo.detect_public_ip_from_source(source_ip, service)
-            probe["external_ip"] = external_ip
-            probe["service"] = service
-            geo_label, geo_country_code = self.netinfo.lookup_geoip(external_ip)
-            probe["external_ip_geo"] = geo_label
-            probe["external_ip_geo_country_code"] = geo_country_code
-        except Exception as e:
-            probe["error"] = str(e)
+        # A service may be down while the exit works: it takes two that fail to say there is none.
+        reached = False
+        for _ in range(2):
+            try:
+                probe["external_ip"], probe["service"] = self.netinfo.detect_public_ip_from_source(source_ip, service)
+                probe["error"], reached = None, True
+                place = self.netinfo.lookup_geoip(probe["external_ip"])
+                probe["external_ip_geo"], probe["external_ip_geo_country_code"] = place
+            except Exception as e:  # pylint: disable=broad-exception-caught  -- shown on the card
+                probe["service"], probe["error"] = service, str(e)
+                reached = reached or isinstance(e, NoAddress)
+            if probe["external_ip"]:
+                break
+            service = self.netinfo.get_next_egress_probe_service({"egress_probe": probe})
         dns_probe = self._probe_dns(server)
 
         with self._watch_lock:
-            # A scheduled check may end after a newer one (a NAT change's): the newer stays.
-            if ((server.get("egress_probe") or {}).get("checked_at") or 0) > probe["checked_at"]:
+            # A scheduled check may end after a newer one (a NAT change's): the newer stays. By
+            # their order, not the clock: two may begin in one second, and it may be set back.
+            if self._checked.get(server_id, 0) > check_id:
                 return probe
+            self._checked[server_id] = check_id
             new = probe["external_ip"]
             # The last IP seen, so a failed probe in between hides no change.
             old = self._egress_seen.get(server_id) or (server.get("egress_probe") or {}).get("external_ip")
             if new:
                 self._egress_seen[server_id] = new
-            steady = run is not None and run == self._run_of(server_id)
-            events = self._judge_checks(server, probe, dns_probe, steady)
+            tells = run is not None and run == self._run_of(server_id) and (bool(new) or not reached)
+            events = self._judge_checks(server, probe, dns_probe, tells)
             server["egress_probe"], server["dns_probe"] = probe, dns_probe
-            self.save_config()
+            # Before the save: on a full disk it raises, and the next check finds nothing changed.
             for event, detail in events:
                 self.activity.record("health", event, server=server, detail=detail)
             if new and old and new != old:
                 detail = {"old": old, "new": new, "label": probe.get("external_ip_geo")}
                 self.activity.record("health", "egress.change", server=server, detail=detail)
+            self.save_config()
         return probe
 
     def record_health(self, problems):
@@ -1637,7 +1671,7 @@ AllowedIPs = {client["client_ip"]}/32
         """Reapply iptables rules for a running server after networking changes."""
         if not server:
             return False
-        with self._iptables_lock:
+        with self._iptables_lock, self._changing(server["id"]):
             toggles = {"enable_nat": server.get("enable_nat"), "block_lan_cidrs": server.get("block_lan_cidrs")}
             self.cleanup_iptables(server["interface"], server["subnet"], **toggles)
             return self.setup_iptables(server["interface"], server["subnet"], **toggles)
@@ -2092,16 +2126,16 @@ PersistentKeepalive = 25
             return False
 
         try:
-            # Use awg-quick to bring up the interface
-            result = self.run_command(["/usr/bin/awg-quick", "up", server["interface"]], env=self.daemon_env())
-            if result is not None:
-                # Setup iptables rules
-                iptables_success = self.setup_iptables(
+            with self._changing(server_id):
+                # Use awg-quick to bring up the interface, then set up its iptables rules
+                result = self.run_command(["/usr/bin/awg-quick", "up", server["interface"]], env=self.daemon_env())
+                iptables_success = result is not None and self.setup_iptables(
                     server["interface"],
                     server["subnet"],
                     enable_nat=server.get("enable_nat"),
                     block_lan_cidrs=server.get("block_lan_cidrs"),
                 )
+            if result is not None:
                 # What the old daemon answered stays [ASSURED] and hides an old config.
                 self.probe.forget_flows(server["port"])
 
@@ -2133,18 +2167,18 @@ PersistentKeepalive = 25
         if not server:
             return False
 
-        self._stops[server_id] = self._stops.get(server_id, 0) + 1
         try:
-            # Cleanup iptables rules first
-            iptables_cleaned = self.cleanup_iptables(
-                server["interface"],
-                server["subnet"],
-                enable_nat=server.get("enable_nat"),
-                block_lan_cidrs=server.get("block_lan_cidrs"),
-            )
+            with self._changing(server_id):
+                # Cleanup iptables rules first
+                iptables_cleaned = self.cleanup_iptables(
+                    server["interface"],
+                    server["subnet"],
+                    enable_nat=server.get("enable_nat"),
+                    block_lan_cidrs=server.get("block_lan_cidrs"),
+                )
 
-            # Use awg-quick to bring down the interface
-            result = self.run_command(["/usr/bin/awg-quick", "down", server["interface"]])
+                # Use awg-quick to bring down the interface
+                result = self.run_command(["/usr/bin/awg-quick", "down", server["interface"]])
             if result is not None:
                 if not keep_status:
                     server["status"] = "stopped"
@@ -2249,20 +2283,22 @@ PersistentKeepalive = 25
 
     def ip_checks_due(self, now):
         """(whether the public IP is due a check, the running servers whose egress is): the
-        last check older than the setting's interval, or a failed one than the retry's."""
+        last check older than the setting's interval, or a failed one than the retry's (a lost
+        DNS server's too: the two are checked together)."""
         every = self.ip_check_seconds
         if not every:
             return False, []
 
         def due(at, ok):
-            return not at or now - at >= (every if ok else min(every, self.IP_CHECK_RETRY_SECONDS))
+            # One from the future: the clock was set back.
+            return not at or at > now or now - at >= (every if ok else min(every, self.IP_CHECK_RETRY_SECONDS))
 
         servers = []
         for server in self.config["servers"]:
             if server["interface"] not in self._telemetry["interfaces"] or server["id"] in self._egress_pending:
                 continue
             probe = server.get("egress_probe") or {}
-            if due(probe.get("checked_at"), probe.get("external_ip")):
+            if due(probe.get("checked_at"), probe.get("external_ip") and not (server.get("dns_probe") or {}).get("lost")):
                 servers.append(server["id"])
         return due(self.public_ip_check["at"], self.public_ip_check["ok"]), servers
 

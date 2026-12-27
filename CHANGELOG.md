@@ -19,7 +19,12 @@
 - **A lost way out is in Activity and in `docker logs`**: "No external access from home" when a
   server's egress check fails after it had worked, "home has external access again" when it is back,
   and the same for its DNS server. Once each, however often it is checked. A server that never had a
-  way out says nothing, and the card keeps its ✓. Not among Telegram's *Alerts*, only in *Everything*.
+  way out says nothing, and the card's mark stays as it is. Not among Telegram's *Alerts*, only in
+  *Everything*.
+- **An egress check asks a second service when the first fails**, so the card no longer says "No
+  external access" while one of them is down. A DNS server that answers only SERVFAIL is *No answer*,
+  and one that is silent about Akamai's test name alone no longer is.
+- A lost DNS server is checked again after 10 minutes, as a lost exit is.
 
 ### Panel settings
 - **⚙ is half as long**: a row per setting, with its state or what it does in a few words. The rest is
@@ -57,6 +62,8 @@
 - Switching the GeoIP lookups off left the flags and places on the page until a reload.
 - A Telegram Test that went through did not clear the refusal ⚙ was showing.
 - An endpoint host that could not be written to disk was refused, and used until a restart.
+- Of two checks of a server at the same moment the older could win, and a clock set back held up
+  every check until it caught up.
 
 ## Version 2.14.2 (2026-12-25)
 

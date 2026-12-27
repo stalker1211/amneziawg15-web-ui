@@ -26,6 +26,10 @@ from core.logging_setup import get_logger
 logger = get_logger(__name__)
 
 
+class NoAddress(RuntimeError):
+    """An IP service answered without an address (busy, or it blocks a VPN's): the way there works."""
+
+
 class NetInfo:
     """Public IP, egress probe and GeoIP. `run_command` (argv -> stdout or None) and
     `start_background_task` (runs a callable off the request thread) come from the
@@ -57,9 +61,13 @@ class NetInfo:
         "https://icanhazip.com",
     )
     PUBLIC_IP_SERVICES = EGRESS_PROBE_SERVICES
+    # Per address of a service, and a check asks two services: ↻ waits for all of it.
+    EGRESS_TIMEOUT_SECONDS = 5
 
     # Akamai's: its TXT answer names the resolver that asked ("ns").
     DNS_PROBE_NAME = "whoami.ds.akahelp.net"
+    # Asked when that one gets nothing: whether the DNS server is silent, or only that name.
+    DNS_COMMON_NAME = "example.com"
     DNS_PROBE_TIMEOUT_SECONDS = 2.0
     DNS_PROBE_TRIES = 2  # one datagram may get lost
 
@@ -103,7 +111,8 @@ class NetInfo:
         return None
 
     def detect_public_ip_from_source(self, source_ip, service):
-        """Detect external IP for traffic originating from a specific source IP."""
+        """Detect external IP for traffic originating from a specific source IP. NoAddress when
+        the service was reached and did not tell it."""
         if not is_valid_ip(source_ip):
             raise ValueError(f"Invalid source IP: {source_ip}")
 
@@ -112,34 +121,47 @@ class NetInfo:
 
         # Bound to the tunnel's address, so the answer is where that tunnel's traffic exits.
         try:
-            response = https_get(service, timeout=8, source_ip=source_ip)
+            response = https_get(service, timeout=self.EGRESS_TIMEOUT_SECONDS, source_ip=source_ip)
         except Exception as e:
             raise RuntimeError(f"{service}: {e}") from e
         if response.status != 200:
-            raise RuntimeError(f"{service}: HTTP {response.status}")
+            raise NoAddress(f"{service}: HTTP {response.status}")
         body = response.text.strip()
         if body and is_valid_ip(body):
             return body, service
-        raise RuntimeError(f"{service}: invalid IP response '{body[:120]}'")
+        raise NoAddress(f"{service}: invalid IP response '{body[:120]}'")
 
     def detect_dns_resolver(self, source_ip, dns_server):
         """The address (IPv4 or IPv6) of the resolver that really answers for `dns_server`,
         asked from a tunnel's own address, as its clients' questions go: an anycast name
         server, or a router that redirects port 53, is answered by another machine. Raises
-        RuntimeError without an answer, ValueError for one that does not say."""
+        RuntimeError when it resolves nothing, ValueError when it does not say who it is: no
+        answer or SERVFAIL (a forwarder's, its own upstream gone) for that name alone is the
+        name's trouble, so a common one is asked too."""
         if not is_valid_ip(source_ip) or not is_valid_ip(dns_server):
             raise ValueError(f"Invalid DNS check: {dns_server} from {source_ip}")
+        answer, query_id = self._ask_dns(source_ip, dns_server, self.DNS_PROBE_NAME, DNS_TXT)
+        if answer is not None and _dns_header(answer, query_id)[0] != DNS_SERVFAIL:
+            return _dns_resolver(answer, query_id)
+        error = f"{dns_server} did not answer" if answer is None else f"{dns_server} answered SERVFAIL"
+        answer, query_id = self._ask_dns(source_ip, dns_server, self.DNS_COMMON_NAME, DNS_A)
+        if answer is not None and _dns_header(answer, query_id)[0] == 0:
+            raise ValueError(f"{error} for {self.DNS_PROBE_NAME}")
+        raise RuntimeError(error)
+
+    def _ask_dns(self, source_ip, dns_server, name, kind):
+        """(the datagram that answers, or None; the question's id)."""
+        query_id = None
         for _ in range(self.DNS_PROBE_TRIES):
             query_id = secrets.randbits(16)
-            question = _dns_question(self.DNS_PROBE_NAME, query_id)
+            question = _dns_question(name, query_id, kind)
             try:
-                answer = self.dns_exchange(source_ip, dns_server, question, self.DNS_PROBE_TIMEOUT_SECONDS)
+                return self.dns_exchange(source_ip, dns_server, question, self.DNS_PROBE_TIMEOUT_SECONDS), query_id
             except TimeoutError:
                 continue
             except OSError as e:
                 raise RuntimeError(f"{dns_server}: {e.strerror or type(e).__name__}") from e
-            return _dns_resolver(answer, query_id)
-        raise RuntimeError(f"{dns_server} did not answer")
+        return None, query_id
 
     @staticmethod
     def dns_exchange(source_ip, dns_server, question, timeout):
@@ -436,10 +458,23 @@ class NetInfo:
         return answer[:2]
 
 
-def _dns_question(name, query_id):
-    """A TXT question for `name`, recursion wanted."""
+DNS_A, DNS_TXT, DNS_SERVFAIL = 1, 16, 2
+
+
+def _dns_question(name, query_id, kind=DNS_TXT):
+    """A question for `name`, recursion wanted."""
     labels = b"".join(bytes([len(label)]) + label for label in name.encode("ascii").split(b"."))
-    return struct.pack(">6H", query_id, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", 16, 1)
+    return struct.pack(">6H", query_id, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", kind, 1)
+
+
+def _dns_header(data, query_id):
+    """(the response code, how many questions, how many answers) of the answer to a question."""
+    if len(data) < 12:
+        raise ValueError("a malformed DNS answer")
+    answered_id, flags, questions, answers = struct.unpack(">4H", data[:8])
+    if answered_id != query_id or not flags & 0x8000:
+        raise ValueError("an answer to another question")
+    return flags & 0x000F, questions, answers
 
 
 def _dns_resolver(data, query_id):
@@ -462,12 +497,8 @@ def _dns_resolver(data, query_id):
             need(size < 64)
             at += size + 1
 
-    need(len(data) >= 12)
-    answered_id, flags, questions, answers = struct.unpack(">4H", data[:8])
-    if answered_id != query_id or not flags & 0x8000:
-        raise ValueError("an answer to another question")
-    if flags & 0x000F:
-        code = flags & 0x000F
+    code, questions, answers = _dns_header(data, query_id)
+    if code:
         raise ValueError(f"the DNS server answered {({2: 'SERVFAIL', 3: 'NXDOMAIN', 5: 'REFUSED'}).get(code, f'error {code}')}")
     at = 12
     for _ in range(questions):
@@ -479,7 +510,7 @@ def _dns_resolver(data, query_id):
         at += 10
         end = at + size
         need(end <= len(data))
-        if kind == 16:
+        if kind == DNS_TXT:
             texts, i = [], at
             while i < end:
                 need(i + 1 + data[i] <= end)

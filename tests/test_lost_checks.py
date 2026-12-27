@@ -12,6 +12,8 @@ from unittest import mock
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,wrong-import-order
 from tests.support import SystemPaths, build_real_manager
 
+from services.netinfo import NoAddress  # isort: skip -- after tests.support
+
 EXIT = "198.51.100.9"
 RESOLVER = "198.51.100.53"
 NO_EXIT = RuntimeError("https://ident.me: timed out")
@@ -92,10 +94,53 @@ class LostCheckTests(unittest.TestCase):
         self.assertEqual(self.check(NO_EXIT), [EXIT_LOST])  # from here on it counts
 
     def test_a_dns_that_block_lan_cuts_off_has_its_own_warning(self):
+        self.server.update(dns=["192.168.1.4"], block_lan_cidrs=False)
         self.check()
-        self.server["dns"] = ["192.168.1.4"]
+        self.assertIs(self.server["dns_probe"]["lost"], False)
+        self.server["block_lan_cidrs"] = True
         self.assertEqual(self.check(), [])
         self.assertTrue(self.server["dns_probe"]["blocked"])
+
+    def test_one_service_down_is_no_lost_exit(self):
+        self.check()
+        asked = []
+
+        def busy(source_ip, service):
+            asked.append(service)
+            if service == "https://ident.me":
+                raise RuntimeError("https://ident.me: HTTP 503")
+            return EXIT, service
+
+        netinfo = self.manager.netinfo
+        with (
+            mock.patch.object(netinfo, "detect_public_ip_from_source", busy),
+            mock.patch.object(netinfo, "detect_dns_resolver", return_value=RESOLVER),
+        ):
+            for _ in range(6):
+                self.manager.probe_server_egress_ip(self.server["id"])
+                self.assertEqual(
+                    (self.server["egress_probe"]["external_ip"], self.server["egress_probe"]["error"]), (EXIT, None)
+                )
+        self.assertIn("https://ident.me", asked)
+        self.assertNotIn("check.fail", [e["event"] for e in self.manager.activity.payload()["events"]])
+
+    def test_a_service_reached_without_an_address_tells_nothing(self):
+        self.check()
+        busy = NoAddress("https://ident.me: HTTP 403")  # it blocks this exit's address, say
+        self.assertEqual(self.check(busy), [])
+        self.assertEqual(self.server["egress_probe"]["error"], "https://ident.me: HTTP 403")
+        self.check(NO_EXIT, NO_DNS)
+        self.assertEqual(self.check(busy), [])  # nor that it is back
+        self.assertEqual(self.check(), [EXIT_BACK])
+
+    def test_a_config_that_cannot_be_written_hides_no_loss(self):
+        self.check()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(self.manager, "save_config", side_effect=full), self.assertRaises(OSError):
+            self.check(NO_EXIT, NO_DNS)
+        self.assertEqual(self.manager.activity.payload()["events"][0]["event"], "check.fail")
+        self.assertEqual(self.check(NO_EXIT, NO_DNS), [])
+        self.assertEqual(self.check(), [EXIT_BACK])
 
     def test_another_dns_server_starts_anew_and_ends_a_loss(self):
         self.check()
@@ -107,22 +152,39 @@ class LostCheckTests(unittest.TestCase):
         self.assertEqual(self.check(dns=NO_DNS), [])
         self.assertEqual(self.check(), [("check.ok", {"check": "dns", "ip": "192.0.2.8"})])
 
-    def test_a_stop_or_a_restart_during_a_check_is_no_loss(self):
+    def test_a_stop_a_start_or_new_firewall_rules_during_a_check_are_no_loss(self):
         self.check()
         interface = self.server["interface"]
         self.assertEqual(self.check(NO_EXIT, NO_DNS, lambda: self.paths.interfaces.discard(interface)), [])
         self.assertEqual(self.check(NO_EXIT, NO_DNS, lambda: self.paths.interfaces.add(interface)), [])  # began while down
+        with mock.patch.object(self.manager, "probe_egress_later"):
+            for change in (
+                lambda: self.manager.stop_server(self.server["id"], keep_status=True),
+                lambda: self.manager.start_server(self.server["id"]),
+                lambda: self.manager.reapply_iptables_for_server(self.server),
+            ):
+                self.assertEqual(self.check(NO_EXIT, NO_DNS, change), [])
+        self.assertEqual(self.check(NO_EXIT, NO_DNS), [EXIT_LOST])
 
-        def restart():
-            self.manager.stop_server(self.server["id"], keep_status=True)
+    def test_nor_is_a_check_begun_or_ended_in_the_middle_of_one(self):
+        self.check()
+        with self.manager._changing(self.server["id"]):
+            self.assertEqual(self.check(NO_EXIT, NO_DNS), [])
+        begun = []
 
-        self.assertEqual(self.check(NO_EXIT, NO_DNS, restart), [])
+        def begin():
+            if not begun:
+                begun.append(self.manager._changing(self.server["id"]))
+                begun[0].__enter__()
+
+        self.assertEqual(self.check(NO_EXIT, NO_DNS, begin), [])
+        begun[0].__exit__(None, None, None)
         self.assertEqual(self.check(NO_EXIT, NO_DNS), [EXIT_LOST])
 
     def test_a_check_outrun_by_a_newer_one_says_nothing(self):
         self.check()
-        self.server["egress_probe"]["checked_at"] += 1000
-        self.assertEqual(self.check(NO_EXIT, NO_DNS), [])
+        with mock.patch.object(self.manager, "_check_ids", iter([0])):
+            self.assertEqual(self.check(NO_EXIT, NO_DNS), [])
         self.assertIs(self.server["egress_probe"]["lost"], False)
 
     def test_a_restart_of_the_panel_repeats_nothing(self):

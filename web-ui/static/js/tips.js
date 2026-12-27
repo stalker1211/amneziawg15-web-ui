@@ -302,9 +302,10 @@ class TipUi {
         const { server } = this.tipSubject(el);
         if (!server) return '';
         const { checked_at: at, external_ip: ip } = server.egress_probe || {};
+        const ok = !!ip && !server.dns_probe?.lost; // tried again soon otherwise (ip_checks_due)
         return this.egressPart(el)
             + `<div class="tip-part">${this.dnsPart(el)}</div>`
-            + `<div class="tip-part tip-line">${[at && `Checked ${this.tipTime(at)}`, this.nextCheck(at, !!ip)].filter(Boolean).join(' · ')}</div>`;
+            + `<div class="tip-part tip-line">${[at && `Checked ${this.tipTime(at)}`, this.nextCheck(at, ok)].filter(Boolean).join(' · ')}</div>`;
     }
 
     // Its two parts, each also the tip of the card's own word (Egress, DNS): through what, then

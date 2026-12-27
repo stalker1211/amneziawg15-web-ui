@@ -111,8 +111,10 @@ Under **Egress** a card shows where the clients' traffic leaves, and under **DNS
 address they are given and who really answers it. *Leak*: their names go to your own
 provider while the traffic exits elsewhere. *Cut off*: a private address while LAN is
 blocked, so no name resolves; give the server another DNS in its settings. *No answer*: the DNS
-server is silent. ↻ checks both again. When a way out or a DNS server that worked stops working,
-Activity says so once, and once when it is back; a server meant to have no way out says nothing.
+server resolves nothing. ↻ checks both again. When a way out or a DNS server that worked stops working,
+Activity says so once, and once when it is back; a server that never had a way out says nothing.
+It is noticed at a check: every 6 hours by default (⚙ → Privacy), at ↻, a start or a NAT change,
+and after a failed one every 10 minutes. With the checks off, only at those.
 
 Activity lists what happened, newest first: changes to servers, clients and settings
 (old → new, never a key), clients online and offline, Old config / Maybe blocked and
@@ -232,12 +234,12 @@ An invalid value is logged and ignored.
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers. ⚙ → Privacy can test it and shows how it has answered |
-| `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server, and each server's DNS for whoami.ds.akahelp.net (Akamai), which names the resolver behind it. A new public IP goes into the client configs at once |
+| `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server (the next one when the first fails), and each server's DNS for whoami.ds.akahelp.net (Akamai), which names the resolver behind it, or for example.com when that gets nothing. A failed check is repeated after 10 minutes. A new public IP goes into the client configs at once |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |
 | `TELEGRAM_TOKEN` | *(none)* | The bot that sends Activity events to a chat, from @BotFather; see [Telegram](#-telegram). Never shown in ⚙, a log or the API |
 | `TELEGRAM_CHAT` | *(none)* | The chat: a number, negative for a group, or a channel's `@name` |
-| `TELEGRAM_EVENTS` | `alerts` | What is sent: `off`, `alerts`, `changes` (alerts too), `all` (sessions too) |
+| `TELEGRAM_EVENTS` | `alerts` | What is sent: `off`, `alerts`, `changes` (alerts too), `all` (sessions and a lost exit or DNS too) |
 | `TRUSTED_PROXIES` | `172.17.0.0/16` | Reverse proxies whose `X-Forwarded-For` names the client (IPs or CIDRs, comma-separated; empty trusts none) |
 
 **Deployment.**

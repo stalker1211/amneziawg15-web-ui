@@ -107,9 +107,28 @@ class AskTests(unittest.TestCase):
 
     def test_no_answer_and_no_route(self):
         with self.assertRaisesRegex(RuntimeError, r"^192\.0\.2\.1 did not answer$"):
-            self.ask(TimeoutError(), TimeoutError())
+            self.ask(*[TimeoutError()] * 4)
         with self.assertRaisesRegex(RuntimeError, r"^192\.0\.2\.1: Connection refused$"):
             self.ask(ConnectionRefusedError(111, "Connection refused"))
+
+    def test_a_name_that_gets_nothing_is_told_from_a_server_that_resolves_nothing(self):
+        def coded(code):
+            return lambda question: answer(struct.unpack(">H", question[:2])[0], flags=0x8180 | code)
+
+        silent, servfail, resolves = [TimeoutError()] * 2, [coded(2)], [coded(0)]
+        # The name's own trouble: a common one resolves, so the server answers.
+        for first, why in ((silent, "did not answer"), (servfail, "answered SERVFAIL")):
+            with self.assertRaisesRegex(ValueError, rf"^192\.0\.2\.1 {why} for {NAME}$"):
+                self.ask(*first, *resolves)
+            self.assertIn(b"\x07example\x03com\x00\x00\x01\x00\x01", self.asked[-1][2])  # its A record
+        # The server's: a forwarder says SERVFAIL when its own upstream is gone.
+        for second in (servfail, silent, [coded(5)]):
+            with self.assertRaisesRegex(RuntimeError, r"^192\.0\.2\.1 answered SERVFAIL$"):
+                self.ask(*servfail, *second)
+        # Refused or unknown is an answer: that name alone is asked.
+        for code in (3, 5):
+            with self.assertRaises(ValueError):
+                self.ask(coded(code))
 
     def test_the_id_is_drawn_and_checked(self):
         with mock.patch("services.netinfo.secrets.randbits", side_effect=[0x0102, 0xFFFE]):
@@ -225,8 +244,8 @@ class ProbeTests(unittest.TestCase):
         stored = self.manager.get_server(server["id"])
         self.assertIn("offline", stored["egress_probe"]["error"])
         self.assertEqual(stored["dns_probe"]["resolver"], None)
-        stored["egress_probe"]["checked_at"] += 1000
-        self.check(server)
+        with mock.patch.object(self.manager, "_check_ids", iter([0])):  # begun before the start's
+            self.check(server)
         self.assertEqual(stored["dns_probe"]["resolver"], None)
 
 

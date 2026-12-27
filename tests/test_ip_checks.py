@@ -102,17 +102,35 @@ class IpCheckTests(unittest.TestCase):
 
     def test_a_check_that_ends_after_a_newer_one_is_dropped(self):
         del self.manager.probe_server_egress_ip  # the real one
-        newer = {"checked_at": T0 + 3, "external_ip": "198.51.100.77"}
+        begun = []
 
         def slow(source_ip, service):  # NAT changed meanwhile, and its own check is done
-            self.server["egress_probe"] = newer
+            begun.append(service)
+            if len(begun) == 1:
+                self.manager.probe_server_egress_ip(self.server["id"])
+                return "198.51.100.77", service
             return "198.51.100.23", service
 
-        self.now = T0 + 1
-        with mock.patch.object(self.manager.netinfo, "detect_public_ip_from_source", side_effect=slow):
-            self.manager.probe_server_egress_ip(self.server["id"])
-        self.assertIs(self.server["egress_probe"], newer)
+        # In the same second, and with the clock set back between them: their order counts.
+        for at in (T0 + 1, T0 - HOUR):
+            begun.clear()
+            self.now = at
+            with mock.patch.object(self.manager.netinfo, "detect_public_ip_from_source", side_effect=slow):
+                self.manager.probe_server_egress_ip(self.server["id"])
+            self.assertEqual((len(begun), self.server["egress_probe"]["external_ip"]), (2, "198.51.100.23"))
+            self.assertEqual(self.server["egress_probe"]["checked_at"], at)
         self.assertNotIn("egress.change", [e["event"] for e in self.manager.activity.payload()["events"]])
+
+    def test_a_clock_set_back_holds_up_no_check(self):
+        self.assertEqual(self.tick(T0 - 24 * HOUR), (1, 1))
+
+    def test_a_lost_dns_is_tried_again_as_soon_as_a_lost_exit(self):
+        self.tick(T0)
+        self.server["dns_probe"] = {"server": "1.1.1.1", "lost": True}
+        self.assertEqual(self.tick(T0 + 9 * 60)[1], 0)
+        self.assertEqual(self.tick(T0 + 10 * 60)[1], 1)
+        self.server["dns_probe"]["lost"] = False
+        self.assertEqual(self.tick(T0 + 30 * 60)[1], 0)
 
     def test_a_new_public_ip_is_applied_and_recorded_and_the_page_told(self):
         self.public.return_value = "198.51.100.200"
