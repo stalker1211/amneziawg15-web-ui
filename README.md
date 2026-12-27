@@ -41,6 +41,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Live traffic per client; graphs for 1 h, 6 h, 24 h, with what happened marked on them; server totals; a day at a glance in a client's or server's tip
 - Re-import marks for outdated configs
 - Old config / Maybe blocked: why a device can't connect (experimental)
+- A country warning per client: Activity says when it connects from a country you did not pick
 - What needs a look at the top; a verdict (✓ ⚠ ✗), the last event and the last alert on each server
 - The public IP and each server's egress checked on a schedule; a new public IP goes into the configs by itself
 - Which DNS resolver really answers the clients, and a warning when it gives them away
@@ -118,11 +119,22 @@ It is noticed at a check: every 6 hours by default (⚙ → Privacy), at ↻, a 
 and after a failed one every 10 minutes. With the checks off, only at those.
 
 Activity lists what happened, newest first: changes to servers, clients and settings
-(old → new, never a key), clients online and offline, Old config / Maybe blocked and
-recovery, health problems, egress and public IP changes, a lost exit or DNS, failed sign-ins. Open it from the
+(old → new, never a key), clients online and offline, a client in a country not on its
+list, Old config / Maybe blocked and recovery, health problems, egress and public IP
+changes, a lost exit or DNS, failed sign-ins. Open it from the
 header's clock button, or for one server alone from the clock on its card or from the card's
 last line, which shows its newest event and its last alert. The newest 1000 are kept,
 over a restart too; each is also a JSON line in `docker logs` ([Logging](#-logging)).
+
+### Country warning
+
+A leaked config shows as its client connecting from somewhere else. In a client's settings switch
+on **Country warning** and pick the countries it may connect from: the ones it was seen in come
+first, none is picked for you. When it connects from any other, Activity warns, and Telegram with
+its *Alerts*: once for a country, until the client is back in one of yours. It never blocks, and
+nothing changes in the client's config. The country comes from GeoIP (⚙ → Privacy): without an
+answer there is no warning. If it was not you, **New keys** in the client's ⋯ menu stops the old
+config.
 
 ## 📨 Telegram
 
@@ -140,7 +152,7 @@ replace or remove them. Switched off, the bot is kept for the next time, and
 **Send** starts at *Alerts* again.
 
 **Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
-Maybe blocked, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,
+Maybe blocked, country warnings, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,
 clients online and offline and a lost exit or DNS too. The names of your servers and clients, their IP addresses
 and what was changed go to Telegram; S and H parameters go by name only. A panel that is down sends nothing, so watch the container by other
 means too. The token is stored in `web_config.json` beside the servers' private keys and is
@@ -334,8 +346,9 @@ Docker keeps a container's output unbounded unless told otherwise (about a hundr
 lines a day besides the events); `--log-opt max-size=10m --log-opt max-file=3` caps it.
 
 **Activity events**: one JSON line each, `"src": "awg-webui"`, with a `level`: `error`
-for `health.problem`; `warning` for `auth.fail`, `egress.change`, `public_ip.change`, `client.old_config`
-and `client.maybe_blocked` (so a Loki alert can catch a device that cannot connect);
+for `health.problem`; `warning` for `auth.fail`, `egress.change`, `public_ip.change`, `client.old_config`,
+`client.maybe_blocked` and `client.country` (so a Loki alert can catch a device that cannot
+connect, or a leaked config);
 `info` for the rest.
 
 ```
@@ -438,6 +451,7 @@ API with your cached credential.
 | POST | `/api/servers/<id>/clients/<cid>/client-params` | update Jc/Jmin/Jmax, I1–I5, AWG 3.x timings, and optionally `allowed_ips` |
 | POST | `/api/servers/<id>/clients/<cid>/rename` \| `/suspend` | rename, or toggle access |
 | POST | `/api/servers/<id>/clients/<cid>/new-keys` | a new key pair and preshared key, everything else kept; `"applied": false` when the running server did not take them (the old config still works) |
+| POST | `/api/servers/<id>/clients/<cid>/country-warning` | `{"on": true, "countries": ["DE", "NL"]}` (ISO 3166-1 codes; a part left out stays): an Activity warning when the client connects from another country; its config does not change |
 | POST | `/api/servers/<id>/clients/<cid>/issued` | record that the current config was handed to the device (clears `config_outdated`) |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
 | POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}, "monitor": {...}}`; `monitor` goes alone: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off; nothing applies unless all of it is valid |

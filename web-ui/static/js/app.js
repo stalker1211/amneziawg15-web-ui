@@ -53,6 +53,10 @@ class AmneziaApp {
         // check, {at, ok}: they colour each ↻ (patchIpChecks). A server's is its egress_probe.
         this.ipCheckSeconds = 0;
         this.publicIpCheck = null;
+        // Whether ⚙'s GeoIP is on, and the Country warning switches being answered, as
+        // stateAsked: a client's id → on (forms.js, countryRows).
+        this.geoipOn = true;
+        this.countryAsked = new Map();
         this.attentionHtml = null;
         // What the page knows of each Internet IP for the address tip: {cc, place, owner},
         // from the payloads (noteGeo), else asked once (lookupGeo, GET /api/geo/<ip>).
@@ -279,6 +283,8 @@ class AmneziaApp {
             'change-geoip': () => this.openGeoipDialog(),
             'change-bot': () => this.openBotDialog(),
             'toggle-telegram': (el) => this.toggleTelegram(el),
+            'toggle-countries': (el) => this.toggleCountryWarning(el),
+            'change-countries': (el) => this.openCountriesDialog(...ids(el)),
             'geoip-test': (el) => this.testGeoipProvider(el),
             'telegram-test': (el) => this.testTelegram(el),
             'telegram-chat': (el) => this.pickTelegramChat(el),
@@ -656,6 +662,8 @@ class AmneziaApp {
             if (response.ok) this.noteBuild(data.build_label);
             this.ipCheckSeconds = Number(data.ip_check_seconds) || 0;
             this.publicIpCheck = data.public_ip_check || null;
+            this.geoipOn = data.geoip !== false;
+            this.paintCountries();
             this.patchIpChecks();
             if (data.public_ip) {
                 this.updatePublicIp(data.public_ip, data.public_ip_geo_country_code, data.public_ip_geo, data.public_ip_geo_owner);
@@ -1382,6 +1390,7 @@ class AmneziaApp {
         if (!server || (clientId && !client)) return; // deleted meanwhile
         const running = server.status === 'running';
         box.checked = this.stateAsked.get(clientId || serverId) ?? (client ? !client.suspended : running);
+        this.paintCountries();
         const word = document.getElementById('d-running');
         const text = running ? 'running' : 'stopped';
         if (!word || word.textContent === text) return;

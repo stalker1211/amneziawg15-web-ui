@@ -217,6 +217,8 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, bu
             # The page colours each IP's ↻ by its last check and how often there is one.
             "public_ip_check": amnezia_manager.public_ip_check,
             "ip_check_seconds": amnezia_manager.ip_check_seconds,
+            # Without it no client has a country to warn of (the client drawer says so).
+            "geoip": netinfo.enable_geoip,
             "total_servers": len(amnezia_manager.config["servers"]),
             "total_clients": len(amnezia_manager.get_client_configs()),
             "active_servers": len(

@@ -2571,6 +2571,155 @@ function check(label, condition, detail) {
     });
     check('two switches answered at once: neither holds up the other', Object.values(apart).every(Boolean), apart);
 
+    // The country warning (2.14.6) in a client's drawer, on a client of its own: on without a
+    // list opens the dialog and moves once that is saved, Cancel leaves it off; nothing ticked
+    // for the user, the countries it was seen in first; Change, off and on keeps the list.
+    const countries = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const until = async (ok) => { for (let i = 0; i < 60 && !ok(); i++) await wait(50); return ok(); };
+        const el = (id) => document.getElementById(id);
+        const server = amneziaApp.lastServers[0];
+        const { client } = await amneziaApp.postJson(`/api/servers/${server.id}/clients`, { name: 'smoke-country' });
+        await amneziaApp.loadServers();
+        const url = `/api/servers/${server.id}/clients/${client.id}`;
+        const stored = async () => (await amneziaApp.getJson('/api/servers')).find((s) => s.id === server.id).clients.find((c) => c.id === client.id).country_warning;
+        const names = (n) => [...document.querySelectorAll('#cw-list label:not([hidden])')].slice(0, n).map((row) => row.textContent.replace(/[^\p{L}\d ]/gu, '').replace(/\s+/g, ' ').trim());
+        const type = async (text) => { el('cw-filter').value = text; el('cw-filter').dispatchEvent(new Event('input', { bubbles: true })); await wait(20); };
+        const pick = (code) => document.querySelector(`#cw-list input[value="${code}"]`).click();
+        const key = (name) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+        const out = {};
+        const ring = amneziaApp.recentActivity;
+        const event = (country, days) => ({ seq: 1, ts: new Date(Date.now() - days * 86400000).toISOString(), kind: 'session', event: 'client.online', server_id: server.id, client_id: client.id, detail: { country } });
+        amneziaApp.recentActivity = [event('PT', 1), event('PT', 9), event('CH', 40), event(null, 41), ...ring];
+        amneziaApp.showClientParamsModal(server.id, client.id);
+        out.off = el('d-country').checked === false && !el('d-countries-change');
+        el('d-country').focus();
+        el('d-country').click();
+        await until(() => el('cw-list'));
+        const day = (days) => window.ServerUi.stamp(Date.now() / 1000 - days * 86400).split(' ').slice(0, 2).join(' ');
+        out.top = JSON.stringify(names(3)) === JSON.stringify([`Portugal seen ${day(1)}`, `Switzerland seen ${day(40)}`, 'Afghanistan'])
+            || JSON.stringify(names(3));
+        out.dialog = el('dialogTitle').textContent === 'Country warning' && /smoke-country/.test(el('dialog').textContent) && document.activeElement === el('cw-filter')
+            && !document.querySelector('#cw-list input:checked') && el('setSave').disabled && el('setChecks').textContent === 'Pick at least one country.'
+            && document.querySelectorAll('#cw-list input').length === window.AppConfig.countries.length;
+        window.Ui.closeDialog();
+        await wait(50);
+        out.cancel = el('d-country').checked === false && (await stored()).on === false && document.activeElement === el('d-country');
+        el('d-country').click();
+        await until(() => el('cw-list'));
+        // By the beginning of a word, without its accents, and by code; the filter is no change to save.
+        await type('turkiye');
+        out.name = names(9).join() === 'Türkiye';
+        await type('de');
+        out.code = names(9).join() === 'Denmark,Germany' || names(9).join();
+        await type('ger');
+        out.start = names(9).join() === 'Germany' || names(9).join();
+        await type('states');
+        out.word = names(9).join() === 'United States' || names(9).join();
+        await type('7');
+        out.digits = names(9).length === 0;
+        await type('zzz');
+        out.none = names(9).length === 0 && !el('cw-none').hidden;
+        await type('');
+        out.unsaved = el('setSave').disabled;
+        // The keyboard: the arrows go through the list, which is one stop for Tab.
+        key('ArrowDown');
+        const first = document.activeElement;
+        key('ArrowDown');
+        out.keys = first.value === 'PT' && document.activeElement.value === 'CH' && document.querySelectorAll('#cw-list input[tabindex="0"]').length === 1
+            && document.activeElement.tabIndex === 0;
+        key('ArrowUp'); key('ArrowUp');
+        out.keysBack = document.activeElement === el('cw-filter');
+        pick('PT');
+        pick('NL');
+        out.count = el('cw-count').textContent === '2 chosen' && !el('cw-count').hidden;
+        await until(() => !el('setSave').disabled);
+        out.ready = el('setChecks').textContent === '';
+        el('setSave').click();
+        await until(() => el('d-countries-change'));
+        out.saved = el('dialogRoot').hidden && el('d-country').checked && JSON.stringify(await stored()) === '{"countries":["NL","PT"],"on":true}';
+        const line = document.querySelector('#d-countries .truncate');
+        out.row = /Netherlands, .*Portugal/.test(line.textContent) && /Netherlands, Portugal/.test(line.title || line.dataset.titleText);
+        out.form = el('drawerPrimary').disabled && !document.querySelector('#drawerBody .is-changed'); // apart from the drawer's Save
+        el('d-countries-change').click();
+        await until(() => el('cw-list'));
+        out.chosenFirst = names(2).join().startsWith('Netherlands,Portugal seen') && document.querySelectorAll('#cw-list input:checked').length === 2 && el('setSave').disabled;
+        pick('PT');
+        pick('NL');
+        await wait(700);
+        out.empty = el('setSave').disabled && el('setChecks').textContent === 'Pick at least one country.' && el('cw-count').hidden;
+        pick('NL');
+        await until(() => !el('setSave').disabled);
+        el('setSave').click();
+        await until(() => el('dialogRoot').hidden);
+        await wait(400);
+        out.changed = (await stored()).countries.join() === 'NL';
+        el('d-country').click();
+        await until(() => !el('d-countries-change') && !el('d-country').disabled);
+        out.offKeeps = JSON.stringify(await stored()) === '{"countries":["NL"],"on":false}';
+        el('d-country').click();
+        await until(() => el('d-countries-change') && !el('d-country').disabled);
+        out.onAgain = el('dialogRoot').hidden && (await stored()).on === true;
+        // Refused: it goes back and says why.
+        const post = amneziaApp.postJson;
+        amneziaApp.postJson = async () => { throw new Error('no'); };
+        el('d-country').click();
+        await wait(100);
+        amneziaApp.postJson = post;
+        out.refused = el('d-country').checked && !el('d-country').disabled && /Could not switch the country warning/.test(el('toasts').textContent);
+        // Without GeoIP nothing can warn, and the row says so.
+        const says = () => /GeoIP is off/.test(el('d-countries').textContent);
+        const before = says();
+        const geoip = amneziaApp.geoipOn;
+        amneziaApp.geoipOn = false;
+        amneziaApp.paintCountries();
+        out.geoip = !before && says();
+        amneziaApp.geoipOn = geoip;
+        out.status = typeof (await amneziaApp.getJson('/api/system/status')).geoip === 'boolean';
+        // Many of them: one line, cut.
+        const held = amneziaApp.findClient(server.id, client.id);
+        held.country_warning = { on: true, countries: window.AppConfig.countries.slice(0, 40) };
+        amneziaApp.paintCountries();
+        const long = document.querySelector('#d-countries .truncate');
+        out.cut = long.scrollWidth > long.clientWidth && long.offsetHeight < 20 && el('drawerBody').scrollWidth <= el('drawerBody').clientWidth;
+        window.Ui.closeDrawer();
+        amneziaApp.addClient(server.id);
+        out.notInAdd = !el('d-country') && !/Country warning/.test(el('drawerBody').textContent);
+        window.Ui.closeDrawer();
+        amneziaApp.recentActivity = ring;
+        await amneziaApp.postJson(url, {}, 'DELETE');
+        await amneziaApp.loadServers();
+        return out;
+    });
+    check('the country warning: its switch and dialog, Cancel, Save, Change, off and on, the filter, the keys, GeoIP off, a refusal',
+        Object.values(countries).every((v) => v === true), countries);
+
+    // By touch: no field focused, rows of 44 px, and nothing wider than the screen.
+    {
+        const seen = {};
+        for (const [width, height] of [[390, 844], [820, 1180]]) {
+            const pad = await browser.newPage();
+            await pad.authenticate({ username: USER, password: PASS });
+            pad.on('pageerror', (e) => pageErrors.push(e.message));
+            await pad.setViewport({ width, height, hasTouch: true, isMobile: true });
+            await pad.goto(BASE, { waitUntil: 'domcontentloaded' });
+            await pad.waitForFunction(() => typeof amneziaApp !== 'undefined' && amneziaApp.lastServers?.some((s) => s.clients.length), { timeout: 15000 });
+            seen[width] = await pad.evaluate(async () => {
+                const server = amneziaApp.lastServers.find((s) => s.clients.length);
+                amneziaApp.showClientParamsModal(server.id, server.clients[0].id);
+                amneziaApp.openCountriesDialog(server.id, server.clients[0].id);
+                await new Promise((r) => setTimeout(r, 300));
+                const list = document.getElementById('cw-list');
+                const box = document.getElementById('dialog').getBoundingClientRect();
+                return { focus: document.activeElement.id !== 'cw-filter', rows: [...list.querySelectorAll('label')].every((row) => row.offsetHeight >= 44),
+                    fits: document.documentElement.scrollWidth <= innerWidth && list.scrollWidth <= list.clientWidth && box.top >= 0 && box.bottom <= innerHeight,
+                    scrolls: list.scrollHeight > list.clientHeight };
+            });
+            await pad.close();
+        }
+        check('the countries by touch: no keyboard, rows of 44 px, no sideways scroll', Object.values(seen).every((v) => Object.values(v).every(Boolean)), seen);
+    }
+
     // New keys (2.14), on a client of its own: from its ⋯ menu, asked first, Cancel changes
     // nothing; then the QR of a new config, handed out, at the same address. A daemon that
     // refused them is an error and opens nothing.

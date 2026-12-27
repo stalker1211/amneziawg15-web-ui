@@ -46,10 +46,11 @@ class FormUi {
             </${tag}>`;
     }
 
-    // A line under a row's name, in a tone of toneClass; `title` is its tip.
+    // A line under a row's name, in a tone of toneClass; `title` is its tip. `cut`: kept to one
+    // line, the tip has the whole.
     /** @this {AmneziaApp} */
-    rowLine(html, { tone = '', title = '', id = '' } = {}) {
-        return `<span class="block text-xs [overflow-wrap:anywhere] ${this.toneClass(tone)}"${id ? ` id="${id}"` : ''}${title ? ` title="${this.escapeHtml(title)}"` : ''}>${html}</span>`;
+    rowLine(html, { tone = '', title = '', id = '', cut = false } = {}) {
+        return `<span class="block text-xs ${cut ? 'truncate' : '[overflow-wrap:anywhere]'} ${this.toneClass(tone)}"${id ? ` id="${id}"` : ''}${title ? ` title="${this.escapeHtml(title)}"` : ''}>${html}</span>`;
     }
 
     /** @this {AmneziaApp} */
@@ -83,10 +84,10 @@ class FormUi {
 
     // Status, on top of a server's or a client's drawer: its switch, which acts at once
     // (toggleServer, toggleClientSuspend), not with Save. AmneziaApp.syncDrawerState keeps
-    // it as the server says.
+    // it as the server says. `more`: what else applies at once (a client's Country warning).
     /** @this {AmneziaApp} */
-    stateSection(title, description, on, attrs) {
-        return this.formSection('Status', this.formSwitch('d-state', title, `${description} Applies at once.`, on, false, attrs));
+    stateSection(title, description, on, attrs, more = '') {
+        return this.formSection('Status', this.formSwitch('d-state', title, `${description} Applies at once.`, on, false, attrs) + more);
     }
 
     // A short form (Add client, New server): the fields to fill in, a line saying what the
@@ -1096,7 +1097,8 @@ class FormUi {
             sub: `${window.ServerUi.addr(client.client_ip, safe)} · ${safe(server.name)} · ${seen}`,
             body: `
                 ${this.stateSection('Enabled', 'Off suspends the client: it cannot connect, its config stays valid.', !client.suspended,
-                    `data-action="toggle-client" data-server="${safe(serverId)}" data-client="${safe(clientId)}"`)}
+                    `data-action="toggle-client" data-server="${safe(serverId)}" data-client="${safe(clientId)}"`,
+                    `<div id="d-countries" class="flex flex-col gap-2" data-server="${safe(serverId)}" data-client="${safe(clientId)}">${this.countryRows(serverId, client)}</div>`)}
                 ${this.fromServerHtml(server)}
                 ${this.formSection('Routing', this.allowedIpsFieldHtml(client.allowed_ips || '0.0.0.0/0'))}
                 ${this.formSection('Client-side parameters', this.clientFieldsHtml(server, params))}
@@ -1106,6 +1108,181 @@ class FormUi {
             ctx,
         });
         this.autosizeClientParamTextareas('c', 200);
+    }
+
+    // --- a client's country warning (services/countries.py) --------------------------------
+    // The switch, and while it is on the countries it may connect from. They save themselves,
+    // apart from the form under them, and are drawn on their own from the last answer.
+    /** @this {AmneziaApp} */
+    countryRows(serverId, client) {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const S = window.ServerUi;
+        const asked = this.countryAsked.get(client.id);
+        const stored = client.country_warning || { on: false, countries: [] }; // an older panel's answer has none
+        const { countries } = stored;
+        const on = asked ?? stored.on;
+        const own = `data-server="${safe(serverId)}" data-client="${safe(client.id)}"`;
+        const rows = [this.formSwitch('d-country', 'Country warning', 'Activity says when it connects from a country you did not pick. Applies at once.',
+            on, asked !== undefined, `data-action="toggle-countries" ${own}`)];
+        if (on) {
+            const named = countries.map((code) => [code, S.countryName(code)]).sort((a, b) => a[1].localeCompare(b[1]));
+            rows.push(this.formRow('Countries', [
+                this.rowLine(named.map(([code, name]) => `${S.flagHtml(code)}${safe(name)}`).join(', '),
+                    { cut: true, title: `No warning from\n${named.map(([, name]) => name).join(', ')}` }),
+                !this.geoipOn && this.rowLine('GeoIP is off (⚙ → Privacy), so it cannot warn.', { tone: 'warn' })],
+            `<button type="button" id="d-countries-change" class="btn btn-secondary" data-action="change-countries" ${own}>Change</button>`));
+        }
+        return rows.join('');
+    }
+
+    // The open client drawer's rows, when what they show has changed.
+    /** @this {AmneziaApp} */
+    paintCountries() {
+        const box = document.getElementById('d-countries');
+        const client = box && this.findClient(box.dataset.server, box.dataset.client);
+        if (!client) return;
+        const html = this.countryRows(box.dataset.server, client);
+        const drawn = document.createElement('template');
+        drawn.innerHTML = html;
+        const toggle = this.control('d-country');
+        if (drawn.innerHTML === box.innerHTML && toggle.checked === toggle.defaultChecked) return;
+        const focused = box.contains(document.activeElement) ? document.activeElement.id : '';
+        box.innerHTML = html;
+        if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    }
+
+    // On without a list opens the dialog, and the switch moves once that is saved. Off keeps
+    // the list. Disabled until the answer; refused, it goes back.
+    /** @this {AmneziaApp} */
+    async toggleCountryWarning(el) {
+        const { server: serverId, client: clientId } = el.dataset;
+        const on = el.checked;
+        const client = this.findClient(serverId, clientId);
+        if (!client) return;
+        if (on && !client.country_warning.countries.length) {
+            el.checked = false;
+            this.openCountriesDialog(serverId, clientId);
+            return;
+        }
+        const focused = document.activeElement === el;
+        this.countryAsked.set(clientId, on);
+        this.paintCountries();
+        let saved = null;
+        try {
+            saved = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/country-warning`, { on });
+        } catch (error) {
+            this.showTempMessage(`Could not switch the country warning of ${client.name}: ${error.message}`, 'error');
+        }
+        this.countryAsked.delete(clientId);
+        this.countryWarningSaved(serverId, clientId, saved);
+        if (focused && (!document.activeElement || document.activeElement === document.body)) this.control('d-country')?.focus({ preventScroll: true });
+    }
+
+    // The answer of a save (null: refused), in the drawer at once.
+    /** @this {AmneziaApp} */
+    countryWarningSaved(serverId, clientId, saved) {
+        const client = this.findClient(serverId, clientId);
+        if (saved && client) client.country_warning = saved.client.country_warning;
+        this.paintCountries();
+        if (!saved) return;
+        this.showTempMessage(`Country warning for ${saved.client.name} ${saved.client.country_warning.on ? 'on' : 'off'}`, 'success');
+        this.loadServers();
+    }
+
+    // When the client was last seen in each country, in ms: Activity's connects, and where it
+    // is or was last by the telemetry.
+    /** @this {AmneziaApp} */
+    countriesSeen(serverId, clientId) {
+        const seen = new Map();
+        const note = (code, at) => { if (code && at && at > (seen.get(code) || 0)) seen.set(code, at); };
+        this.recentActivity.filter((e) => e.client_id === clientId && /^client\.(online|country)$/.test(e.event))
+            .forEach((e) => note(e.detail?.country, Date.parse(e.ts)));
+        const traffic = (this.lastServers || []).find((s) => s.id === serverId)?.traffic?.[clientId] || {};
+        note(traffic.geo_country_code, Number(traffic.latest_handshake_at) * 1000);
+        return seen;
+    }
+
+    // The countries, over the drawer: the chosen ones on top, then those the client was seen
+    // in, then the rest by name, in the order the dialog opened with. Nothing is ticked for
+    // the user. The list is one stop for the Tab key; the arrows go through it.
+    /** @this {AmneziaApp} */
+    openCountriesDialog(serverId, clientId) {
+        const client = this.findClient(serverId, clientId);
+        if (!client) return;
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const S = window.ServerUi;
+        const stored = client.country_warning;
+        const seen = this.countriesSeen(serverId, clientId);
+        // Any word's beginning, without its accents: "ger" is Germany, not Algeria; "turkiye" Türkiye.
+        const plain = (text) => ` ${text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, ' ').trimStart()}`;
+        const group = (code) => (stored.countries.includes(code) ? 0 : seen.has(code) ? 1 : 2);
+        const rows = (window.AppConfig.countries || []).map((code) => ({ code, name: S.countryName(code), group: group(code) }))
+            .sort((a, b) => a.group - b.group || a.name.localeCompare(b.name));
+        const mouse = window.matchMedia('(hover: hover) and (pointer: fine)').matches; // a finger gets no keyboard unasked
+        this.settingDialog({
+            title: 'Country warning',
+            sub: safe(client.name),
+            body: `
+                ${this.formField('cw-filter', 'Filter', '', { placeholder: 'a name or a code', attrs: `spellcheck="false" autocomplete="off" ${mouse ? 'data-autofocus' : ''}`,
+                    hint: 'Pick the countries it may connect from. Activity warns of any other, once until it is back.' })}
+                <div id="cw-list" class="pick-list" role="group" aria-label="Countries">
+                    ${rows.map((r, i) => `<label class="pick-row${i && r.group !== rows[i - 1].group ? ' pick-next' : ''}" data-find="${safe(plain(r.name))}">
+                        <input type="checkbox" value="${r.code}" tabindex="${i ? -1 : 0}" ${r.group === 0 ? 'checked' : ''}>
+                        <span class="flex-1 min-w-0 truncate">${S.flagHtml(r.code)}${safe(r.name)}</span>
+                        ${seen.has(r.code) ? `<span class="flex-none text-xs text-gray-600 dark:text-[#98a6ba]">seen ${S.stamp(seen.get(r.code) / 1000).split(' ').slice(0, 2).join(' ')}</span>` : ''}
+                    </label>`).join('')}
+                    <p id="cw-none" class="px-2.5 py-2 text-xs text-gray-600 dark:text-[#98a6ba]" hidden>No such country.</p>
+                </div>
+                <p id="cw-count" class="hint mt-0" role="status" hidden></p>`,
+            missing: () => (chosen().length ? '' : 'Pick at least one country.'),
+            collect: () => (!chosen().length || (stored.on && chosen().join() === [...stored.countries].sort().join()) ? {} : { on: true, countries: chosen() }),
+            check: (warning) => ({ server_id: serverId, client_id: clientId, country_warning: warning }),
+            send: (warning) => this.postJson(`/api/servers/${serverId}/clients/${clientId}/country-warning`, warning),
+            saved: (answer) => this.countryWarningSaved(serverId, clientId, answer),
+        });
+        const list = document.getElementById('cw-list');
+        const boxes = /** @type {HTMLInputElement[]} */ ([...list.querySelectorAll('input')]);
+        const shown = () => boxes.filter((box) => !box.closest('label').hidden);
+        const count = () => {
+            const line = document.getElementById('cw-count');
+            line.textContent = `${chosen().length} chosen`;
+            line.hidden = !chosen().length; // the check's line says what is missing
+        };
+        const stop = (box) => boxes.forEach((b) => { b.tabIndex = b === box ? 0 : -1; });
+        const filter = this.control('cw-filter');
+        // The filter is no part of what is saved: the dialog's own check does not hear it.
+        filter.addEventListener('input', (e) => {
+            e.stopPropagation();
+            const typed = filter.value.trimStart();
+            boxes.forEach((box) => {
+                const row = box.closest('label');
+                const named = !typed || (plain(typed) !== ' ' && row.dataset.find.includes(plain(typed)));
+                row.hidden = !named && box.value !== typed.trim().toUpperCase();
+            });
+            document.getElementById('cw-none').hidden = shown().length > 0;
+            list.scrollTop = 0;
+            stop(shown()[0]);
+        });
+        filter.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') e.preventDefault(); // it would save
+            if (e.key === 'ArrowDown') { e.preventDefault(); shown()[0]?.focus(); }
+        });
+        list.addEventListener('change', count);
+        list.addEventListener('focusin', (e) => stop(e.target));
+        list.addEventListener('keydown', (e) => {
+            const all = shown();
+            const at = all.indexOf(/** @type {HTMLInputElement} */ (e.target));
+            const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[e.key];
+            if (to === undefined || at < 0) return;
+            e.preventDefault();
+            (to < 0 ? filter : all[Math.min(to, all.length - 1)]).focus();
+        });
+        count();
+
+        // The dialog reads it before the list is found above.
+        function chosen() {
+            return [.../** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('#cw-list input:checked'))].map((box) => box.value).sort();
+        }
     }
 
     // --- panel settings (⚙ in the header) -------------------------------------------------
@@ -1322,9 +1499,23 @@ class FormUi {
     // What is typed, in a dialog over the drawer, checked by the server as typed and saved
     // on its own. `collect` gives the settings a Save would send, {} when nothing changed;
     // `missing` says what is still to be typed (no error: nothing is wrong yet), `note` what a
-    // Save would mean.
-    /** @this {AmneziaApp} */
-    settingDialog({ title, sub = '', body, left = '', section, collect, missing = () => '', note = () => '' }) {
+    // Save would mean. What is not a panel setting (a client's countries) brings its own
+    // `check` (the body /api/validate takes), `send` and `saved`.
+    /**
+     * @this {AmneziaApp}
+     * @param {{ title: string, sub?: string, body: string, left?: string, section?: string, collect: () => object, missing?: () => string,
+     *   note?: () => string, check?: (settings: any) => object, send?: (settings: any) => Promise<any>, saved?: (answer: any) => any }} options
+     */
+    settingDialog(options) {
+        const {
+            title, sub = '', body, left = '', section = '', collect, missing = () => '', note = () => '',
+            check: checked = (settings) => ({ settings }),
+            send = (settings) => this.postSettings(settings),
+            saved: done = async (saved) => {
+                this.applySettings(saved, section);
+                await this.settingsSaved(saved);
+            },
+        } = options;
         const box = window.Ui.openDialog(`
             ${window.Ui.dialogHeader(title, sub)}
             <form id="setForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
@@ -1352,7 +1543,7 @@ class FormUi {
             let errors = [];
             if (changed) {
                 try {
-                    errors = (await this.postJson('/api/validate', { settings })).errors || [];
+                    errors = (await this.postJson('/api/validate', checked(settings))).errors || [];
                 } catch (error) {
                     errors = [error.message];
                 }
@@ -1375,7 +1566,7 @@ class FormUi {
             say('Saving…', ''); // it may wait for a save before it
             let saved;
             try {
-                saved = await this.postSettings(collect());
+                saved = await send(collect());
             } catch (error) {
                 if (!form.isConnected) {
                     this.showTempMessage(error.message, 'error');
@@ -1386,8 +1577,7 @@ class FormUi {
                 return;
             }
             if (form.isConnected) window.Ui.closeDialog();
-            this.applySettings(saved, section);
-            await this.settingsSaved(saved);
+            await done(saved);
         });
         say(missing(), '');
     }

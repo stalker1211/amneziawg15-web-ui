@@ -114,6 +114,19 @@
     /* The title of a disabled field (the label comes right before it) is muted too. */
     .label:has(+ .field:disabled) { @apply text-gray-500 dark:text-[#7b8aa1]; }
     .hint { @apply mt-1 text-xs text-gray-700 dark:text-[#bac5d4]; }
+    /* A list to pick from, in a field's box with a height of its own (a client's countries): a row
+       is its checkbox's label, 44 px for a finger. `pick-next`: a line over the next group. */
+    .pick-list {
+        @apply h-64 overflow-y-auto overscroll-contain rounded-md border border-gray-500 bg-white dark:bg-[#111827] dark:border-[#3b4a60];
+    }
+    .pick-row {
+        @apply flex items-center gap-2.5 min-h-[30px] px-2.5 text-[13px] text-gray-900 cursor-pointer
+            hover:bg-gray-100 dark:text-[#e5e7eb] dark:hover:bg-[#273449];
+    }
+    .pick-row[hidden] { display: none; }
+    .pick-row input { @apply flex-none w-4 h-4 accent-purple-600 dark:accent-[#a78bfa] cursor-pointer; }
+    .pick-next { @apply border-t border-gray-300 dark:border-[#334155]; }
+    @media (pointer: coarse) { .pick-row { @apply min-h-[44px]; } }
     /* Under a field an environment variable pins: it must not read as an ordinary hint. */
     .hint-pinned { @apply block font-medium text-rose-700 dark:text-[#fda4af]; }
     /* The eyebrow over a group: lan-dash's 11.5 px, .07em apart. */
