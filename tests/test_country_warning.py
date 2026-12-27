@@ -154,6 +154,30 @@ class RuleTests(_Base):
         self.restart()
         self.assertEqual(self.tick(FRANCE, after=300), ["FR"])
 
+    def test_a_short_stop_at_home_is_none_after_a_restart_either(self):
+        self.assertEqual(self.tick(FRANCE), ["FR"])
+        self.tick(FRANCE, online=False)
+        self.tick(HOME)
+        self.tick(HOME, online=False)
+        self.assertEqual(self.tick(FRANCE), [])  # 2 min later: a session of its own
+        self.restart()
+        self.assertEqual(self.tick(FRANCE, after=86_400), [])
+
+    def test_an_odd_country_in_a_kept_event_stops_no_start(self):
+        self.tick(FRANCE)
+        for name in ("client.online", "client.country"):
+            for country in ([], {}, 5, None, "", "fr"):
+                self.manager.activity.record(
+                    "session", name, client=self.phone, detail={"country": country, "changes": country}
+                )
+        self.manager.activity.record("change", "client.params", client=self.phone, detail={"changes": [5, {"field": []}]})
+        self.restart()
+        self.assertEqual(self.tick(FRANCE), [])
+
+    def test_a_clock_set_back_holds_no_return_up(self):
+        self.assertEqual([self.tick(ip) for ip in (FRANCE, HOME)], [["FR"], []])
+        self.assertEqual(self.tick(FRANCE, after=-86_400), ["FR"])
+
     def test_a_restart_among_two_devices_repeats_nothing(self):
         self.assertEqual([self.tick(ip, after=7) for ip in (HOME, FRANCE)], [[], ["FR"]])
         self.tick(HOME, online=False)

@@ -81,7 +81,8 @@ class CountryWatch:
             if warned and warned["home_at"] is None:
                 warned["home_at"] = at
             return False
-        if warned and warned["home_at"] is not None and at - warned["home_at"] >= self._stay:
+        # One from the future: the clock was set back.
+        if warned and warned["home_at"] is not None and not 0 <= at - warned["home_at"] < self._stay:
             warned = None
         if warned is None:
             warned = self._warned[client_id] = {"countries": set(), "home_at": None}
@@ -102,8 +103,12 @@ class CountryWatch:
             client_id, country = item["client_id"], item["detail"].get("country")
             if client_id not in listed:
                 continue
-            home = item["event"] == "client.online" and country in listed[client_id]
-            if home or item["event"] == "client.country":
-                self.warns(client_id, country, listed[client_id], stamped_at(item))
-            elif item["event"] == "client.params" and _switches(item["detail"].get("changes")):
+            if item["event"] == "client.params" and _switches(item["detail"].get("changes")):
                 self.forget(client_id)
+            if item["event"] not in ("client.online", "client.country") or not isinstance(country, str):
+                continue
+            # A connect counts at home, and from a country warned of before, where it ends a stay at
+            # home. Any other may be from when the warning was off.
+            warned = self._warned.get(client_id, {}).get("countries", ())
+            if item["event"] == "client.country" or country in listed[client_id] or country in warned:
+                self.warns(client_id, country, listed[client_id], stamped_at(item))

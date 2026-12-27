@@ -1111,12 +1111,13 @@ class FormUi {
     }
 
     // --- a client's country warning (services/countries.py) --------------------------------
-    // The switch, and while it is on the countries it may connect from. They save themselves,
-    // apart from the form under them, and are drawn on their own from the last answer.
+    // A client's setting as the panel sends it; an older one (a rollback) sends none.
     static countryWarning(client) {
-        return client.country_warning || { on: false, countries: [] }; // an older panel sends none
+        return client.country_warning || { on: false, countries: [] };
     }
 
+    // The switch, and while it is on the countries it may connect from. They save themselves,
+    // apart from the form under them, and are drawn on their own from the last answer.
     /** @this {AmneziaApp} */
     countryRows(serverId, client) {
         const safe = (v) => this.escapeHtml(v ?? '');
