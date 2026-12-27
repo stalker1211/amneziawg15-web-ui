@@ -4,7 +4,8 @@ The outbound calls, all HTTPS through core.helpers.https_get but the DNS check: 
 IP (api.ipify.org and two fallbacks), the egress probe bound to a tunnel's address (where
 that tunnel's traffic exits), beside it one DNS question from the same address (which
 resolver answers the clients' DNS server), and the country and city of an address, cached: from
-ipapi.co, or first from a GeoIP provider in its shape (the geoip_provider setting). ⚙
+ipapi.co, or first from a GeoIP provider in its shape (the geoip_provider setting), and from
+ipinfo.io when ipapi.co fails. ⚙
 shows how that source has done (geoip_status) and can ask it once (check_geoip_source).
 Nothing here reads or writes web_config.json: the manager keeps the public IP it hands
 to clients, and records each probe on its server (probe_server_egress_ip).
@@ -30,6 +31,10 @@ class NoAddress(RuntimeError):
     """An IP service answered without an address (busy, or it blocks a VPN's): the way there works."""
 
 
+class TooManyRequests(ValueError):
+    """A GeoIP service refused for the number of requests: asking on only prolongs it."""
+
+
 class NetInfo:
     """Public IP, egress probe and GeoIP. `run_command` (argv -> stdout or None) and
     `start_background_task` (runs a callable off the request thread) come from the
@@ -39,16 +44,22 @@ class NetInfo:
     # without limit as new client endpoints appear.
     GEOIP_CACHE_TTL_SECONDS = 24 * 3600
     # A failed lookup (rate limit, timeout) is retried after this, not after a day; so
-    # is ipapi.co's answer for a failed provider, which is asked again once it is back.
+    # is another's answer for a failed provider, which is asked again once it is back.
     GEOIP_FAILURE_TTL_SECONDS = 10 * 60
+    # A public service that answers "too many requests" is not asked again for this long,
+    # whatever the address; ipinfo.io's answer for ipapi.co is kept as long.
+    GEOIP_REST_SECONDS = 3600
     GEOIP_CACHE_MAX_ENTRIES = 512
     # ipapi.co: the default, and the fallback when a GeoIP provider is set and fails.
     GEOIP_DEFAULT_URL = "https://ipapi.co"
-    # A lookup never waits longer than this, the provider and the fallback together
-    # (a wall-clock limit on each request: _within).
+    # Asked when ipapi.co fails (no key; 1000 requests a day per address, says IPinfo). Not
+    # the first: it names a country by its code alone, and IPinfo calls this API its old one.
+    GEOIP_FALLBACK_URL = "https://ipinfo.io"
+    # A lookup never waits longer than this, all its sources together, and each but the last
+    # at most half of it (a wall-clock limit on each request: _within).
     GEOIP_TIMEOUT_SECONDS = 2.0
     GEOIP_PROVIDER_TIMEOUT_SECONDS = 1.0
-    # Less than this left after the provider: no time to ask ipapi.co.
+    # Less than this left: no time to ask the next one.
     GEOIP_MIN_TIMEOUT_SECONDS = 0.2
     # ⚙'s Test waits longer than a lookup, so a slow source is told from a dead one, and
     # asks about this address when the panel has no public one of its own.
@@ -75,7 +86,7 @@ class NetInfo:
         self.run_command = run_command
         self.start_background_task = start_background_task
         self.enable_geoip = enable_geoip
-        # A base URL answering in ipapi.co's shape, asked first; "" asks only ipapi.co.
+        # A base URL answering in ipapi.co's shape, asked first; "" begins with ipapi.co.
         self.geoip_provider = ""
         # Cache GeoIP lookups to avoid rate limits and latency
         # { ip: {"ts": epoch_seconds, "ttl": seconds, "label": str, "country_code": str} }
@@ -85,6 +96,8 @@ class NetInfo:
         self._geoip_lock = threading.Lock()
         # Addresses a background task is looking up now (lookup_geoip_cached).
         self._geoip_pending = set()
+        # The services that refused for too many requests: base URL -> asked again from (epoch).
+        self._geoip_resting = {}
         # How the first source asked (the provider, or ipapi.co without one) has done
         # since the panel started or the provider changed: ⚙'s line under the setting
         # (geoip_status). Memory only, like the cache; under the same lock.
@@ -226,9 +239,9 @@ class NetInfo:
             result[key] = match.group(1) if match else None
         return result
 
-    def _cache_geoip(self, provider, ip, now, place, ttl):
-        """Keep `place` (label, country code) for `ttl` seconds, evicting expired and
-        then oldest entries. `provider` is the one the lookup started with: when the
+    def _cache_geoip(self, provider, ip, now, place, ttl, source=None):
+        """Keep `place` (label, country code, owner), which `source` named, for `ttl` seconds,
+        evicting expired and then oldest entries. `provider` is the one the lookup started with: when the
         setting changed since, the cache was cleared for the new source, and nothing
         is stored.
 
@@ -240,7 +253,8 @@ class NetInfo:
         with self._geoip_lock:
             if provider != self.geoip_provider:
                 return
-            self._geoip_cache[ip] = {"ts": now, "ttl": ttl, "label": label, "country_code": country_code, "owner": owner}
+            entry = {"ts": now, "ttl": ttl, "label": label, "country_code": country_code, "owner": owner, "source": source}
+            self._geoip_cache[ip] = entry
 
             if len(self._geoip_cache) <= self.GEOIP_CACHE_MAX_ENTRIES:
                 return
@@ -296,7 +310,7 @@ class NetInfo:
 
     def set_geoip_provider(self, url):
         """Ask `url` (an https base URL in ipapi.co's shape, as the setting normalizes
-        it) first, or only ipapi.co when "". A change forgets the cached places, so the
+        it) first, or ipapi.co when "". A change forgets the cached places, so the
         new source names them, and starts its record over (geoip_status)."""
         with self._geoip_lock:
             if url != self.geoip_provider:
@@ -342,7 +356,7 @@ class NetInfo:
         ip = public_ip.strip() if own else self.GEOIP_TEST_ADDRESS
         base = url or self.GEOIP_DEFAULT_URL
         host = _host(base)
-        budget = self.GEOIP_PROVIDER_TIMEOUT_SECONDS if url else self.GEOIP_TIMEOUT_SECONDS
+        budget = self.GEOIP_PROVIDER_TIMEOUT_SECONDS
         label = country_code = error = None
         started = time.monotonic()
         try:
@@ -379,7 +393,9 @@ class NetInfo:
             data = {}
         if response.status != 200 or data.get("error"):
             reason = data.get("reason") or data.get("message")
-            raise ValueError(f"HTTP {response.status}" + (f": {str(reason)[:120]}" if reason else ""))
+            refused = response.status == 429 or reason == "RateLimited"  # ipapi.co's word for it
+            kind = TooManyRequests if refused else ValueError
+            raise kind(f"HTTP {response.status}" + (f": {str(reason)[:120]}" if reason else ""))
         if not response.content_type.startswith("application/json"):
             raise ValueError(f"not JSON ({response.content_type or 'no content type'})")
         if not data:
@@ -408,14 +424,24 @@ class NetInfo:
             return None
         return cached.get("owner")
 
+    def geoip_same_source(self, *ips):
+        """Whether one source named all of these addresses' owners: two spell the same owner
+        differently. One that is not cached has no owner to compare."""
+        return len({entry["source"] for entry in map(self._geoip_cache.get, ips) if entry}) <= 1
+
+    def _geoip_sources(self, provider):
+        """Whom a lookup asks, in order, each once."""
+        return list(dict.fromkeys([provider or self.GEOIP_DEFAULT_URL, self.GEOIP_DEFAULT_URL, self.GEOIP_FALLBACK_URL]))
+
     def lookup_geoip(self, ip):
         """Return (geo label, country code) for a public IP with caching.
 
-        Asks the GeoIP provider when one is set, then ipapi.co if it fails in any way
-        (an error, a timeout, an answer without a place). The two share 2 s: the
-        provider gets at most half, ipapi.co what is left. ipapi.co's answer for a
-        failed provider is kept only as long as a failure, so the provider names the
-        address once it is back.
+        Asks the GeoIP provider when one is set, then ipapi.co, then ipinfo.io, each when the
+        one before fails in any way (an error, a timeout, an answer without a place). They
+        share 2 s, and each but the last gets at most half. Of the two public ones, one that
+        refused for too many requests is passed over for an hour. An answer from another than
+        the first is kept for less than a day (10 minutes for a failed provider, an hour for
+        ipapi.co), so the first names the address once it is back.
         """
         ip = self._geoip_candidate(ip)
         if not ip:
@@ -427,34 +453,36 @@ class NetInfo:
             return fresh
 
         provider = self.geoip_provider
-        timeout = self.GEOIP_TIMEOUT_SECONDS
-        if provider:
-            started = time.monotonic()
+        sources = self._geoip_sources(provider)
+        answer, source, ttl = (None, None, None), None, self.GEOIP_FAILURE_TTL_SECONDS
+        started, left = time.monotonic(), self.GEOIP_TIMEOUT_SECONDS
+        # A rest that ends later than one from now: the clock was set back.
+        asked = [url for url in sources if not now < self._geoip_resting.get(url, 0) <= now + self.GEOIP_REST_SECONDS]
+        for url, after in zip(asked, [*asked[1:], None], strict=False):
+            if left < self.GEOIP_MIN_TIMEOUT_SECONDS:
+                break
             try:
-                answer = self._answer_at(provider, ip, self.GEOIP_PROVIDER_TIMEOUT_SECONDS)
+                answer = self._answer_at(url, ip, min(left, self.GEOIP_PROVIDER_TIMEOUT_SECONDS) if after else left)
             except Exception as exc:  # pylint: disable=broad-exception-caught  -- any failure falls back
                 # Its host, never the URL: the path may carry a token.
-                host = _host(provider)
-                reason = str(exc).replace(provider, host)
-                logger.info("GeoIP: %s failed for %s (%s); asking ipapi.co", host, ip, reason)
-                self._record_geoip(provider, reason)
-            else:
+                reason = str(exc).replace(url, _host(url))
+                if isinstance(exc, TooManyRequests) and url in (self.GEOIP_DEFAULT_URL, self.GEOIP_FALLBACK_URL):
+                    self._geoip_resting[url] = now + self.GEOIP_REST_SECONDS
+                logger.info(
+                    "GeoIP: %s failed for %s (%s)%s", _host(url), ip, reason, f"; asking {_host(after)}" if after else ""
+                )
+                if url == sources[0]:
+                    self._record_geoip(provider, reason)
+                left = self.GEOIP_TIMEOUT_SECONDS - (time.monotonic() - started)
+                continue
+            source = _host(url)
+            if url == sources[0]:
+                ttl = self.GEOIP_CACHE_TTL_SECONDS
                 self._record_geoip(provider)
-                self._cache_geoip(provider, ip, now, answer, self.GEOIP_CACHE_TTL_SECONDS)
-                return answer[:2]
-            timeout -= time.monotonic() - started
-        answer, ttl = (None, None, None), self.GEOIP_FAILURE_TTL_SECONDS
-        if timeout >= self.GEOIP_MIN_TIMEOUT_SECONDS:
-            try:
-                answer = self._answer_at(self.GEOIP_DEFAULT_URL, ip, timeout)
-            except Exception as exc:  # pylint: disable=broad-exception-caught  -- cached as a failure below
-                if not provider:  # ipapi.co was the first source: its record
-                    self._record_geoip(provider, str(exc))
-            else:
-                if not provider:
-                    ttl = self.GEOIP_CACHE_TTL_SECONDS
-                    self._record_geoip(provider)
-        self._cache_geoip(provider, ip, now, answer, ttl)
+            elif not provider:
+                ttl = self.GEOIP_REST_SECONDS
+            break
+        self._cache_geoip(provider, ip, now, answer, ttl, source)
         return answer[:2]
 
 
@@ -602,8 +630,9 @@ def _geo_label(raw):
 
 def _owner(raw):
     """Who holds the address: `org` (ipapi.co's and lan-dash's: the network's
-    organisation), else ip-api.com's `isp`; at most 120 characters, or None."""
-    owner = str(raw.get("org") or raw.get("isp") or "").strip()[:120]
+    organisation; ipinfo.io's has its number before it), else ip-api.com's `isp`; at most 120
+    characters, or None."""
+    owner = re.sub(r"^AS\d+\s+", "", str(raw.get("org") or raw.get("isp") or "").strip())[:120]
     return owner or None
 
 

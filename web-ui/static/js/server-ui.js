@@ -75,7 +75,8 @@ class ServerUi {
     // says, goes first; the tip has them all.
     static placeHtml(value, safe, { place = '', owner = '', flag = '' }) {
         const [country, ...rest] = String(place || '').split(' / ');
-        const parts = [owner, ...rest.join(' / ').split(', '), country].filter(Boolean);
+        // ipinfo.io names the country by its code alone.
+        const parts = [owner, ...rest.join(' / ').split(', '), ServerUi.countryName(country)].filter(Boolean);
         const joint = (i) => (!i ? '' : owner && i === 1 ? ' · ' : ', ');
         return `<span class="card-place"${ServerUi.addrTip(value, safe)}>${parts.map((part, i) => `<span>${i ? '' : flag}${joint(i)}${safe(part)}</span>`).join('')}</span>`;
     }

@@ -91,6 +91,8 @@ class GeoIpTests(_Base):
             ({"country": "US", "isp": "Cox Communications"}, "Cox Communications"),
             ({"country": "NL"}, None),
             ({"country": "NL", "org": "x" * 300}, "x" * 120),
+            ({"country": "US", "org": "AS15169 Google LLC"}, "Google LLC"),  # ipinfo.io's: the network's number first
+            ({"country": "US", "org": "AS15169"}, "AS15169"),
         ]  # fmt: skip
         for n, (data, expected) in enumerate(cases):
             ip = f"8.8.9.{n}"
@@ -166,7 +168,8 @@ class GeoIpProviderTests(_Base):
 
     def _lookup(self, provider_answer, ipapi_answer=None, ip="8.8.8.8"):
         """provider_answer / ipapi_answer: a response, or an exception to raise."""
-        answers = {f"{self.PROVIDER}/{ip}/json/": provider_answer, f"https://ipapi.co/{ip}/json/": ipapi_answer}
+        answers = {f"{self.PROVIDER}/{ip}/json/": provider_answer, f"https://ipapi.co/{ip}/json/": ipapi_answer,
+                   f"https://ipinfo.io/{ip}/json/": OSError("down")}  # fmt: skip
 
         def get(url, timeout):
             answer = answers[url]
@@ -212,10 +215,10 @@ class GeoIpProviderTests(_Base):
     def test_both_failing_is_cached_as_a_failure(self):
         with self.assertLogs(MODULE, "INFO"):
             result, calls = self._lookup(OSError("down"), _Response(429))
-        self.assertEqual((result, len(calls)), ((None, None), 2))
+        self.assertEqual((result, len(calls)), ((None, None), 3))
         entry = self.net._geoip_cache["8.8.8.8"]
         self.assertEqual(entry["ttl"], self.net.GEOIP_FAILURE_TTL_SECONDS)  # retried in 10 minutes, not a day
-        self.assertEqual(sorted(entry), ["country_code", "label", "owner", "ts", "ttl"])  # never the whole answer
+        self.assertEqual(sorted(entry), ["country_code", "label", "owner", "source", "ts", "ttl"])  # never the whole answer
 
     def test_ipapi_stands_in_only_until_the_provider_is_back(self):
         # The provider is down for a minute: ipapi.co's answer is kept 10 minutes, not
@@ -318,7 +321,111 @@ class GeoIpProviderTests(_Base):
         with mock.patch(f"{MODULE}.https_get", return_value=_Response(data={"country": "NL"})) as get:
             self.assertEqual(self.net.lookup_geoip("8.8.8.8"), ("NL", "NL"))
         self.assertEqual([c.args[0] for c in get.call_args_list], ["https://ipapi.co/8.8.8.8/json/"])
-        self.assertEqual(get.call_args.kwargs["timeout"], 2.0)
+        self.assertEqual(get.call_args.kwargs["timeout"], 1.0)  # half: ipinfo.io has the rest when it fails
+
+
+class GeoIpFallbackTests(_Base):
+    """ipinfo.io answers when ipapi.co does not, and one that refuses for too many requests
+    is left alone for an hour."""
+
+    # ipinfo.io's own shape, as it answered on 2026-12-27: a country code, the network's number in `org`.
+    IPINFO: ClassVar[dict] = {
+        "ip": "8.8.8.8",
+        "city": "Mountain View",
+        "region": "California",
+        "country": "US",
+        "org": "AS15169 Google LLC",
+    }
+    IPAPI: ClassVar[dict] = {"country_name": "United States", "country_code": "US", "org": "GOOGLE"}
+
+    def _lookup(self, ip, at=None, **answers):
+        """One lookup, each source answering as given (ipapi, ipinfo, own); returns (place, who was asked)."""
+        hosts = {"ipapi.co": "ipapi", "ipinfo.io": "ipinfo", "lan.example": "own"}
+        asked = []
+
+        def get(url, timeout):
+            name = hosts[url.split("/")[2]]
+            asked.append(name)
+            answer = answers[name]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch(f"{MODULE}.https_get", side_effect=get), \
+             mock.patch(f"{MODULE}.time.time", return_value=at or time.time()):  # fmt: skip
+            return self.net.lookup_geoip(ip), asked
+
+    def test_it_stands_in_for_ipapi(self):
+        for n, answer in enumerate((_Response(500), TimeoutError("timed out"), _Response(data={"ip": "8.8.8.8"}))):
+            place, asked = self._lookup(f"8.8.8.{n}", ipapi=answer, ipinfo=_Response(data=self.IPINFO))
+            self.assertEqual((place, asked), (("US / Mountain View, California", "US"), ["ipapi", "ipinfo"]))
+            self.assertEqual(self.net.geoip_owner(f"8.8.8.{n}"), "Google LLC")
+        # The record is ipapi.co's: three failures.
+        status = self.net.geoip_status()
+        self.assertEqual((status["source"], status["answers"], status["failing"]), ("ipapi.co", 0, 3))
+
+    def test_its_answer_is_kept_an_hour_and_ipapis_a_day(self):
+        self._lookup("8.8.8.1", ipapi=OSError("down"), ipinfo=_Response(data=self.IPINFO))
+        self._lookup("8.8.8.2", ipapi=_Response(data=self.IPAPI))
+        self.assertEqual([self.net._geoip_cache[f"8.8.8.{n}"]["ttl"] for n in (1, 2)], [3600, 86_400])
+
+    def test_one_that_refuses_is_left_alone_for_an_hour(self):
+        now = time.time()
+        for refusal in (_Response(429), _Response(data={"error": True, "reason": "RateLimited"})):
+            self.setUp()
+            asked = [
+                self._lookup(f"8.8.8.{n}", at=now + n * 60, ipapi=refusal, ipinfo=_Response(data=self.IPINFO))[1]
+                for n in range(5)
+            ]
+            self.assertEqual(asked, [["ipapi", "ipinfo"]] + [["ipinfo"]] * 4)
+            self.assertEqual(self.net.geoip_status()["failures"], 1)  # not asked is no failure
+            place, asked = self._lookup("8.8.8.9", at=now + 3601, ipapi=_Response(data=self.IPAPI))
+            self.assertEqual((place, asked), (("United States", "US"), ["ipapi"]))
+            self.assertEqual(self.net.geoip_status()["failing"], 0)
+
+    def test_the_log_names_who_is_asked_and_the_last_one_has_all_the_time(self):
+        now = time.time()
+        self.net._geoip_resting["https://ipinfo.io"] = now + 60
+        with mock.patch(f"{MODULE}.https_get", side_effect=OSError("down")) as get, self.assertLogs(MODULE, "INFO") as logs:
+            self.net.lookup_geoip("8.8.8.8")
+        self.assertEqual(
+            [(c.args[0], c.kwargs["timeout"]) for c in get.call_args_list], [("https://ipapi.co/8.8.8.8/json/", 2.0)]
+        )
+        self.assertEqual([record.getMessage() for record in logs.records], ["GeoIP: ipapi.co failed for 8.8.8.8 (down)"])
+
+    def test_when_all_refuse_nobody_is_asked(self):
+        now = time.time()
+        self.assertEqual(
+            self._lookup("8.8.8.1", at=now, ipapi=_Response(429), ipinfo=_Response(429)), ((None, None), ["ipapi", "ipinfo"])
+        )
+        self.assertEqual(self._lookup("8.8.8.2", at=now + 60), ((None, None), []))
+        self.assertEqual(self.net._geoip_cache["8.8.8.2"]["ttl"], self.net.GEOIP_FAILURE_TTL_SECONDS)
+        # The clock set back does not stretch the hour.
+        self.assertEqual(self._lookup("8.8.8.3", at=now - 86_400, ipapi=_Response(data=self.IPAPI))[1], ["ipapi"])
+
+    def test_the_test_button_asks_all_the_same(self):
+        self._lookup("8.8.8.1", ipapi=_Response(429), ipinfo=_Response(data=self.IPINFO))
+        with mock.patch(f"{MODULE}.https_get", return_value=_Response(data=self.IPAPI)) as get:
+            self.assertTrue(self.net.check_geoip_source("", "8.8.4.4")["ok"])
+        get.assert_called_once()
+
+    def test_an_own_provider_is_first_and_none_is_asked_twice(self):
+        self.net.set_geoip_provider("https://lan.example")
+        down = OSError("down")
+        with self.assertLogs(MODULE, "INFO"):
+            _, asked = self._lookup("8.8.8.1", own=down, ipapi=down, ipinfo=_Response(data=self.IPINFO))
+        self.assertEqual(asked, ["own", "ipapi", "ipinfo"])
+        self.assertEqual(self.net._geoip_cache["8.8.8.1"]["ttl"], self.net.GEOIP_FAILURE_TTL_SECONDS)  # until it is back
+        self.net.set_geoip_provider("https://ipinfo.io")
+        self.assertEqual(self._lookup("8.8.8.1", ipapi=down, ipinfo=down)[1], ["ipinfo", "ipapi"])
+
+    def test_owners_from_two_sources_are_not_compared(self):
+        for n, answers in enumerate(
+            ({"ipapi": _Response(data=self.IPAPI)}, {"ipapi": _Response(429), "ipinfo": _Response(data=self.IPINFO)})
+        ):
+            self._lookup(f"8.8.8.{n}", **answers)
+        self.assertFalse(self.net.geoip_same_source("8.8.8.0", "8.8.8.1"))
+        self.assertTrue(self.net.geoip_same_source("8.8.8.1", "8.8.8.1", "8.8.8.200", None))
 
 
 class GeoIpRecordTests(_Base):
@@ -336,7 +443,8 @@ class GeoIpRecordTests(_Base):
         """One lookup; each answer a response, or an exception to raise. Returns the URLs asked."""
 
         def get(url, timeout):
-            answer = ipapi_answer if url.startswith("https://ipapi.co/") else provider_answer
+            fallback = OSError("down") if url.startswith("https://ipinfo.io/") else None
+            answer = fallback or (ipapi_answer if url.startswith("https://ipapi.co/") else provider_answer)
             if isinstance(answer, Exception):
                 raise answer
             return answer
@@ -461,13 +569,13 @@ class GeoIpCheckTests(_Base):
         with mock.patch(f"{MODULE}.time.monotonic", side_effect=lambda: next(clock)):
             result, _ = self._check(self.PROVIDER, _Response(data=self.PLACE))
         self.assertEqual((result["ok"], result["seconds"], result["budget"], result["slow"]), (True, 1.5, 1.0, True))
-        # ipapi.co, as the only source, has a lookup's two seconds.
+        # ipapi.co, the first source without a provider, has as long.
         clock = iter([100.0, 101.5])
         with mock.patch(f"{MODULE}.time.monotonic", side_effect=lambda: next(clock)):
             result, calls = self._check("", _Response(data={"country": "NL"}))
         self.assertEqual(calls[0][0], "https://ipapi.co/8.8.4.4/json/")
         self.assertEqual(
-            (result["source"], result["provider"], result["budget"], result["slow"]), ("ipapi.co", False, 2.0, False)
+            (result["source"], result["provider"], result["budget"], result["slow"]), ("ipapi.co", False, 1.0, True)
         )
 
     def test_without_a_public_ip_it_asks_about_a_stand_in(self):

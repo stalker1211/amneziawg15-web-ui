@@ -427,7 +427,7 @@ class AmneziaManager:
         if resolver == public_ip:
             return True
         home, exit_owner = self.netinfo.geoip_owner(public_ip), self.netinfo.geoip_owner(exit_ip)
-        if not home or not exit_owner:
+        if not home or not exit_owner or not self.netinfo.geoip_same_source(public_ip, exit_ip, resolver):
             return False
         return self.netinfo.geoip_owner(resolver) == home != exit_owner
 

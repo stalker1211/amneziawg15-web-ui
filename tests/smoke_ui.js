@@ -899,6 +899,20 @@ function check(label, condition, detail) {
         && country.reasons.join() === '0,0,1,1' && /^alert pill-warn <i>x<\/i> connected from France, not on its list · home \| from \S*198\.51\.100\.9:4500 FR$/u.test(country.said[0].replace('🇫🇷 ', '🇫🇷'))
         && /connected from <b>, not on its list/.test(country.said[1]), country);
 
+    // ipinfo.io stands in for ipapi.co: ⚙ says so, and its country, a code alone, gets its name.
+    const standIn = await page.evaluate(() => {
+        const now = Date.now() / 1000;
+        const status = (source, provider) => amneziaApp.geoipStatusMessage({ source, provider, answers: 2, failures: 1, failing: 1, since: now - 7200,
+            last_answer: now - 3600, last_failure: now - 60, last_error: 'HTTP 429' }, true).text;
+        const el = document.createElement('div');
+        el.innerHTML = window.ServerUi.placeHtml('8.8.8.8', (v) => v, { place: 'US / Mountain View, California', owner: 'Google LLC' });
+        const test = (provider) => amneziaApp.geoipTestMessage({ ok: false, source: 'x', provider, ip: '8.8.8.8', seconds: 1, error: 'HTTP 429' }).text;
+        return { own: status('lan.example', true), none: status('ipapi.co', false), place: el.textContent, tests: [test(true), test(false)] };
+    });
+    check('GeoIP: which service answers instead, and a country named by its code alone', /; ipapi\.co was asked instead\./.test(standIn.own)
+        && /; ipinfo\.io was asked instead\./.test(standIn.none) && standIn.place === 'Google LLC · Mountain View, California, United States'
+        && /go to ipapi\.co\.$/.test(standIn.tests[0]) && /go to ipinfo\.io\.$/.test(standIn.tests[1]), standIn);
+
     // A section's title in a drawer is a heading, over the names of its settings; on a card it is
     // a small label beside a value.
     const headings = await page.evaluate(async () => {

@@ -6,6 +6,7 @@ behind Block LAN.
 
 import re
 import struct
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -270,6 +271,32 @@ class LeakTests(unittest.TestCase):
         self.assertFalse(self.leak(resolver="203.0.113.53", owners={**owners, "198.51.100.9": self.HOME}))
         # Nor where GeoIP could not name the exit's: it may be the same one.
         self.assertFalse(self.leak(resolver="203.0.113.53", owners={PUBLIC_IP: self.HOME, "203.0.113.53": self.HOME}))
+
+    def test_owners_named_by_two_sources_tell_nothing(self):
+        # ipapi.co says "GOOGLE" where ipinfo.io says "Google LLC": the exit's owner may be the same one.
+        manager = build_manager()
+        for ip, owner, source in (
+            (PUBLIC_IP, self.HOME, "a"),
+            ("203.0.113.53", self.HOME, "a"),
+            ("198.51.100.9", self.VPN, "b"),
+        ):
+            manager.netinfo._geoip_cache[ip] = {
+                "ts": time.time(),
+                "ttl": 60,
+                "label": "",
+                "country_code": "",
+                "owner": owner,
+                "source": source,
+            }
+        manager.netinfo._geoip_candidate = lambda ip: ip  # documentation addresses
+        server = {
+            "public_ip": PUBLIC_IP,
+            "egress_probe": {"external_ip": "198.51.100.9"},
+            "dns_probe": {"resolver": "203.0.113.53"},
+        }
+        self.assertFalse(manager.dns_leak(server))
+        manager.netinfo._geoip_cache["198.51.100.9"]["source"] = "a"
+        self.assertTrue(manager.dns_leak(server))
 
     def test_without_geoip_only_the_public_ip_itself_tells(self):
         self.assertTrue(self.leak(resolver=PUBLIC_IP))

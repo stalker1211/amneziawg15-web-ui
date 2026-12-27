@@ -79,7 +79,7 @@ def _proxies(raw):
 def _geoip_provider(raw):
     """Where GeoIP asks: "" for ipapi.co (also written "ipapi.co"), or the https base URL
     of a service answering in ipapi.co's shape at <url>/<ip>/json/ (services/netinfo.py
-    falls back to ipapi.co on any failure). Normalized without a trailing slash."""
+    falls back to ipapi.co, then ipinfo.io). Normalized without a trailing slash."""
     text = str(raw).strip()
     if text.lower().rstrip("/") in ("", "ipapi.co", "https://ipapi.co"):
         return ""

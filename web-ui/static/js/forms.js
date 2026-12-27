@@ -1613,7 +1613,7 @@ class FormUi {
             body: `
                 ${this.formField('s-geoip_provider', 'GeoIP provider', stored, { mono: true, long: true, placeholder: 'ipapi.co', attrs: `spellcheck="false" autocomplete="off" ${pinned ? 'disabled' : 'data-autofocus'}`,
                     hint: `${pinned ? this.pinnedHint(this.settings.env.geoip_provider) : ''}Empty for ipapi.co, or an https base URL answering <span class="font-mono">&lt;url&gt;/&lt;ip&gt;/json/</span> `
-                        + 'in ipapi.co\'s shape, so addresses stay on your network. When it fails, ipapi.co answers instead. '
+                        + 'in ipapi.co\'s shape, so addresses stay on your network. When it fails, ipapi.co answers instead, and ipinfo.io when that fails too. '
                         + 'Test asks it, as typed, where this server\'s public IP is.' })}
                 <p id="s-geoip-status" class="text-xs ${this.toneClass(status.tone)}">${this.escapeHtml(status.text)}</p>
                 <p id="s-geoip-test" class="text-xs" role="status" hidden></p>`,
@@ -2093,7 +2093,7 @@ class FormUi {
     }
 
     // Privacy → Test: ask the provider as typed (saved or not; empty for ipapi.co) where
-    // this server's public IP is, once, without the ipapi.co fallback, and say what came
+    // this server's public IP is, once, without a fallback, and say what came
     // back, how fast, or why not (POST /api/settings/geoip-test; it saves nothing).
     /** @this {AmneziaApp} */
     async testGeoipProvider(button) {
@@ -2136,12 +2136,12 @@ class FormUi {
         const took = `${Number(result.seconds).toFixed(2)} s`;
         if (!result.ok) {
             return { tone: 'bad', text: `${result.source} gave no place for ${where} after ${took}: ${String(result.error).replace(/\.$/, '')}.`
-                + (result.provider ? ' Lookups would go to ipapi.co.' : '') };
+                + ` Lookups would go to ${result.provider ? 'ipapi.co' : 'ipinfo.io'}.` };
         }
         const place = [window.ServerUi.flag(result.country_code), result.label || result.country_code].filter(Boolean).join(' ');
         if (result.slow) {
             return { tone: 'warn', text: `${result.source} answered, but in ${took}: a lookup waits ${result.budget} s for it, so most would `
-                + `${result.provider ? 'go to ipapi.co' : 'find no place'}. It placed ${where} in ${place}.` };
+                + `go to ${result.provider ? 'ipapi.co' : 'ipinfo.io'}. It placed ${where} in ${place}.` };
         }
         return { tone: 'good', text: `${result.source} answered in ${took}: ${where} is in ${place}.` };
     }
@@ -2172,7 +2172,7 @@ class FormUi {
         }
         if (failing) {
             return { tone: 'bad', text: `${source} failed its last ${failing === 1 ? `lookup, ${why}` : `${lookups(failing)}, most recently ${why}`}`
-                + `${status.provider ? '; ipapi.co was asked instead' : ''}. In the last ${span(status.since)}: ${answers} answered, ${failures} failed.${off}` };
+                + `; ${status.provider ? 'ipapi.co' : 'ipinfo.io'} was asked instead. In the last ${span(status.since)}: ${answers} answered, ${failures} failed.${off}` };
         }
         return {
             tone: failures ? 'warn' : 'good',
