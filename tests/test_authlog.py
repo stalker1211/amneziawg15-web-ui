@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.support import build_manager
 
@@ -133,6 +134,44 @@ class AuthLogTests(unittest.TestCase):
         counts = [sum(event["count"] for event in log.poll()) for _ in range(10)]
         self.assertGreater(counts.count(0), 0)  # done before the tenth tick
         self.assertEqual(sum(counts), 40)
+
+    def limited(self, most):
+        """The log read in small pieces, and emptied past `most` bytes."""
+        from services.authlog import AuthLog
+
+        log = AuthLog(self.path, clock=lambda: self.now, chunk=1000, most=most)
+        self.addCleanup(log.close)
+        log.poll()
+        return log
+
+    def test_a_file_past_the_limit_is_read_to_its_end_and_emptied(self):
+        log = self.limited(4000)
+        self.append(failure(IN_MINUTE) * 5)  # ~200 bytes each
+        with self.assertNoLogs("services.authlog"):
+            log.poll()
+        self.assertGreater(os.path.getsize(self.path), 0)
+        self.append(failure(IN_MINUTE) * 30)  # several pieces, more than one tick reads
+        with self.assertLogs("services.authlog", "WARNING") as logs:
+            self.assertEqual(log.poll(), [])
+        self.assertEqual((os.path.getsize(self.path), len(logs.output)), (0, 1))
+        self.append(failure(IN_MINUTE))  # nginx appends: at the start now
+        self.now = NEXT_MINUTE
+        self.assertEqual(log.poll(), [{"address": "203.0.113.7", "user": "admin", "count": 36}])
+
+    def test_one_that_cannot_be_emptied_is_still_read(self):
+        log = self.limited(1000)
+        with (
+            mock.patch("services.authlog.os.truncate", side_effect=PermissionError(1, "Operation not permitted")),
+            self.assertLogs("services.authlog", "WARNING") as logs,
+        ):
+            for _ in range(3):
+                self.append(failure(IN_MINUTE) * 10)
+                log.poll()
+        self.assertEqual(len(logs.output), 1)
+        for _ in range(9):
+            log.poll()
+        self.now = NEXT_MINUTE
+        self.assertEqual(log.poll(), [{"address": "203.0.113.7", "user": "admin", "count": 30}])
 
     def test_users_nginx_logs_raw(self):
         from services.authlog import parse_failure

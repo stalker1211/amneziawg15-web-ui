@@ -17,6 +17,7 @@ WORDS = (
     + ("qwertyuiop", "qwerty", "asdfgh", "abc")
 )
 LEFT_OVER = 8  # so many letters and digits must be left without those words
+SHORTEST_NAME = 4  # the user name is such a word too, but a shorter one stands in any password by chance
 
 # From SecLists' two lists of a million, those long enough; its head says which and how.
 COMMON = Path(__file__).with_name("common_passwords.txt")
@@ -29,19 +30,28 @@ def _common(password):
 
 
 def _made_of_words(password, user):
+    """Those words in it, as they stand there, when it is little more than them; else none."""
     letters = "".join(c for c in password.casefold() if c.isalnum())
-    words = {*WORDS, "".join(c for c in user.casefold() if c.isalnum())} - {""}
+    name = "".join(c for c in user.casefold() if c.isalnum())
+    words = {*WORDS, name} if len(name) >= SHORTEST_NAME else WORDS
     pattern = "|".join(sorted(map(re.escape, words), key=len, reverse=True))
-    rest, found = re.subn(pattern, "", letters)
-    return found > 0 and len(rest) < LEFT_OVER
+    found = list(dict.fromkeys(re.findall(pattern, letters)))
+    return found if len(re.sub(pattern, "", letters)) < LEFT_OVER else []
 
 
-def weakness(password, user=""):
-    """Why `password` is not good enough for a new one, as the end of "The password ...", or None."""
+def weakness(password, user="", logged=False):
+    """Why `password` is not good enough for a new one, as the end of "The password ...", or None.
+    It names the words found, for whoever typed them; `logged`, of one that goes on working, not."""
     if len(password) < MIN_LENGTH:
         return f"must be at least {MIN_LENGTH} characters; longer is better, and a few words are fine"
+    if not password.strip():
+        return "must be more than spaces"
     if _common(password):
         return "is on the list of common passwords"
-    if _made_of_words(password, user):
-        return f"needs {LEFT_OVER} letters or digits beside what is tried first, such as admin, amnezia or 123"
+    if found := _made_of_words(password, user):
+        named = " and ".join(filter(None, (", ".join(found[:-1]), found[-1])))
+        beside = f"{named}, which {'is' if len(found) == 1 else 'are'} tried first"
+        if logged:
+            beside = "what is tried first, such as admin, amnezia or 123"
+        return f"needs {LEFT_OVER} letters or digits beside {beside}"
     return None

@@ -134,8 +134,11 @@ class NginxAuthConfigTests(unittest.TestCase):
         text = _nginx_text()
         self.assertRegex(text, r"\nlimit_req_log_level (info|notice);")
         maps = {m.group(1): m.group(2) for m in re.finditer(r"map \S+(?:\s\S+)? (\$awg_\w+) \{([^}]*)\}", text)}
-        self.assertIn('"0429" 0;', maps["$awg_log_warning"])
-        self.assertIn("429 debug;", maps["$awg_level"])
+        # And a 413's request line: nginx looks at a body's length before any limit, and has a line
+        # of its own in the error log for each (services/authlog.py empties that).
+        for status in ("413", "429"):
+            self.assertIn(f'"0{status}" 0;', maps["$awg_log_warning"])
+            self.assertIn(f"{status} debug;", maps["$awg_level"])
 
     def test_a_redirect_names_no_host(self):
         self.assertIn("absolute_redirect off;", _nginx_text())

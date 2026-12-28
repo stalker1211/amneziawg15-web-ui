@@ -21,6 +21,7 @@ under /api/, where core/guards.py asks for JSON, and SameSite=Lax keeps the cook
 another site sends.
 """
 
+import base64
 import hmac
 import secrets
 import threading
@@ -98,8 +99,10 @@ class SignIn:
         return any(self.tickets.outdated(token, line) for token in self.tokens())
 
     def give(self, response, line):
-        """A new ticket for this browser, issued under `line`; the ones it sent end."""
-        token = self.tickets.issue(line, self.browser(), client_address(), replaces=self.tokens())
+        """A new ticket for this browser, issued under `line`; the ones it sent end, streams and all."""
+        token, ended = self.tickets.issue(line, self.browser(), client_address(), replaces=self.tokens())
+        if ended:
+            self.close_streams()
         # As the browser sees it: a proxy's word (nginx passes it on), and it decides this alone.
         secure = request.headers.get("X-Forwarded-Proto") == "https"
         name = SECURE_COOKIE if secure else COOKIE
@@ -184,6 +187,13 @@ def register_signin_routes(app, signin):
         """nginx has counted the try (5 at once, 10 a minute from an address)."""
         user, password = request.form.get("user", ""), request.form.get("password", "")
         line = access.fingerprint()  # before the check: a password changed meanwhile is not signed in with
+        if not line:
+            # The page tells a stranger no more than of a wrong password, so the log has to.
+            logger.error(
+                "Nobody can sign in: %s holds no password. A restart of the container without that file "
+                "brings back the default one; NGINX_PASSWORD sets another",
+                access.path,
+            )
         if not line or not access.signs_in(user, password):
             shown = sanitize_config_value(user)[:64]
             signin.manager.auth_log.count(client_address(), shown)
@@ -292,6 +302,22 @@ OPEN = frozenset(
 )
 
 
+def basic_credential(header):
+    """(user, password) of a Basic Authorization header, or None. Read as nginx reads it, which let
+    the request in: base64 up to the first `=`, so without its padding too (Werkzeug's own reader
+    wants that, and a script that leaves it out was refused here)."""
+    scheme, _, encoded = header.partition(" ")
+    if scheme.lower() != "basic":
+        return None
+    encoded = encoded.strip(" ").partition("=")[0]
+    try:
+        text = base64.b64decode(encoded + "=" * (-len(encoded) % 4), validate=True).decode("utf-8")
+    except ValueError:  # neither base64 nor UTF-8: binascii.Error and UnicodeDecodeError are ones
+        return None
+    user, colon, password = text.partition(":")
+    return (user, password) if colon else None
+
+
 class CheckedPasswords:
     """The Basic credentials Flask has found right under the current line of .htpasswd, so a
     script's requests cost one hash a line, not one each (2.7 ms, not 8.2). Kept as an HMAC under a
@@ -306,8 +332,8 @@ class CheckedPasswords:
         self._lock = threading.Lock()
         self._line, self._seen = None, set()
 
-    def good(self, header, user, password):
-        """Whether the credential, `header` as sent and `user` and `password` read from it, is right now."""
+    def good(self, header):
+        """Whether the Authorization header, as sent, holds the right name and password now."""
         line = self.access.fingerprint()
         if not line:
             return False
@@ -317,7 +343,8 @@ class CheckedPasswords:
                 self._line, self._seen = line, set()
             if digest in self._seen:
                 return True
-        if not self.access.signs_in(user, password):
+        sent = basic_credential(header)
+        if sent is None or not self.access.signs_in(*sent):
             return False
         with self._lock:
             if self._line == line and len(self._seen) < self.MOST:
@@ -341,13 +368,13 @@ def install_recheck(app, signin):
         if request.endpoint in OPEN:
             return None
         if signin.tokens():  # a ticket was sent, so nginx looked at nothing else
-            good = signin.ticket() is not None
+            good, why = signin.ticket() is not None, "its sign-in has ended since"
         else:
-            sent, header = request.authorization, request.headers.get("Authorization", "")
-            good = bool(sent and sent.type == "basic" and passwords.good(header, sent.username or "", sent.password or ""))
+            good = passwords.good(request.headers.get("Authorization", ""))
+            why = "its password is not, or no longer, the one the panel reads: .htpasswd's first line, in SHA-512 crypt"
         if good:
             return None
-        logger.info("A request to %s was refused: its sign-in ended after nginx let it in", request.endpoint or "no route")
+        logger.info("A request to %s was refused, though nginx let it in: %s", request.endpoint or "no route", why)
         if request.path.startswith("/api/"):
             return jsonify({"error": "Sign in first"}), 401
         return redirect("/login", 303)

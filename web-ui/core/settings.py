@@ -363,7 +363,7 @@ class Access:
         found = []
         for variable in ("NGINX_PASSWORD", "MONITOR_PASSWORD"):
             value = str(self.environ.get(variable) or "")
-            if value.strip() and value != self.DEFAULT_PASSWORD and (weak := weakness(value, self.user())):
+            if value.strip() and value != self.DEFAULT_PASSWORD and (weak := weakness(value, self.user(), logged=True)):
                 found.append((variable, weak))
         return found
 

@@ -10,7 +10,10 @@ re-import its config.
   one; until then the API answers `403`. The VPN runs on. If `NGINX_PASSWORD` sets `changeme`, give the variable a new
   value.
 - **Scripts go on working** when they send the password themselves (`curl -u`). A tool that waits to be asked for it
-  has to be told to send it: `wget --auth-no-challenge`.
+  has to be told to send it: `wget --auth-no-challenge`. One that changes the user name or the password sends that
+  alone: `POST /api/settings` takes no settings beside it.
+- **There is one sign-in**, the first line of `/etc/amnezia/.htpasswd`, hashed as the panel does it (SHA-512 crypt).
+  A user added there by hand, or a hash of another kind, no longer gets in, a script's either.
 - A browser that is signed in the old way stays in until it is closed, *Sign out* or not.
 
 ### Signing in
@@ -28,7 +31,8 @@ re-import its config.
   100 and 5 a second for scripts. Nothing is ever locked. Ten wrong passwords typed into the panel's own dialogs
   sign that browser out.
 - **New passwords are checked**: 8 characters or more, as before, none of 80,000 common ones, and more than words like
-  `admin` or `amnezia`. The monitor's too. One set before goes on working; a weak one in a variable is named in the log.
+  `admin` or `amnezia`, which the reason names. The monitor's too. One set before goes on working; a weak one in a
+  variable is named in the log.
 - **Ending a sign-in, or changing the password, also stops a request already on its way**: it is refused when it
   arrives.
 - Over https the cookie is marked for https alone. Over http the page says that the connection is not encrypted.
@@ -39,7 +43,9 @@ re-import its config.
 ### Logs
 - nginx's request lines have `user=` only for a request with a password.
 - A request refused for coming too fast (`429`) writes nothing to nginx's error log, and its request line only at
-  *Debug*, so a flood of them fills neither.
+  *Debug*, so a flood of them fills neither. The request line of a body that is too long (`413`) is at *Debug* too.
+- nginx's error log inside the container is emptied past 10 MB. Nothing did, and anybody could fill the disk with it.
+- With no password stored, as after `.htpasswd` was deleted, the log says that nobody can sign in, and the way out.
 
 ## Version 2.14.8 (2026-12-27)
 

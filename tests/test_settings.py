@@ -176,9 +176,27 @@ class PasswordRuleTests(unittest.TestCase):
             ("password1", "common"), ("Iloveyou2", "common"), ("barsik123", "tried first"),
             ("123456789987654321", "common"), ("1Q2W3E4R5T6Y7U8I", "common"), ("Mailcreated5240", "common"),
             ("AmneziaWG-admin-2026!", "tried first"), ("admin1234567890", "common"), ("admin-1234567-qwerty", "tried first"), ("password-password-1", "tried first"),
-            ("Dmitry-Panel-VPN-1", "tried first"),
+            ("Dmitry-Panel-VPN-1", "tried first"), (" " * 8, "more than spaces"), ("\t \u3000" * 5, "more than spaces"),
         ):  # fmt: skip
             self.assertRegex(weakness(password, "dmitry") or "", why, password)
+
+    def test_the_words_found_are_named_but_never_in_the_log(self):
+        for password, words in (
+            ("Kx7-abcQ9w", "beside abc, which is tried first"),
+            ("Dmitry-Panel-1", "beside dmitry and panel, which are tried first"),
+            ("vpn-Admin-vpn-123", "beside vpn, admin and 123, which are tried first"),
+        ):
+            self.assertIn(words, weakness(password, "Dmitry"), password)
+        # Of a variable's, which goes on working.
+        self.assertNotIn("wireguard", weakness("wireguard-77", logged=True))
+        self.assertIn("tried first", weakness("wireguard-77", logged=True))
+
+    def test_a_short_user_name_is_no_such_word(self):
+        # `al` stood in "walnut-7" by chance, and the reason named admin, amnezia and 123.
+        for user in ("al", "d", "bob", "-", ""):
+            self.assertIsNone(weakness("walnut-7-bob", user), user)
+            self.assertIsNone(weakness("walnut-7", user), user)
+        self.assertIn("beside anna, which", weakness("anna-1987", "Anna"))
 
     def test_nothing_else_is_asked_for(self):
         for password in ("plumbarn", "k7#Qz-p!", "plum harbor tuesday", "correct horse battery staple", "aaaabbbbccccddde", "ключ от старой дачи",
@@ -269,6 +287,7 @@ class AccessTests(unittest.TestCase):
         weak = Access(self.access.path, environ=environ).weak_variables()
         self.assertEqual([name for name, _why in weak], ["NGINX_PASSWORD", "MONITOR_PASSWORD"])
         self.assertNotIn("short", str(weak))
+        self.assertNotIn("1234", str(weak))
         for fine in ({}, {"NGINX_PASSWORD": "plum-harbor-tuesday"}, {"NGINX_PASSWORD": "changeme"}, {"NGINX_PASSWORD": " "}):
             self.assertEqual(Access(self.access.path, environ=fine).weak_variables(), [], fine)
 
@@ -452,17 +471,25 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(self.stored()["trusted_proxies"], "192.168.1.10")
 
     def test_a_password_change_with_a_wrong_current_password_applies_nothing(self):
-        body = {
-            "access": {"current_password": "wrong", "password": "n3w-secret-of-mine"},
-            "settings": {"awg_log_level": "debug"},
-        }
-        self.post(body, 400)
-        self.assertEqual(self.manager.awg_log_level, "error")  # not even the setting sent with it
+        body = {"access": {"current_password": "wrong", "password": "n3w-secret-of-mine"}}
+        self.assertIn("current password is wrong", self.post(body, 400)["error"])
         self.assertFalse(self.access.verify("n3w-secret-of-mine"))
 
         saved = self.post({"access": {"current_password": "my-own-harbor-pw", "password": "n3w-secret-of-mine"}})
         self.assertTrue(saved["access_changed"])
         self.assertTrue(self.access.verify("n3w-secret-of-mine"))
+
+    def test_a_password_changes_in_a_request_of_its_own(self):
+        # With settings beside it that could not be saved (a full volume) the answer was a 500, and
+        # the password changed all the same.
+        access = {"current_password": "my-own-harbor-pw", "password": "n3w-secret-of-mine"}
+        for change in (access, {"current_password": "my-own-harbor-pw", "user": "dmitry"}):
+            refused = self.post({"access": change, "settings": {"awg_log_level": "debug"}}, 400)
+            self.assertIn("a request of its own", refused["error"])
+        self.assertEqual((self.manager.awg_log_level, self.access.user()), ("error", "admin"))
+        self.assertTrue(self.access.verify("my-own-harbor-pw"))
+        self.post({"access": {}, "settings": {"awg_log_level": "debug"}})  # nothing to change there
+        self.assertEqual(self.manager.awg_log_level, "debug")
 
     def test_the_monitor_sign_in_over_http(self):
         monitor = {"current_password": "my-own-harbor-pw", "password": "watch-the-wall-1"}

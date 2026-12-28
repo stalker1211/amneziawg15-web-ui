@@ -31,7 +31,7 @@ class TicketTests(unittest.TestCase):
         return Tickets(self.path, clock=lambda: self.now)
 
     def issue(self, line=LINE, browser="Chrome on macOS", address="192.0.2.7", **kwargs):
-        return self.tickets.issue(line, browser, address, **kwargs)
+        return self.tickets.issue(line, browser, address, **kwargs)[0]
 
     def stored(self):
         return json.loads(Path(self.path).read_text(encoding="utf-8"))["tickets"]
@@ -165,6 +165,23 @@ class TicketTests(unittest.TestCase):
             self.assertIsNone(tickets.good(old, LINE))
             self.assertTrue(tickets.good(new, LINE))
             self.assertTrue(tickets.good(bystander, LINE))
+
+    def test_issuing_says_whether_another_ended(self):
+        # Its streams are to be closed then (SignIn.give).
+        def ended(*replaces):
+            return self.tickets.issue(LINE, "Chrome on macOS", "192.0.2.7", replaces=replaces)[1]
+
+        old = self.issue()
+        self.assertFalse(ended())
+        self.assertFalse(ended("unknown"))
+        self.assertTrue(ended("unknown", old))
+        self.assertFalse(ended(old))  # gone already
+        with mock.patch("core.tickets.MAX_TICKETS", 3):
+            self.assertTrue(ended())  # the longest unused went
+        # One of another line ended as the line changed, and its streams were closed then.
+        old = self.issue()
+        self.tickets.end_other_lines(OTHER_LINE)
+        self.assertFalse(ended(old))
 
     def test_at_200_the_longest_unused_goes(self):
         tokens = []

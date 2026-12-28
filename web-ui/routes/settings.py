@@ -2,10 +2,10 @@
 
 GET  /api/settings                  values, where each comes from, the credential's state, About,
                                     how the GeoIP source has done (geoip_status)
-POST /api/settings                  {"settings": {...partial}, "access": {current_password, user?, password?},
-                                     "monitor": {current_password, password} | {"enabled": false}}: the
-                                    monitor sign-in on, with a password (current_password is
-                                    the main one), or off
+POST /api/settings                  one of {"settings": {...partial}}, {"access": {current_password, user?,
+                                    password?}} and {"monitor": {current_password, password} |
+                                    {"enabled": false}}: the monitor sign-in on, with a password
+                                    (current_password is the main one), or off
 POST /api/settings/restart-servers  restart the running servers (a new daemon log level needs it)
 POST /api/settings/geoip-test       {"provider"}: ask it, as typed, where the public IP is; saves nothing
 POST /api/settings/telegram-test    {"token"?, "chat"?}: one message with the fields as typed, or, without a
@@ -98,6 +98,10 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
                 amnezia_manager.activity.record("change", "access.change", detail={"monitor": on})
 
         access_changed = bool(credential.get("user") is not None or credential.get("password") is not None)
+        if access_changed and changes:
+            # Two files: with the config unwritable (a full volume) the answer was an error, the
+            # password changed all the same, and everybody signed out.
+            raise ValueError("Change the user name or the password in a request of its own")
         ticket = line = None
         if access_changed:
             old_user = access.user()

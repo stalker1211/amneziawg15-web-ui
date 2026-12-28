@@ -240,6 +240,11 @@ def main():
         ]  # fmt: skip
         check(f"{len(every)} routes take {name}", not kept_out, kept_out[:5])
 
+    # nginx takes the password without base64's padding, so Flask has to as well.
+    bare = base64.b64encode(f"{panel.user}:{panel.password}".encode()).decode().rstrip("=")
+    unpadded = panel.ask("GET", "/api/servers", headers={"Authorization": f"Basic {bare}"})[0]
+    check("the password without its padding gets in", unpadded == 200, unpadded)
+
     spellings = ("//api/servers", "/api/x/../servers", "/API/servers", "/login/../api/servers", "/static/../api/servers", "/api%2fservers",
                  "/login/x", "/login%2f..%2fapi/servers", "/signin/check", "/signin%2fcheck", "/signin/%63heck", "//signin/check", "/login/../signin/check",
                  "/signin/slow", "/static/..%2f..%2fapi/servers", "/api/summary/../servers", "/static../app.py", "/login;/api/servers")  # fmt: skip
@@ -290,6 +295,7 @@ def main():
         codes,
     )
     check("the page itself still opens", panel.ask("GET", "/login", wait=False)[0] == 200)
+    too_long = panel.ask("POST", "/login", form={"user": "x" * 9000}, wait=False)[0]
 
     # Where no token may be. Each is searched for by what the browser got.
     logs = subprocess.run(["docker", "logs", panel.container], capture_output=True, text=True, check=True)
@@ -303,6 +309,8 @@ def main():
     named = [line for line in lines if " user=" in line]
     check("a request line names the user of a password, and none beside a ticket",
           named and len(named) < len(lines) and all(" user=admin " in line for line in named), lines[-3:])  # fmt: skip
+
+    check("a body too long is a 413 without a request line", too_long == 413 and " 413 POST " not in logs.stdout, too_long)
 
     print(f"\n{'OK' if not failed else f'FAILED: {len(failed)}'}")
     raise SystemExit(bool(failed))

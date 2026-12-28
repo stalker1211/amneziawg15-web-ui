@@ -19,7 +19,8 @@ A failed sign-in on the page (/login) is no line of nginx's: routes/signin.py co
 `AuthLog.poll()` runs once per monitor tick: it reads what was added since the last
 one (the first sets a baseline at the end of the file), follows a rotation (it drains
 the renamed file before it opens the new one) and a truncation, and returns one
-`{address, user, count}` per address for each minute that has ended.
+`{address, user, count}` per address for each minute that has ended. It also empties the file
+past MOST bytes: nothing else does, and anybody can make nginx write there.
 """
 
 import os
@@ -35,6 +36,9 @@ logger = get_logger(__name__)
 ERROR_LOG = "/var/log/nginx/error.log"
 # At most this much per tick: a flood drains over a few ticks, its minutes intact.
 CHUNK = 1 << 20
+# The file is emptied past this. A stranger adds to it as fast as they can ask: a body announced
+# too long is refused with a line each, before any limit of nginx's (0.9 GB an hour in a test).
+MOST = 10 << 20
 
 # A record starts with nginx's timestamp; any other line continues the one before.
 RECORD_START = re.compile(rb"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d ")
@@ -57,10 +61,11 @@ class AuthLog:
     Only the monitor thread calls `poll`; any request thread calls `count`. The lock is around
     what both touch, `_pending`."""
 
-    def __init__(self, path: str | None = ERROR_LOG, clock=time.time, chunk=CHUNK):
+    def __init__(self, path: str | None = ERROR_LOG, clock=time.time, chunk=CHUNK, most=MOST):
         self._path = path
         self._clock = clock
         self._chunk = chunk
+        self._most = most
         self._file = None  # kept open between ticks, so a renamed file can be drained
         self._identity = None  # (st_dev, st_ino) of the open file
         self._started = False  # the first poll skips what the file already holds
@@ -119,6 +124,9 @@ class AuthLog:
             if stat is not None and identity == self._identity and stat.st_size < self._file.tell():
                 self._file.seek(0)  # truncated in place (copytruncate, `: >`)
             lines, full = self._drain()
+            if stat is not None and identity == self._identity and stat.st_size > self._most:
+                lines += self._empty(path, full)
+                return lines
             if identity == self._identity or full:
                 return lines
             self.close()  # renamed or removed, and read to its end: the new one now
@@ -130,6 +138,24 @@ class AuthLog:
                 self._file.seek(0, os.SEEK_END)  # boot: only what comes after
             lines += self._drain()[0]
         self._started = True
+        return lines
+
+    def _empty(self, path, full):
+        """What is left to read of the open file, `path`, which is then cut to nothing. nginx
+        appends, so it goes on from the start; what it writes in between is lost."""
+        lines = []
+        while full:
+            more, full = self._drain()
+            lines += more
+        try:
+            os.truncate(path, 0)
+            self._file.seek(0)
+            logger.warning(
+                "Emptied %s, which had passed %d MB; what nginx wrote there is in this log too", path, self._most >> 20
+            )
+        except OSError as e:
+            logger.warning("%s cannot be emptied and grows on: %s", path, e)
+            self._most = float("inf")  # said once, and the sign-ins in it are read as before
         return lines
 
     def _drain(self):

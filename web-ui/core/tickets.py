@@ -72,15 +72,16 @@ class Tickets:
         self._tickets = self._load()  # digest -> the ticket
 
     def issue(self, line, browser, address, replaces=()):
-        """A new ticket: its token, which is kept nowhere. `replaces`: the tokens the browser sent
-        with this sign-in, which end with it."""
+        """A new ticket: its token, which is kept nowhere, and whether another ended for it, whose
+        streams are then to be closed. `replaces`: the tokens the browser sent with this sign-in."""
         token = secrets.token_urlsafe(32)
         with self._lock:
             now = self._clock()
             ended = [self._tickets.pop(_digest(old), None) for old in replaces]
             self._sweep(now)
+            evicted = []
             while len(self._tickets) >= MAX_TICKETS:
-                self._tickets.pop(min(self._tickets, key=lambda digest: self._tickets[digest]["used"]))
+                evicted.append(self._tickets.pop(min(self._tickets, key=lambda digest: self._tickets[digest]["used"])))
             digest = _digest(token)
             self._tickets[digest] = {
                 "id": secrets.token_hex(8),
@@ -92,7 +93,8 @@ class Tickets:
                 "used": now,
             }
             self._save(now, ended=any(ended))
-        return token
+        # One without a line ended before, and its streams with it (end_other_lines).
+        return token, any(ticket and ticket["line"] for ticket in ended + evicted)
 
     def good(self, token, line):
         """The ticket's id while it lets its bearer in, else None. Asking is a use of it."""

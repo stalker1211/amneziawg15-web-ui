@@ -112,6 +112,25 @@ class SignInTests(SignInCase):
         self.assertEqual((again.status_code, again.headers["Location"]), (303, "/"))
         self.assertEqual(self.events(), [("auth.ok", {"address": "192.0.2.7", "browser": "Chrome on Windows"})])
 
+    def test_signing_in_again_closes_the_old_ticket_s_streams(self):
+        # The ticket sent along ended, and whoever else held it went on with its stream for a day.
+        client = self.signed_in()
+        self.assertEqual(self.manager.events.closed, 0)  # nothing ended, so no other tab reconnects
+        self.assertEqual(self.sign_in(client).status_code, 303)
+        self.assertEqual(self.manager.events.closed, 1)
+        self.signed_in()
+        self.assertEqual(self.manager.events.closed, 1)
+
+    def test_no_password_stored_is_said_in_the_log_alone(self):
+        for text in ("", "admin:\n"):
+            Path(self.access.path).write_text(text, encoding="utf-8")
+            with self.assertLogs("routes.signin", "ERROR") as logs:
+                response = self.sign_in(self.browser())
+            self.assertEqual(response.status_code, 403)
+            self.assertIn("Wrong user name or password.", response.get_data(as_text=True))
+            self.assertIn("holds no password", logs.output[0])
+            self.assertNotIn(PASSWORD, logs.output[0])
+
     def test_the_cookie(self):
         for headers, name, secure in (
             ({}, "awg_ticket", False),
@@ -543,6 +562,34 @@ class RecheckTests(SignInCase):
         # A wrong one is never kept: each is hashed.
         wrong = self.with_password("not-the-password")
         self.assertEqual(hashes(wrong, wrong), ([401] * 2, 2))
+
+    def test_the_password_is_read_as_nginx_reads_it(self):
+        def status(header):
+            return self.browser(authorization=header).get("/api/servers").status_code
+
+        def encoded(text):
+            return base64.b64encode(text).decode()
+
+        right = encoded(f"admin:{PASSWORD}".encode())
+        self.assertTrue(right.endswith("="))
+        # nginx stops at the first "=" and wants none; the scheme in any case, spaces after it.
+        for header in (f"Basic {right}", f"Basic {right.rstrip('=')}", f"bAsIc   {right}"):
+            self.assertEqual(status(header), 200, header)
+        for header in ("", "Basic", "Basic ", "Basic =", "Basic A", "Basic %%%%", "Basic Я", f"Bearer {right}", right,
+                       f"Basic {encoded(b'admin')}", f"Basic {encoded(b':' + PASSWORD.encode())}", f"Basic {encoded(b'admin:' + bytes([255]))}"):  # fmt: skip
+            self.assertEqual(status(header), 401, header)
+
+    def test_the_log_says_why(self):
+        ended = self.browser()
+        ended.set_cookie("awg_ticket", "A" * 43)
+        # A second line, or a hash of another kind, is nginx's alone: the panel has one sign-in.
+        with open(self.access.path, "a", encoding="utf-8") as f:
+            f.write(f"backup:{Access.hash_password(self.NEW)}\n")
+        for client, why in ((ended, "its sign-in has ended"), (self.with_password(self.NEW, "backup"), "first line")):
+            with self.assertLogs("routes.signin", "INFO") as logs:
+                self.assertEqual(client.get("/api/servers").status_code, 401)
+            self.assertIn(why, logs.output[0])
+            self.assertNotIn(self.NEW, logs.output[0])
 
     def test_a_ticket_sent_is_all_that_counts(self):
         client = self.with_password()

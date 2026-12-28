@@ -320,17 +320,18 @@ the running ones. `AWG_LOG_LEVEL` (`verbose` = `debug`, `silent` = `off`); the f
 ```
 
 **nginx**: one line per request, its level from the status (`error` 5xx, `warning`
-other 4xx, `debug` the rest and 401s, which every browser gets first). Which requests
+other 4xx, `debug` the rest and what anybody can cause: 401, 413 and 429). Which requests
 are logged follows the Web UI level:
 
 | Web panel level | Requests logged |
 |---|---|
 | Debug | every request |
-| Info, Warnings | the failed ones: 4xx (but 401 and 429) and 5xx |
+| Info, Warnings | the failed ones: 4xx (but 401, 413 and 429) and 5xx |
 | Errors | 5xx |
 
 `/static/` and the health check's `/status` are never logged. nginx's own warnings and
-errors follow in its format, and stay in `/var/log/nginx/error.log` too.
+errors follow in its format, and stay in `/var/log/nginx/error.log` too, which the panel
+empties past 10 MB.
 
 ```
 2026-10-05T18:04:21+00:00 debug 200 POST /api/servers/a1b2c3/stop 192.168.1.50 bytes=21
@@ -468,7 +469,7 @@ at once (100, then 5 a second from an address).
 | GET | `/api/signins` | who is signed in on the page: browser, address, since when, last used |
 | POST | `/api/signins/end` | `{"password", "id"}` ends one of them, `{"password", "others": true}` all but the one that asks |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
-| POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}, "monitor": {...}}`; `monitor` goes alone: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off; nothing applies unless all of it is valid |
+| POST | `/api/settings` | one of three: `{"settings": {...}}`; `{"access": {"current_password", "user", "password"}}`, the user name, the password or both; `{"monitor": {...}}`: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off. Nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
 | POST | `/api/settings/telegram-test` | `{"token", "chat"}`, each the stored one when left out: one message, or with an empty chat the chats that wrote to the bot; saves nothing |
@@ -570,8 +571,9 @@ A new volume signs in with `admin` / `changeme`, and then asks for another passw
 it has one. A new password has 8 characters or more (longer is better, and a few words are fine) and is none of
 the common ones, nor little more than words like `admin` or `amnezia`; one that was set before goes on working. Change it in **⚙ → Access →
 Change password**: that signs every other browser out. It is stored hashed (SHA-512 crypt) in
-`/etc/amnezia/.htpasswd` and survives image updates. `NGINX_PASSWORD` pins it instead (its fields turn read-only),
-which is also the way back in: set it, restart, sign in, remove it.
+`/etc/amnezia/.htpasswd` and survives image updates; only that file's first line counts. `NGINX_PASSWORD` pins it
+instead (its fields turn read-only), which is also the way back in: set it, restart, sign in, remove it. Without that
+file a restart begins with `admin` / `changeme` again.
 
 **A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** lists the browsers
 signed in, with **Sign out** for this one and **End** for any other, or all of them at once; ending asks for your
