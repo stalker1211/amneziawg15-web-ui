@@ -43,21 +43,12 @@
         </header>
 
         <!-- What needs a look (AmneziaApp.renderAttention), lan-dash's attention callout: a
-             count, then a row each. The default-password row is shown while the credential is
-             start.sh's admin/changeme (page_config's passwordIsDefault); the others are drawn
-             into #attentionRows. `hidden` sits on wrappers with no display class: Tailwind's
-             .flex or .grid would win over it. -->
+             count, then a row each, drawn into #attentionRows. `hidden` sits on wrappers with no
+             display class: Tailwind's .flex or .grid would win over it. -->
         <section id="attention" aria-label="Attention" hidden>
             <div class="rounded-xl border px-4 py-2.5 text-sm flex flex-col gap-1.5 callout-amber">
                 <strong id="attentionHead" class="font-semibold"></strong>
                 <div class="flex flex-col gap-1.5">
-                    <div id="passwordBanner" hidden>
-                        <div class="attn-row">
-                            <span class="vmark vmark-warn">⚠&#xFE0E;</span>
-                            <span class="min-w-0"><strong class="font-semibold">Default password:</strong> <span id="passwordBannerText">this panel still signs in with <span class="font-mono">changeme</span>.</span></span>
-                            <button type="button" class="btn btn-secondary btn-sm" data-action="change-password">Change password</button>
-                        </div>
-                    </div>
                     <div id="attentionRows" class="flex flex-col gap-1.5"></div>
                 </div>
             </div>

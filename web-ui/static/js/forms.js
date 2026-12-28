@@ -1353,12 +1353,12 @@ class FormUi {
     /** @this {AmneziaApp} */
     async openSettings() {
         try {
-            this.settings = await this.getJson('/api/settings');
+            [this.settings, this.signins] = await Promise.all([this.getJson('/api/settings'),
+                this.getJson('/api/signins').then((answer) => answer.signins)]);
         } catch (error) {
             this.showTempMessage(`Could not load the settings: ${error.message}`, 'error');
             return;
         }
-        this.showPasswordBanner();
         window.Ui.openDrawer({
             title: 'Panel settings',
             sub: 'Changes apply at once; a field set by an environment variable is read-only.',
@@ -1398,12 +1398,9 @@ class FormUi {
         if (name === 'access') {
             const pins = [access.user_source === 'env' && 'NGINX_USER', access.password_source === 'env' && 'NGINX_PASSWORD'].filter(Boolean).join(', ');
             return this.formSection('Access', rows(
-                access.password_is_default ? this.formCallout(access.password_source === 'env'
-                    ? 'The password is still <span class="font-mono">changeme</span>, and <span class="font-mono">NGINX_PASSWORD</span> sets it. '
-                        + 'Give the variable a new value and restart the container, or remove it, restart, and change the password here.'
-                    : 'This panel still signs in with the default password <span class="font-mono">changeme</span>. Change it with Change password.') : '',
                 this.formRow('Sign-in', [line(mono(access.user), { id: 's-user-name' }), pins && this.pinnedLine('', pins)],
                     `<button type="button" id="s-password-change" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>`),
+                this.signinRows(),
                 this.formSwitch('s-monitor', 'Monitor sign-in', access.monitor.pinned ? this.pinnedHint('MONITOR_PASSWORD')
                     : `For a dashboard: user ${mono('monitor')} reads ${mono('/api/summary')}, nothing else.`,
                 access.monitor.enabled, access.monitor.pinned, 'data-action="toggle-monitor"'),
@@ -1527,7 +1524,6 @@ class FormUi {
     applySettings(saved, section) {
         this.settings = saved;
         this.paintSettings(section);
-        this.showPasswordBanner();
         if ((saved.changed || []).some((key) => key.startsWith('geoip'))) {
             // Every place and flag on the page is the old source's, or not to be shown.
             this.geo.clear();
@@ -1545,14 +1541,6 @@ class FormUi {
             await window.Ui.dialogsClosed(); // not over what is being typed in another one
             await this.offerDaemonRestart(saved.restart_needed);
         }
-    }
-
-    // The banner follows the credential.
-    /** @this {AmneziaApp} */
-    showPasswordBanner() {
-        const banner = document.getElementById('passwordBanner');
-        if (banner) banner.hidden = !this.settings.access.password_is_default;
-        this.renderAttention();
     }
 
     // What is typed, in a dialog over the drawer, checked by the server as typed and saved
@@ -1886,6 +1874,94 @@ class FormUi {
         return this.rowLine(this.pinnedShort(variables));
     }
 
+    // ⚙ → Access: who is signed in on the page, this browser first, each with its way out. A
+    // browser that came with the password has no ticket and is not among them.
+    /** @this {AmneziaApp} */
+    signinRows() {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const S = window.ServerUi;
+        const signins = [...(this.signins || [])].sort((a, b) => Number(b.this) - Number(a.this));
+        if (!signins.length) return '';
+        const others = signins.filter((s) => !s.this).length;
+        const rows = signins.map((s) => this.formRow(safe(s.browser), [
+            this.rowLine(`${s.this ? 'This browser · ' : ''}${S.addr(s.address, safe)} · since ${safe(S.stamp(s.issued))}${s.this ? '' : ` · used ${safe(S.ago(s.used))}`}`),
+        ], s.this ? '<button type="button" id="s-sign-out" class="btn btn-secondary" data-action="sign-out">Sign out</button>'
+            : `<button type="button" class="btn btn-secondary" data-action="end-signin" data-signin="${safe(s.id)}" aria-label="End the sign-in of ${safe(s.browser)}">End</button>`));
+        return `${this.formRow('Signed in', this.rowLine(`${signins.length} browser${signins.length === 1 ? '' : 's'}. A sign-in ends after 30 days, or 14 without use.`),
+            others > 1 ? '<button type="button" id="s-end-others" class="btn btn-secondary" data-action="end-other-signins">End the others</button>' : '')}
+            <div class="max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]" id="s-signins">${rows.join('')}</div>`;
+    }
+
+    // Somebody signed in or out while the drawer is open.
+    /** @this {AmneziaApp} */
+    async reloadSignins() {
+        if (!document.getElementById('settings-access')) return;
+        try {
+            this.signins = (await this.getJson('/api/signins')).signins;
+        } catch (_) {
+            return; // the list stays as it was
+        }
+        this.paintSettings('access');
+    }
+
+    /** @this {AmneziaApp} */
+    async signOut(button) {
+        this.savePending();
+        button.disabled = true;
+        try {
+            await this.postJson('/api/logout', {});
+        } catch (error) {
+            button.disabled = false;
+            this.showTempMessage(`Could not sign out: ${error.message}`, 'error');
+            return;
+        }
+        this.api.signInAgain();
+    }
+
+    // Over the drawer: ends one sign-in, or without an id all but this browser's. The server
+    // wants the password again, so whoever finds this browser open cannot shut the others out.
+    /** @this {AmneziaApp} */
+    openEndSigninDialog(id = '') {
+        const signin = id && this.signins.find((s) => s.id === id);
+        if (id && !signin) return;
+        const others = this.signins.filter((s) => !s.this).length;
+        const { box, form, state } = this.formDialog(`
+            ${window.Ui.dialogHeader(signin ? 'End this sign-in?' : 'End the other sign-ins?', signin
+                ? `${this.escapeHtml(signin.browser)}, from ${this.escapeHtml(signin.address)}, has to sign in again.`
+                : `${others} browsers have to sign in again. This one stays signed in.`)}
+            <form id="endForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
+                ${this.formField('end-current', 'Your password', '', { type: 'password', attrs: 'autocomplete="current-password" data-autofocus',
+                    hint: 'If a sign-in is not yours, change the password too: that ends them all.' })}
+                <p id="endChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
+                    <button type="submit" id="endSave" class="btn btn-danger">${signin ? 'End sign-in' : `End ${others} sign-ins`}</button>
+                </div>
+            </form>`);
+        const checks = box.querySelector('#endChecks');
+        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#endSave'));
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (save.disabled) return;
+            save.disabled = true;
+            let answer;
+            state.saving = true;
+            try {
+                answer = await this.postJson('/api/signins/end', { password: this.control('end-current').value, ...(signin ? { id } : { others: true }) });
+            } catch (error) {
+                state.saving = false;
+                save.disabled = false; // it may go through the next time
+                if (form.isConnected) checks.textContent = error.message;
+                else this.showTempMessage(error.message, 'error');
+                return;
+            }
+            if (form.isConnected) window.Ui.closeDialog(); // not one opened since
+            this.signins = answer.signins;
+            this.paintSettings('access');
+            this.showTempMessage(answer.ended === 1 ? 'Sign-in ended' : `${answer.ended} sign-ins ended`, 'success');
+        });
+    }
+
     // ⚙ → Access: the monitor sign-in (GET /api/summary only). On asks for a password, off
     // removes it.
     /** @this {AmneziaApp} */
@@ -1918,7 +1994,7 @@ class FormUi {
             ${window.Ui.dialogHeader('Monitor password', 'For the user monitor, who can read /api/summary and nothing else.')}
             <form id="monForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${this.formField('mon-password', 'Monitor password', '', { type: 'password', attrs: 'autocomplete="new-password" data-autofocus',
-                    hint: 'At least 8 characters, not your own password. Only a hash is stored, so give it to the dashboard now.' })}
+                    hint: 'At least 15 characters, not your own password. Only a hash is stored, so give it to the dashboard now.' })}
                 ${this.formField('mon-password2', 'Repeat monitor password', '', { type: 'password', attrs: 'autocomplete="new-password"' })}
                 ${this.formField('mon-current', 'Your own password', '', { type: 'password', attrs: 'autocomplete="current-password"',
                     hint: 'The one you sign in to this panel with.' })}
@@ -2005,14 +2081,12 @@ class FormUi {
         const { box, form, state } = this.formDialog(`
             ${window.Ui.dialogHeader('Change password', 'Saving signs other browsers out; this one keeps working.')}
             <form id="pwForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
-                ${access.password_is_default && passwordPinned ? this.formCallout('The password is <span class="font-mono">changeme</span>, set by '
-                    + '<span class="font-mono">NGINX_PASSWORD</span>. Give the variable a new value and restart the container.') : ''}
                 ${this.formField('pw-user', 'User name', access.user, { attrs: `autocomplete="username" ${userPinned ? 'disabled' : ''}`,
                     hint: userPinned ? this.pinnedHint('NGINX_USER') : '' })}
                 ${this.formField('pw-current', 'Current password', '', { type: 'password',
                     attrs: `autocomplete="current-password" data-autofocus ${access.editable ? '' : 'disabled'}` })}
                 ${this.formField('pw-password', 'New password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}`,
-                    hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 8 characters.' })}
+                    hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 15 characters; a few words are fine.' })}
                 ${this.formField('pw-password2', 'Repeat new password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}` })}
                 <p id="pwChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">
@@ -2077,17 +2151,16 @@ class FormUi {
                 return;
             }
             if (form.isConnected) window.Ui.closeDialog(); // not one opened since
-            // Hand the new credential to this browser, so it keeps working without a
-            // sign-in prompt; other browsers ask for it. Before anything else is asked: a
-            // request with the old one is a 401, and the browser prompts.
-            if (await this.api.rememberCredentials(saved.access.user, changes.password ?? current)) {
-                this.applySettings(saved, 'access');
-                this.showTempMessage('Sign-in changed. This browser uses the new one; others will ask for it.', 'success');
-                this.loadServers();
-            } else {
-                this.showTempMessage('Sign-in changed. Sign in again with the new one.', 'info');
-                setTimeout(() => window.location.reload(), 1500);
+            // This browser got a new ticket with the answer. One that still sends the password by
+            // itself, as before 2.14.9, has only the old one: at once to the sign-in page, before
+            // another request with it brings up the browser's own prompt.
+            if (!saved.signed_in) {
+                this.api.signInAgain();
+                return;
             }
+            this.applySettings(saved, 'access');
+            this.reloadSignins();
+            this.showTempMessage('Sign-in changed. This browser stays signed in; the others have to sign in again.', 'success');
         });
     }
 

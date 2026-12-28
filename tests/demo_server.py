@@ -687,7 +687,7 @@ def main():
 
     @app.route("/")
     def index():
-        return instead_of_the_panel() or render_page(manager, access, cache_bust=int(time.time()), build_label=args.label)
+        return instead_of_the_panel() or render_page(manager, cache_bust=int(time.time()), build_label=args.label)
 
     print(f"Demo panel on http://{args.host}:{args.port}/ (state in {tmp})", flush=True)
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # no line per request

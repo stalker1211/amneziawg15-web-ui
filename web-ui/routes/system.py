@@ -123,7 +123,7 @@ def tail_lines(path, count, block_size=64 * 1024):
     return lines[-count:] if count else []
 
 
-def page_config(amnezia_manager, access=None):
+def page_config(amnezia_manager):
     """What the page needs from the backend before its first request, rendered into
     index.html as JSON (`#appConfig`): the protocol table, the parameter key lists and
     the built-in values the New server form offers when there is no server to copy
@@ -163,24 +163,18 @@ def page_config(amnezia_manager, access=None):
             "enable_nat": m.default_enable_nat,
             "block_lan_cidrs": m.default_block_lan_cidrs,
         },
-        # The "default password" banner from the first paint, and which fix it offers.
-        "passwordIsDefault": bool(access and access.is_default()),
-        "passwordPinned": bool(access and access.pinned("NGINX_PASSWORD")),
     }
 
 
-def render_page(amnezia_manager, access, *, cache_bust, build_label):
+def render_page(amnezia_manager, *, cache_bust, build_label):
     """index.html with the page config, never cached.
 
-    The page carries live state (#appConfig: the default-password banner). Without
-    Cache-Control Safari brought back an old copy from its back/forward cache after
-    the password changed, banner and all; no-store also keeps the page out of that
-    cache.
+    The page carries live state (#appConfig), and is for whoever is signed in. Without
+    Cache-Control Safari brought back an old copy from its back/forward cache after the
+    password changed; no-store also keeps the page out of that cache.
     """
     response = make_response(
-        render_template(
-            "index.html", cache_bust=cache_bust, build_label=build_label, app_config=page_config(amnezia_manager, access)
-        )
+        render_template("index.html", cache_bust=cache_bust, build_label=build_label, app_config=page_config(amnezia_manager))
     )
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -193,7 +187,7 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, bu
     @system_bp.route("/api/events")
     def events():
         """Live updates as Server-Sent Events (core/events.py): server_status,
-        traffic_update and activity. Under /api/, so nginx's Basic Auth gates it like every call."""
+        traffic_update and activity. Under /api/, so nginx's gate covers it like every call."""
         return Response(
             amnezia_manager.events.stream(),
             mimetype="text/event-stream",

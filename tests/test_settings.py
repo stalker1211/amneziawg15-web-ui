@@ -207,14 +207,13 @@ class AccessTests(unittest.TestCase):
             {
                 "user": "admin",
                 "user_source": "panel",
-                "password_source": "default",
-                "password_is_default": True,
+                "password_source": "panel",
                 "editable": True,
                 "monitor": {"enabled": False, "pinned": False},
             },
         )
 
-    def test_a_change_needs_the_current_password_and_clears_the_banner(self):
+    def test_a_change_needs_the_current_password(self):
         before = Path(self.access.path).read_text(encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "current password is wrong"):
             self.access.change("nope", password="n3w-secret-of-mine")
@@ -279,7 +278,7 @@ class AccessTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "set by NGINX_USER"):
             pinned.change("changeme", user="other")
         self.assertEqual(pinned.payload()["password_source"], "env")
-        # Pinned to changeme it is still the default: the banner must not go away.
+        # Pinned to changeme it is still the default: the panel must stay shut.
         self.assertTrue(pinned.is_default())
         self.assertFalse(pinned.payload()["editable"])
 
@@ -381,7 +380,6 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(payload["secrets"], {"telegram_token": False})  # never its value
         self.assertEqual((payload["values"]["geoip"], payload["sources"]["geoip"]), (True, "env"))
         self.assertEqual(payload["env"]["geoip"], "ENABLE_GEOIP")
-        self.assertFalse(payload["access"]["password_is_default"])
         self.assertEqual(payload["about"]["build_label"], "test")
         body = json.dumps(payload)
         self.assertNotIn("$6$", body)
@@ -463,7 +461,6 @@ class SettingsRouteTests(unittest.TestCase):
 
         saved = self.post({"access": {"current_password": "my-own-harbor-pw", "password": "n3w-secret-of-mine"}})
         self.assertTrue(saved["access_changed"])
-        self.assertFalse(saved["access"]["password_is_default"])
         self.assertTrue(self.access.verify("n3w-secret-of-mine"))
 
     def test_the_monitor_sign_in_over_http(self):

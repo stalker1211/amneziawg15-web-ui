@@ -74,6 +74,7 @@ class AmneziaApp {
         // saves in turn (forms.js, openSettings).
         /** @type {any} */
         this.settings = null;
+        this.signins = []; // who is signed in (GET /api/signins), for ⚙ → Access
         this.settingsWaiting = new Map();
         /** @type {Promise<any>} */
         this.settingsQueue = Promise.resolve();
@@ -97,13 +98,6 @@ class AmneziaApp {
         document.addEventListener('DOMContentLoaded', () => {
             console.log("AmneziaWG Web UI initializing...");
             this.applyTheme(this.getPreferredTheme(), false);
-            const banner = document.getElementById('passwordBanner');
-            if (banner) banner.hidden = !window.AppConfig.passwordIsDefault;
-            if (window.AppConfig.passwordPinned) {
-                // The drawer cannot change it; the variable has to.
-                document.getElementById('passwordBannerText').innerHTML = 'the panel signs in with <span class="font-mono">changeme</span>, '
-                    + 'set by <span class="font-mono">NGINX_PASSWORD</span>. Give the variable a new value and restart.';
-            }
             this.renderAttention();
             this.registerTips();
             this.setupEventListeners();
@@ -281,6 +275,9 @@ class AmneziaApp {
             'reload-page': () => window.location.reload(),
             'open-settings': () => this.openSettings(),
             'change-password': () => this.openPasswordDialog(),
+            'sign-out': (el) => this.signOut(el),
+            'end-signin': (el) => this.openEndSigninDialog(el.dataset.signin),
+            'end-other-signins': () => this.openEndSigninDialog(),
             'toggle-monitor': (el) => this.toggleMonitor(el),
             'open-activity': () => this.showActivity(),
             'server-activity': (el) => this.showActivity(el.dataset.server),
@@ -426,10 +423,10 @@ class AmneziaApp {
 
     // Live updates: one EventSource on /api/events (core/events.py) carrying
     // server_status, traffic_update and activity. It is an ordinary request, so the browser sends
-    // its cached password with it, reconnects a dropped stream by itself, and every
+    // the sign-in's cookie with it, reconnects a dropped stream by itself, and every
     // (re)open resyncs. The browser gives a stream up only on an answer that is not a
-    // stream -- a 401 after the password changed elsewhere, a 502 while the panel
-    // restarts -- and then recoverEvents decides what to do.
+    // stream -- a 401 once the sign-in has ended, a 502 while the panel restarts -- and
+    // then recoverEvents decides what to do.
     //
     // A hidden tab closes its stream and opens a new one when shown, which also keeps
     // the browser's six connections per host (plain HTTP) from running out across tabs.
@@ -491,6 +488,7 @@ class AmneziaApp {
             const data = JSON.parse(event.data);
             this.noteActivity(data);
             this.receiveActivity(data);
+            if (data.kind === 'auth' && data.event !== 'auth.fail') this.reloadSignins(); // ⚙'s list, if it is open
         });
     }
 
@@ -505,16 +503,15 @@ class AmneziaApp {
     }
 
     // The browser gave the stream up. One request through apiFetch tells why: a 401
-    // takes ApiClient's usual way to the sign-in (a reload, where the browser asks);
-    // anything else means the panel is restarting or out of reach, so try again.
+    // takes ApiClient's usual way to the sign-in page; anything else means the panel is
+    // restarting or out of reach, so try again.
     async recoverEvents() {
         this.closeEvents();
         try {
             const response = await this.apiFetch('/api/system/status');
             if (response.status === 401) return;
         } catch (_) {
-            // Out of reach: the retry below covers it. (Safari reports a 401 this
-            // way too; ApiClient tells them apart and is then signing in.)
+            // Out of reach: the retry below covers it.
         }
         // A hidden tab opens its stream when it is shown again.
         if (this.api.signingIn || document.visibilityState !== 'visible' || this.events) return;
@@ -984,9 +981,7 @@ class AmneziaApp {
     }
 
     // The Attention box, lan-dash's callout: "1 problem · 3 warnings", then a row per thing
-    // to look at, worst first, each with the button that shows it. The default-password
-    // row is static (#passwordBanner, its `hidden` set by init and the settings); the
-    // others are drawn into #attentionRows, only when they change.
+    // to look at, worst first, each with the button that shows it, drawn only when they change.
     renderAttention() {
         const box = document.getElementById('attention');
         const list = document.getElementById('attentionRows');
@@ -997,9 +992,8 @@ class AmneziaApp {
             this.attentionHtml = html;
             list.innerHTML = html;
         }
-        const password = !document.getElementById('passwordBanner')?.hidden;
         const bad = rows.filter((r) => r.level === 'bad').length;
-        const warn = rows.length - bad + (password ? 1 : 0);
+        const warn = rows.length - bad;
         const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
         const head = [bad ? count(bad, 'problem') : '', warn ? count(warn, 'warning') : ''].filter(Boolean).join(' · ');
         document.getElementById('attentionHead').textContent = head;

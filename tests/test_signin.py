@@ -246,7 +246,7 @@ class ChangedPasswordTests(SignInCase):
                 mine, other = self.signed_in(), self.signed_in()
                 old, closed = mine.get_cookie("awg_ticket").value, self.manager.events.closed
                 response = self.change(mine, **change)
-                self.assertEqual(response.status_code, 200)
+                self.assertEqual((response.status_code, response.get_json()["signed_in"]), (200, True))
                 self.assertNotEqual(mine.get_cookie("awg_ticket").value, old)
                 self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
                 self.assertEqual(self.manager.events.closed, closed + 1)
@@ -258,6 +258,7 @@ class ChangedPasswordTests(SignInCase):
         # A script, or a browser that still sends the password.
         response = self.change(self.browser(), password=self.NEW)
         self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (200, None))
+        self.assertFalse(response.get_json()["signed_in"])  # the page then leads to /login
 
     def test_a_refused_change_leaves_everybody_in(self):
         mine = self.signed_in()

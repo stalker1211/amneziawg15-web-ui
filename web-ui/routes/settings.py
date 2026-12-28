@@ -133,9 +133,12 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
         # amneziawg-go reads its level once at start: running servers keep theirs until
         # restarted, which the drawer offers.
         restart_needed = len(running_servers()) if "awg_log_level" in changed else 0
-        answer = jsonify({**payload(), "changed": changed, "access_changed": access_changed, "restart_needed": restart_needed})
-        # Every ticket ended with the old line; the tab that changed it goes on, with a new one.
-        return signin.give(answer, line) if ticket and line else answer
+        # Every ticket ended with the old line; the tab that changed it goes on, with a new one. One
+        # that came with the password has only the old one to send, and has to sign in.
+        renewed = bool(ticket and line)
+        flags = {"changed": changed, "access_changed": access_changed, "signed_in": renewed, "restart_needed": restart_needed}
+        answer = jsonify({**payload(), **flags})
+        return signin.give(answer, line) if renewed else answer
 
     @settings_bp.route("/api/settings/restart-servers", methods=["POST"])
     def restart_servers():

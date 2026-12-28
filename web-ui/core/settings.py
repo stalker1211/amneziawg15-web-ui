@@ -371,8 +371,7 @@ class Access:
         return {
             "user": self.user(),
             "user_source": "env" if self.pinned("NGINX_USER") else ("panel" if stored else "default"),
-            "password_source": "env" if self.pinned("NGINX_PASSWORD") else ("default" if self.is_default() else "panel"),
-            "password_is_default": self.is_default(),
+            "password_source": "env" if self.pinned("NGINX_PASSWORD") else "panel",
             # Nothing to change in the drawer when both come from the environment.
             "editable": not (self.pinned("NGINX_USER") and self.pinned("NGINX_PASSWORD")),
             "monitor": self.monitor(),

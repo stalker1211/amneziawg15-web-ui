@@ -239,7 +239,7 @@ class ProtocolTableTests(unittest.TestCase):
         app = self.app
         app.template_folder = os.path.join(WEB_UI_DIR, "templates")
         with app.test_request_context("/"):
-            response = render_page(self.manager, None, cache_bust="1", build_label="test")
+            response = render_page(self.manager, cache_bust="1", build_label="test")
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertIn('id="appConfig"', response.get_data(as_text=True))
 
@@ -307,7 +307,7 @@ class SystemRoutesTests(unittest.TestCase):
         self.app.template_folder = os.path.join(WEB_UI_DIR, "templates")
         label = self.client.get("/api/system/status").get_json()["build_label"]
         with self.app.test_request_context("/"):
-            page = render_page(self.manager, None, cache_bust="1", build_label=label).get_data(as_text=True)
+            page = render_page(self.manager, cache_bust="1", build_label=label).get_data(as_text=True)
         self.assertIn(f'id="build" data-build="{label}"', page)
         self.assertRegex(page, r'<span id="newBuild" hidden>')
         # And app.py gives the page, the status and ⚙ the same one.

@@ -117,7 +117,7 @@ register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 def index():
     """Render the main single-page web UI."""
     logger.debug("Serving index.html")
-    return instead_of_the_panel() or render_page(amnezia_manager, access, cache_bust=cache_bust(), build_label=BUILD_LABEL)
+    return instead_of_the_panel() or render_page(amnezia_manager, cache_bust=cache_bust(), build_label=BUILD_LABEL)
 
 
 def cache_bust():

@@ -138,8 +138,8 @@ class ContentSecurityPolicyTests(unittest.TestCase):
 class HiddenAttributeTests(unittest.TestCase):
     def test_nothing_hidden_carries_a_display_utility(self):
         # Tailwind's [hidden] rule and a utility such as .flex are equally specific and
-        # the utility comes later, so the element shows anyway: the default-password
-        # banner stayed visible after the password was changed.
+        # the utility comes later, so the element shows anyway: a banner stayed visible
+        # after what it warned of was over.
         display = re.compile(r"(?<![\w:-])(flex|inline-flex|grid|inline-grid|block|inline-block|inline|table)(?![\w-])")
         for path in MARKUP:
             for tag in re.findall(r"<[a-z]+\b[^>]*>", path.read_text(encoding="utf-8")):
