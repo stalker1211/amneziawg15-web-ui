@@ -1,0 +1,53 @@
+/* The sign-in page (templates/login.html), loaded after tailwind.css: the panel's own dialog over
+   its own layout without data, blurred. The fields and the button are the panel's, a size larger. */
+body { min-height: 100vh; min-height: 100dvh; overflow-x: hidden; }
+
+/* What only the script makes work is not there without it. */
+.lg-script { display: none; }
+.has-script .lg-script { display: inline-flex; }
+#theme { position: fixed; z-index: 30; top: 20px; right: 20px; }
+
+.lg-form { position: relative; display: flex; flex-direction: column; gap: 12px; }
+.lg-form .field-box { min-height: 42px; align-items: center; border-radius: 8px; }
+.lg-form .field-box > .label { width: 92px; padding-left: 12px; font-size: 14px; }
+.lg-wide .field-box > .label { width: 120px; }
+.lg-form .field-box > .field { height: 40px; font-size: 15px; padding-left: 4px; border-radius: 8px; }
+.lg-form .btn-primary { height: 42px; font-size: 15px; font-weight: 600; border-radius: 8px; margin-top: 2px; }
+.lg-form .icon-btn { margin-right: 6px; }
+.lg-note { display: flex; gap: 8px; align-items: baseline; border-width: 1px; border-radius: 8px; padding: 8px 12px; font-size: 13px; line-height: 18px; }
+.lg-quiet { text-align: center; font-size: 12px; line-height: 16px; }
+/* For a password manager, which wants to know whose new password it saves. */
+.lg-unseen { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* 16 px or more, or an iPhone zooms into the field. */
+@media (pointer: coarse), (max-width: 719px) {
+    .lg-form .field-box > .field { font-size: 16px; }
+    .lg-form .field-box, .lg-form .btn-primary { min-height: 46px; }
+}
+
+.lg-page { position: relative; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 72px 16px 96px; }
+.lg-card { position: relative; width: 100%; max-width: 400px; border-radius: 12px; padding: 38px 24px 24px; overflow: hidden; box-shadow: 0 16px 40px rgba(15, 23, 42, .18); }
+.dark .lg-card { box-shadow: 0 16px 40px rgba(0, 0, 0, .5); }
+#digits { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lg-top { position: relative; display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 28px; text-align: center; }
+.lg-mark { display: block; width: 52px; height: 52px; border-radius: 13px; }
+.lg-title { font-size: 19px; line-height: 24px; font-weight: 700; letter-spacing: -.015em; }
+
+.lg-back { position: absolute; inset: 0; height: 100vh; height: 100dvh; overflow: hidden; pointer-events: none; filter: blur(3px); }
+.lg-veil { position: fixed; inset: 0; background: rgba(17, 24, 39, .30); }
+.dark .lg-veil { background: rgba(4, 8, 16, .52); }
+.sk { display: inline-block; height: 10px; border-radius: 5px; background: #c3c8d1; }
+.dark .sk { background: #3c4a60; }
+.sk.v { background: #c9b0ea; }
+.dark .sk.v { background: #5b4590; }
+.sk.s { background: #9dc3dc; }
+.dark .sk.s { background: #35608f; }
+.sk.g { background: #9bd0bf; }
+.dark .sk.g { background: #216a60; }
+.sk.dot { width: 9px; height: 9px; }
+.sk-row { display: grid; grid-template-columns: 3fr 4fr 126px 132px 96px; gap: 14px; align-items: center; height: 44px; padding: 0 20px; }
+.sk-row > * { min-width: 0; max-width: 100%; overflow: hidden; }
+@media (max-width: 719px) {
+    .sk-row { grid-template-columns: 3fr 4fr; }
+    .sk-row > :nth-child(n+3) { display: none; }
+    .lg-page { place-items: start center; padding-top: 88px; }
+}

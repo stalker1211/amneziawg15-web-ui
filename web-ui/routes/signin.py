@@ -156,7 +156,7 @@ def register_signin_routes(app, signin):
         return jsonify({"error": str(error)}), 400
 
     def page(status=200, **context):
-        """The page, never kept: `note` is one of login.html's messages, `user` the name typed.
+        """The page, never kept: `note_name` is one of login.html's messages, `user` the name typed.
         The password typed is never sent back."""
         encrypted = request.headers.get("X-Forwarded-Proto") == "https"
         response = make_response(render_template("login.html", encrypted=encrypted, **context), status)
@@ -167,7 +167,7 @@ def register_signin_routes(app, signin):
     def show():
         if signin.ticket():
             return redirect("/", 303)
-        return page(note="changed" if signin.outdated() else None)
+        return page(note_name="changed" if signin.outdated() else None)
 
     @signin_bp.route("/login", methods=["POST"])
     def sign_in():
@@ -177,7 +177,7 @@ def register_signin_routes(app, signin):
         if not line or not access.signs_in(user, password):
             shown = sanitize_config_value(user)[:64]
             signin.manager.auth_log.count(client_address(), shown)
-            return page(403, note="wrong", user=shown)
+            return page(403, note_name="wrong", user=shown)
         response = redirect("/", 303)
         signin.give(response, line)
         signin.record("auth.ok", address=client_address(), browser=signin.browser())
@@ -219,7 +219,7 @@ def register_signin_routes(app, signin):
 
     @signin_bp.route("/signin/slow")
     def slow():
-        return page(note="slow")
+        return page(note_name="slow")
 
     @signin_bp.route("/signin/check")
     def check():

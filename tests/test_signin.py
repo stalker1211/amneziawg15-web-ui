@@ -360,7 +360,7 @@ class DefaultPasswordTests(SignInCase):
         self.sign_in(client, "changeme")
         text = self.panel(client).get_data(as_text=True)
         self.assertIn("NGINX_PASSWORD", text)
-        self.assertNotIn("<form", text)
+        self.assertNotIn("<input", text)
         self.assertEqual(self.choose(client, self.NEW).status_code, 400)
         self.assertTrue(self.access.is_default())
 

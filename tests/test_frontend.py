@@ -16,7 +16,9 @@ from tests.support import WEB_UI_DIR
 
 WEB_UI = Path(WEB_UI_DIR)
 INDEX = WEB_UI / "templates" / "index.html"
-MARKUP = [INDEX, *sorted((WEB_UI / "static" / "js").glob("*.js"))]
+LOGIN = WEB_UI / "templates" / "login.html"
+PAGES = (INDEX, LOGIN)
+MARKUP = [*PAGES, *sorted((WEB_UI / "static" / "js").glob("*.js"))]
 
 # Unmodified release files; the hashes are the ones cdnjs publishes. (socket.io.js went
 # in 2.5: live updates are the browser's own EventSource.)
@@ -57,10 +59,11 @@ def class_units():
 
 class SelfContainedTests(unittest.TestCase):
     def test_page_loads_nothing_from_another_host(self):
-        html = INDEX.read_text(encoding="utf-8")
-        refs = re.findall(r'<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"', html)
-        self.assertTrue(refs)
-        self.assertEqual([r for r in refs if re.match(r"(https?:)?//", r)], [])
+        for page in PAGES:
+            html = page.read_text(encoding="utf-8")
+            refs = re.findall(r'<(?:script|link|img)\b[^>]*\b(?:src|href)="([^"]+)"', html)
+            self.assertTrue(refs)
+            self.assertEqual([r for r in refs if re.match(r"(https?:)?//", r)], [], page.name)
 
     def test_vendored_libraries_match_their_release_hashes(self):
         vendor = WEB_UI / "static" / "vendor"
@@ -77,6 +80,34 @@ class SelfContainedTests(unittest.TestCase):
         self.assertLess(html.index("css/style.css"), html.index("css/tailwind.css"))
 
 
+class LoginPageTests(unittest.TestCase):
+    """What anybody can open (templates/login.html): it tells nothing, and works without a script."""
+
+    def test_it_gives_no_version_and_no_config(self):
+        html = re.sub(r"\{#.*?#\}", "", LOGIN.read_text(encoding="utf-8"), flags=re.DOTALL)
+        for told in ("cache_bust", "build_label", "?v=", "app_config", "appConfig"):
+            self.assertNotIn(told, html)
+        # Its one script is its own: the panel's say more than a stranger has to know.
+        self.assertEqual(re.findall(r"filename='(js/[^']+)'", html), ["js/login.js"])
+
+    def test_the_theme_is_set_before_anything_is_drawn(self):
+        html = LOGIN.read_text(encoding="utf-8")
+        body = html.split("<body", 1)[1].split(">", 1)[1]
+        first = re.search(r"<(?!!--)[a-z]+[^>]*>", body).group(0)
+        self.assertIn("js/login.js", first)
+        self.assertNotRegex(first, r"\b(async|defer)\b")
+        self.assertIn("amnezia_theme", (WEB_UI / "static" / "js" / "login.js").read_text(encoding="utf-8"))
+
+    def test_what_needs_the_script_is_hidden_without_it(self):
+        html = LOGIN.read_text(encoding="utf-8")
+        for button in re.findall(r"<button\b[^>]*>", html):
+            self.assertEqual("lg-script" in button, 'type="button"' in button, button)
+        css = (WEB_UI / "static" / "css" / "login.css").read_text(encoding="utf-8")
+        self.assertIn(".lg-script { display: none; }", css)
+        # 16 px on a phone: iPhone zooms into a smaller field.
+        self.assertRegex(css, r"\(pointer: coarse\)[^{]*\{\s*\.lg-form \.field-box > \.field \{ font-size: 16px; \}")
+
+
 class ContentSecurityPolicyTests(unittest.TestCase):
     """nginx sends script-src 'self', so the page may hold no inline script of any kind."""
 
@@ -86,9 +117,9 @@ class ContentSecurityPolicyTests(unittest.TestCase):
             self.assertEqual(found, [], f"{path.name}: use data-action (AmneziaApp.setupActions) instead")
 
     def test_no_inline_script_or_javascript_urls(self):
-        html = INDEX.read_text(encoding="utf-8")
-        for tag in re.findall(r"<script\b[^>]*>", html):
-            self.assertTrue("src=" in tag or 'type="application/json"' in tag, tag)
+        for page in PAGES:
+            for tag in re.findall(r"<script\b[^>]*>", page.read_text(encoding="utf-8")):
+                self.assertTrue("src=" in tag or 'type="application/json"' in tag, tag)
         for path in MARKUP:
             self.assertNotIn("javascript:", path.read_text(encoding="utf-8"), path.name)
 

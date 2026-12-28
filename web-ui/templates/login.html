@@ -1,42 +1,91 @@
 <!DOCTYPE html>
 <html lang="en">
+{#- The sign-in page (routes/signin.py), open to anyone: nothing here says what the panel holds,
+    where it is or which version it runs, so the files carry no ?v= either. It works without its
+    script, which only sets the theme, shows a password and draws the digits. `step` is what is
+    asked: a name and a password, or `choose`, another password for the default one. #}
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign in · AmneziaWG Web UI</title>
+    <title>{{ 'Choose a password' if step == 'choose' else 'Sign in' }} · AmneziaWG Web UI</title>
+    <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.ico') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
 </head>
-<body>
-    {% set notes = {
-        'wrong': 'Wrong user name or password.',
-        'slow': 'Too many tries. Wait a minute, then try again.',
-        'changed': 'The panel\'s password has changed. Sign in again.',
-    } %}
-    <h1>AmneziaWG Web UI</h1>
-    {% if step == 'choose' %}
-    <h2>Choose a password</h2>
-    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-    {% if pinned %}
-    <p>The password is still changeme, and NGINX_PASSWORD sets it. Give the variable a new value and restart the container.</p>
-    {% else %}
-    <form method="post" action="/signin/password">
-        <input name="user" autocomplete="username" value="{{ user }}" readonly hidden>
-        <label for="password">New password</label>
-        <input id="password" name="password" type="password" autocomplete="new-password" required>
-        <label for="repeat">Repeat it</label>
-        <input id="repeat" name="repeat" type="password" autocomplete="new-password" required>
-        <button>Save and open the panel</button>
-    </form>
-    {% endif %}
-    {% else %}
-    <form method="post" action="/login">
-        {% if note %}<p role="alert">{{ notes[note] }}</p>{% endif %}
-        <label for="user">User name</label>
-        <input id="user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ user or '' }}" required>
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button>Sign in</button>
-    </form>
-    {% endif %}
-    {% if not encrypted %}<p>This connection is not encrypted.</p>{% endif %}
+{%- set box = 'border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]' %}
+{%- set ink = 'text-gray-900 dark:text-[#f1f5f9]' %}
+
+{%- macro bar(width, tint='', height=0) -%}
+<span class="sk {{ tint }}" style="width:{{ width }}px{% if height %};height:{{ height }}px{% endif %}"></span>
+{%- endmacro %}
+
+{%- macro row(name, address) %}
+            <div class="sk-row border-t border-gray-300 dark:border-[#334155]"><span class="flex items-center gap-2">{{ bar(9, 'dot g') }}{{ bar(name, 's') }}</span>{{ bar(address, 'v') }}{{ bar(84) }}{{ bar(96, 's') }}{{ bar(70) }}</div>
+{%- endmacro %}
+
+{%- macro card(name, graph, rows) %}
+        <div class="rounded-xl {{ box }}">
+            <div class="card-head"><span class="card-name">{{ bar(9, 'dot g') }}{{ bar(name, '', 14) }}</span><span class="flex gap-3">{{ bar(74, 'v') }}{{ bar(18) }}{{ bar(18) }}{{ bar(18) }}</span><span class="card-facts">{{ bar(56) }}{{ bar(72) }}{{ bar(92, 'g') }}{{ bar(70) }}</span></div>
+            <div class="card-band"><div class="well card-graph"><svg viewBox="0 0 400 56" preserveAspectRatio="none" class="w-full h-14"><path class="fill-[#2a78d6]/10 dark:fill-[#3987e5]/15" d="{{ graph }}L400 48L0 48Z"/><path class="fill-none stroke-[#2a78d6] dark:stroke-[#3987e5]" stroke-width="1.5" d="{{ graph }}"/></svg></div><div class="well card-side"><span class="card-line">{{ bar(150, 'v') }}{{ bar(90) }}</span><span></span><span class="card-line">{{ bar(110, 'v') }}{{ bar(120) }}</span></div></div>
+            {%- for name, address in rows %}{{ row(name, address) }}{% endfor %}
+        </div>
+{%- endmacro %}
+
+{%- macro note(tone, mark, text) %}
+                <div class="lg-note {{ tone }}" role="alert"><span class="font-bold">{{ mark }}</span><span>{{ text }}</span></div>
+{%- endmacro %}
+
+{%- macro password(id, label, autocomplete) %}
+                <span class="field-box"><label class="label" for="{{ id }}">{{ label }}</label><input id="{{ id }}" name="{{ id }}" type="password" class="field" autocomplete="{{ autocomplete }}" required><button type="button" class="icon-btn lg-script" data-eye="{{ id }}" aria-pressed="false" aria-label="Show the password" title="Show the password"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
+{%- endmacro %}
+
+<body class="bg-[#e9ebef] text-[14px] text-gray-900 dark:bg-[#111827] dark:text-[#e5e7eb] antialiased">
+    <!-- First in the body, and waited for: the theme is set before anything is drawn. -->
+    <script src="{{ url_for('static', filename='js/login.js') }}"></script>
+
+    <!-- The panel's own layout, bars where its data goes. No data is here. -->
+    <div class="lg-back" aria-hidden="true">
+        <div class="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-5">
+        <div><div class="text-[28px] leading-9 font-bold tracking-[-0.02em] {{ ink }}">AmneziaWG Web UI</div><div class="mt-1">{{ bar(130) }}</div></div>
+        <div class="strip rounded-xl {{ box }}">{% for width in (120, 90, 90, 110) %}<div class="strip-cell">{{ bar(56) }}{{ bar(width, 'v' if loop.first else '') }}</div>{% endfor %}</div>
+        {{- card(96, "M0 46L0 37.0L8 42.5L16 38.7L24 38.3L32 41.4L40 40.2L48 39.0L56 41.5L64 41.5L72 40.3L80 41.1L88 40.8L96 41.9L104 38.5L112 39.2L120 41.2L128 41.2L136 11.3L144 15.1L152 13.8L160 16.5L168 15.8L176 11.7L184 14.1L192 16.5L200 15.1L208 14.9L216 14.5L224 16.5L232 16.5L240 13.2L248 13.0L256 16.0L264 13.0L272 11.9L280 12.8L288 13.6L296 12.8L304 16.6L312 14.3L320 15.4L328 16.3L336 11.4L344 12.6L352 14.4L360 14.1L368 13.5L376 12.2L384 16.5L392 11.3L400 13.2", ((70, 170), (88, 180), (52, 165), (66, 175), (150, 182))) }}
+        {{- card(110, "M0 46L0 39.1L8 41.0L16 42.5L24 40.1L32 38.0L40 39.4L48 38.7L56 39.2L64 39.5L72 39.0L80 40.2L88 40.7L96 38.4L104 42.4L112 39.7L120 42.2L128 40.8L136 14.8L144 14.1L152 14.0L160 15.1L168 16.6L176 13.4L184 15.2L192 12.5L200 14.5L208 13.1L216 13.0L224 13.3L232 15.8L240 16.3L248 11.7L256 15.9L264 11.5L272 13.4L280 11.9L288 11.5L296 17.0L304 12.3L312 14.8L320 11.9L328 13.7L336 14.6L344 11.8L352 16.5L360 16.3L368 16.3L376 16.3L384 16.4L392 15.6L400 12.7", ((60, 170), (100, 150), (70, 178))) }}
+        </div>
+    </div>
+    <div class="lg-veil"></div>
+
+    <main class="lg-page">
+        <section class="lg-card {{ box }}">
+            <canvas id="digits" aria-hidden="true"></canvas>
+            <div class="lg-top"><img class="lg-mark" src="{{ url_for('static', filename='logo.png') }}" alt=""><h1 class="lg-title {{ ink }}">AmneziaWG Web UI</h1></div>
+            {%- if step == 'choose' %}
+            <form class="lg-form lg-wide" method="post" action="/signin/password">
+                {%- if error %}{{ note('callout-red', '✗', error) }}
+                {%- elif pinned %}{{ note('callout-amber', '⚠\uFE0E', 'The password is still changeme, set by NGINX_PASSWORD. Give the variable a new value and restart the container.') }}
+                {%- else %}{{ note('callout-amber', '⚠\uFE0E', 'This panel still has its default password. Choose your own: at least 15 characters; a few words are fine.') }}{% endif %}
+                {%- if not pinned %}
+                <input class="lg-unseen" name="user" value="{{ user }}" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
+                {{- password('password', 'New password', 'new-password') }}
+                {{- password('repeat', 'Repeat it', 'new-password') }}
+                <button class="btn btn-primary w-full">Save and open the panel</button>
+                {%- endif %}
+            {%- else %}
+            <form class="lg-form" method="post" action="/login">
+                {%- if note_name == 'wrong' %}{{ note('callout-red', '✗', 'Wrong user name or password.') }}
+                {%- elif note_name == 'slow' %}{{ note('callout-amber', '⚠\uFE0E', 'Too many tries. Wait a minute, then try again.') }}
+                {%- elif note_name == 'changed' %}{{ note('callout-amber', '⚠\uFE0E', "The panel's password has changed. Sign in again.") }}{% endif %}
+                <span class="field-box"><label class="label" for="user">User name</label><input id="user" name="user" class="field" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{ user or '' }}" required></span>
+                {{- password('password', 'Password', 'current-password') }}
+                <button class="btn btn-primary w-full">Sign in</button>
+            {%- endif %}
+                {%- if not encrypted %}
+                <p class="lg-quiet text-gray-600 dark:text-[#98a6ba]">This connection is not encrypted.</p>
+                {%- endif %}
+            </form>
+        </section>
+    </main>
+    <button id="theme" type="button" class="icon-btn lg-script w-9 h-9 rounded-lg border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]" aria-label="Switch theme"></button>
 </body>
 </html>
