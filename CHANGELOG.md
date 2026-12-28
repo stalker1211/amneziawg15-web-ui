@@ -16,8 +16,8 @@ re-import its config.
 ### Signing in
 - **A page, for people.** Password managers fill it, on iPhone and iPad too, and offer a strong password where a
   new one is asked for.
-- **A sign-in lasts 30 days**, or 14 without use, and over restarts and updates. A changed password ends every other
-  one, `NGINX_PASSWORD` included.
+- **A sign-in lasts 30 days**, or 14 without use, and over restarts and updates. A changed password or user name ends
+  every other one for good, `NGINX_PASSWORD` and `NGINX_USER` included.
 - **Who is signed in** is in ⚙ → Access: the browser, its address, since when and last used, with *Sign out* for
   this one and *End* for any other, or all of them at once.
 - A sign-in, a sign-out and an ended sign-in are in Activity, beside the failed ones, and in Telegram with

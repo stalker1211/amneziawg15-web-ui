@@ -257,6 +257,14 @@ class ChangedPasswordTests(SignInCase):
                 thief.set_cookie("awg_ticket", old)
                 self.assertEqual(self.checked(thief), 401)
 
+    def test_a_name_changed_back_brings_no_sign_in_back(self):
+        mine, other = self.signed_in(), self.signed_in()
+        self.assertEqual(self.change(mine, user="dmitry").status_code, 200)
+        # `other` asks nothing meanwhile, and the hash is kept: the old line comes back exactly.
+        self.assertEqual(self.change(mine, user="admin").status_code, 200)
+        self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
+        self.assertIn("has changed", other.get("/login").get_data(as_text=True))  # the page says why
+
     def test_without_a_ticket_none_is_given(self):
         # A script, or a browser that still sends the password.
         response = self.change(self.browser(), password=self.NEW)

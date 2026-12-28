@@ -104,6 +104,29 @@ class TicketTests(unittest.TestCase):
         self.assertTrue(self.again().outdated(token, LINE))
         self.assertFalse(self.tickets.outdated("another", LINE))
 
+    def test_a_new_line_ends_every_other_for_good(self):
+        mine, other = self.issue(OTHER_LINE), self.issue()
+        self.tickets.end_other_lines(OTHER_LINE)
+        self.assertTrue(self.tickets.good(mine, OTHER_LINE))
+        # The old line back (a user name changed and changed back keeps the hash) brings it back
+        # neither now nor after a restart, and the page can still say why.
+        self.assertIsNone(self.tickets.good(other, LINE))
+        self.assertIsNone(self.again().good(other, LINE))
+        self.assertTrue(self.again().outdated(other, OTHER_LINE))
+        # Without a line, as with a file that cannot be read, nothing ends.
+        token = self.issue(OTHER_LINE)
+        for line in (None, ""):
+            self.tickets.end_other_lines(line)
+        self.assertTrue(self.tickets.good(token, OTHER_LINE))
+
+    def test_a_start_ends_the_tickets_of_another_line(self):
+        # app.py, after start.sh changed the line while the panel was down (NGINX_USER, NGINX_PASSWORD).
+        token = self.issue()
+        self.again().end_other_lines(OTHER_LINE)
+        self.assertIsNone(self.again().good(token, LINE))
+        app = Path(__file__).resolve().parent.parent / "web-ui" / "app.py"
+        self.assertIn("signin.tickets.end_other_lines(access.fingerprint())", app.read_text(encoding="utf-8"))
+
     def test_an_unreadable_htpasswd_lets_nobody_in_and_ends_nothing(self):
         token = self.issue()
         for line in (None, ""):

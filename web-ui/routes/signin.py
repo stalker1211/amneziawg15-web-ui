@@ -121,6 +121,12 @@ class SignIn:
         """A stream was let in when it opened and asks no more: each opens again in 3 s, if it may."""
         self.manager.events.close_streams()
 
+    def line_changed(self, line):
+        """The password or the user name changed: the sign-ins of the old line end for good, and the
+        streams let in by them or by the old password. The tab that changed it gets a new ticket."""
+        self.tickets.end_other_lines(line)
+        self.close_streams()
+
     def ended(self, tickets, **detail):
         """After sign-ins were ended by somebody: the event, and their streams."""
         if not tickets:
@@ -215,7 +221,7 @@ def register_signin_routes(app, signin):
             return choose(500, f"It could not be saved: {error.strerror or type(error).__name__}.")
         logger.info("The default password was changed on the sign-in page")
         signin.manager.activity.record("change", "access.change", detail={"user_changed": False})
-        signin.close_streams()
+        signin.line_changed(line)
         return signin.give(redirect("/", 303), line)
 
     @signin_bp.route("/signin/slow")

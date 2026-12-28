@@ -108,7 +108,7 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
             logger.info("The panel's credential was changed in Settings")
             # Whether the name changed, never what to: the user name is half the credential.
             amnezia_manager.activity.record("change", "access.change", detail={"user_changed": access.user() != old_user})
-            signin.close_streams()  # let in by the old password, or by a ticket of its time
+            signin.line_changed(line)
 
         stored = amnezia_manager.config.setdefault("settings", {})
         old_values = dict(settings.values)

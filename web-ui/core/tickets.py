@@ -133,6 +133,20 @@ class Tickets:
         with self._lock:
             return self._end([t for t in self._good_ones(line) if t["id"] != ticket_id])
 
+    def end_other_lines(self, line):
+        """The line of .htpasswd is `line` now: every ticket of another ends for good, as good()
+        ends one shown meanwhile, so an old line that comes back (a user name changed and changed
+        back) brings none back. Each stays until its time is over, so the page can say why
+        (outdated). With no line, as with a file that cannot be read, nothing ends."""
+        if not line:
+            return
+        with self._lock:
+            other = [ticket for ticket in self._tickets.values() if ticket["line"] and ticket["line"] != line]
+            for ticket in other:
+                ticket["line"] = ""
+            if other:
+                self._save(self._clock(), ended=True)
+
     def missed(self, ticket_id):
         """A wrong password typed with this ticket: the ticket, when that was one too many and it
         has ended, else None."""
