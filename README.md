@@ -7,9 +7,9 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-New: [alerts in a Telegram chat](#-telegram), and a [warning](#country-warning) when a client connects from a country you did not pick.
+New: a [sign-in page](#security) that password managers fill, on iPhone and iPad too, and a list of who is signed in. Coming from an older version? Read [what changes](CHANGELOG.md) first.
 
-Current version: **2.14.8**
+Current version: **2.14.9**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -234,7 +234,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.8` and so on pin a release; the version under the page heading shows
+newest build, `:2.14.9` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables
@@ -248,8 +248,8 @@ An invalid value is logged and ignored.
 | `NGINX_USER` / `NGINX_PASSWORD` | `admin` / none | The sign-in, stored hashed in `/etc/amnezia/.htpasswd`; without a password the page asks for one as it is first opened; `changeme` counts as none and opens nothing; see [Security](#security) |
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co, and ipinfo.io when that fails) |
-| `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers, then ipinfo.io. ⚙ → Privacy can test it and shows how it has answered |
-| `IP_CHECK` | `6h` | How often the public IP and each running server's egress are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. Each check asks api.ipify.org, ident.me or icanhazip.com once for the public IP and once per running server (the next one when the first fails), and each server's DNS for whoami.ds.akahelp.net (Akamai), which names the resolver behind it, or for example.com when that gets nothing. A failed check is repeated after 10 minutes. A new public IP goes into the client configs at once |
+| `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape, so addresses stay on your network. When it fails, ipapi.co answers, then ipinfo.io. ⚙ → Privacy can test it |
+| `IP_CHECK` | `6h` | How often the public IP and each running server's egress and DNS are checked: `off`, `15m`, `30m`, `1h`, `6h`, `12h`, `1d`. It asks api.ipify.org, ident.me or icanhazip.com, and each server's DNS for whoami.ds.akahelp.net (Akamai), which names the resolver behind it. A new public IP goes into the client configs at once |
 | `AWG_LOG_LEVEL` | `error` | The VPN daemon's log: `off`, `error`, `debug` |
 | `LOG_LEVEL` | `INFO` | The web panel's log, and which requests nginx logs |
 | `TELEGRAM_TOKEN` | *(none)* | The bot that sends Activity events to a chat, from @BotFather; see [Telegram](#-telegram). Never shown in ⚙, a log or the API |
@@ -362,8 +362,12 @@ connect, or a leaked config);
 {"src": "awg-webui", "level": "info", "seq": 42, "ts": "2026-10-02T19:32:52Z", "kind": "change", "event": "client.params", "server_id": "abc123", "server": "home", "client_id": "cl1", "client": "iphone", "detail": {"changes": [{"field": "MTU", "old": 1420, "new": 1380}]}}
 ```
 
-In Grafana: `{container="..."} | json | src="awg-webui"`. Or have Promtail rewrite each
-event into a plain line with a `level` label:
+In Grafana: `{container="..."} | json | src="awg-webui"`.
+
+<details>
+<summary>Promtail: plain lines with a <code>level</code> label, for the events and the rest of the log</summary>
+
+Each event as a plain line:
 
 ```
 awg-webui client.offline server="home" client="iphone" duration=0h50m down=670.70MiB up=21.06MiB
@@ -424,6 +428,8 @@ stopped successfully`) with a second `match` after the first (the regex has no `
         - output: { source: message }
 ```
 
+</details>
+
 ## 🔧 API Endpoints
 
 Every `/api/*` route needs a sign-in ([Security](#security)); the web UI listens on 127.0.0.1 only, so
@@ -472,7 +478,7 @@ at once (100, then 5 a second from an address).
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
 | POST | `/api/settings/telegram-test` | `{"token", "chat"}`, each the stored one when left out: one message, or with an empty chat the chats that wrote to the bot; saves nothing |
-| POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; saves nothing |
+| POST | `/api/generate` | random parameters for a protocol: `{"protocol", "mtu"}` → `{"transport_params", "client_defaults"}`; with `{"signature_profile", "server_id", "host"}` also I1–I5 in a shape; saves nothing |
 | POST | `/api/validate` | dry-run a form: `{"server": {...}}`, `{"server_id", "protocol", "transport_params", "endpoint_host", "dns"}` or `{"server_id", "client_params", "allowed_ips"}` → `{"errors", "warnings"}` (a transport change also gets the re-import counts) |
 | GET | `/api/system/status` | health, counts, public IP and its last check, the running build |
 | GET | `/api/system/awg-log` | tail the daemon log (`?interface=&lines=`) |
@@ -579,10 +585,11 @@ in, remove it. So is deleting that file and restarting: the page then asks for a
 with **Sign out** for this browser and an **×** for any other, which asks for your password. Each sign-in, sign-out
 and failed sign-in is an Activity event.
 
-**Guessing is slowed**: from one address 5 tries on the page at once and then 10 a minute, and 5 a second for
-requests with a password after the first 100. Where every visitor has the same address to the container, as behind a
-proxy that is not listed under **Trusted proxies**, somebody guessing keeps you from signing in too, though not a browser
-that is signed in. A panel that the internet reaches belongs behind a proxy or a firewall of your own.
+**Guessing is slowed**: from one address (of an IPv6 one, its /64 network) 5 tries on the page at once and then 10 a
+minute, and 5 a second for requests with a password after the first 100. Where every visitor has the same address to
+the container, as behind a proxy that is not listed under **Trusted proxies**, somebody guessing keeps you from signing
+in too, though not a browser that is signed in. A panel that the internet reaches belongs behind a proxy or a firewall
+of your own.
 
 **HTTPS** is the proxy's part. With Caddy:
 

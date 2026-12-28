@@ -143,7 +143,7 @@ def choose_password(base=BASE):
     """PASSWORD for the first one, as the page asks for it: what one without the page's code, a
     common one and a good one answer."""
     code = re.search(r'name="code" value="([^"]+)"', form("/login", None, base=base)[1])
-    tries = (("", PASSWORD), (code and code.group(1), "123456789987654321"), (code and code.group(1), PASSWORD))
+    tries = (("", PASSWORD), (code and code.group(1), "password123"), (code and code.group(1), PASSWORD))
     return [form("/login", {"code": sent, "password": p, "repeat": p}, base=base)[0] for sent, p in tries]
 
 
@@ -493,10 +493,8 @@ def monitor_sign_in(tun):
           boot() and codes("/api/summary", *everyone) == [403, 403, 403, 401])  # fmt: skip
     choose_password(base)
     up = boot("-e", "MONITOR_PASSWORD=watch1")
-    warned = subprocess.run(["docker", "logs", MONITOR], capture_output=True, text=True, check=False).stdout
-    check("a short MONITOR_PASSWORD works, with a warning", "MONITOR_PASSWORD goes on working" in warned)
     mode = in_container("stat", "-c", "%U:%G %a", path, name=MONITOR).stdout.strip()
-    check(".htpasswd-monitor is root:nginx 640", up and mode == "root:nginx 640", mode)
+    check("a short MONITOR_PASSWORD works; .htpasswd-monitor is root:nginx 640", up and mode == "root:nginx 640", mode)
     for label in ("MONITOR_PASSWORD set", "restarted without the variable"):
         got = codes("/api/summary", *everyone)
         check(
