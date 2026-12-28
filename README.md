@@ -9,7 +9,7 @@ Docker container.
 
 New: [alerts in a Telegram chat](#-telegram), and a [warning](#country-warning) when a client connects from a country you did not pick.
 
-Current version: **2.14.7**
+Current version: **2.14.8**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">

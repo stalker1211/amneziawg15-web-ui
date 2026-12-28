@@ -1,9 +1,9 @@
 # CHANGELOG
 
-## Version 2.14.8 (unreleased)
+## Version 2.14.8 (2026-12-27)
 
-A review of the whole backend and of the page's scripts, and the fixes to what it found. No device that connects today has
-to re-import its config.
+A review of the whole backend and of the page's scripts, and the fixes to what it found. No device that connects
+today has to re-import its config.
 
 ### Security
 - **Nobody without the password can forge a line in the log any more.** A request for a missing file under
@@ -65,15 +65,15 @@ to re-import its config.
 
 ### Forms and dialogs
 - **Unsaved changes are not lost by accident.** ×, Escape and a click beside ask first, in every form and in
-  the dialogs of ⚙; Cancel closes at once. A client's *QR code* button waits until its changes are saved or undone: it dropped them and
-  showed the old config.
+  the dialogs of ⚙; Cancel closes at once. A client's *QR code* button waits until its changes are saved
+  or undone: it dropped them and showed the old config.
 - **Switching off a client that is online asks first**, as stopping a server does. An offline one is suspended
   at once.
 - **A question no longer closes the dialog under it**: Cancel at "Remove the bot?" dropped what was typed there.
 - In the dialogs of ⚙ a Save that was refused, or a check without an answer, leaves the button on, as in the
   other forms.
-- Notices of a failure start the same way, "Could not …"; for a start, a stop, a delete, a suspend and new keys they name
-  the server or client.
+- Notices of a failure start the same way, "Could not …"; for a start, a stop, a delete, a suspend
+  and new keys they name the server or client.
 - *AWG Logs* stays where you read; at the end of the log it goes on.
 - The password dialog is not armed for a moment by the check of what was typed before.
 - With the keyboard: Tab stays in an open dialog, and the focus comes back to the button that opened it.
