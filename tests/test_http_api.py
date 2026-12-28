@@ -1037,7 +1037,8 @@ class ServerRouteTests(_RealSystemApp):
         server = self.manager.get_server(self.server["id"])
         with self.assertLogs("services.amnezia_manager", "ERROR"):
             answer = self.client.post(
-                self._url("transport-params"), json={**server["transport_params"], "protocol": server["protocol"], "S1": 77}
+                self._url("transport-params"),
+                json={**server["transport_params"], "protocol": server["protocol"], "S1": 77, "S2": 40},
             ).get_json()
             created = self.client.post("/api/servers", json={"name": "n", "subnet": "10.99.0.0/24", "port": 51999}).get_json()
         self.assertEqual((answer["was_running"], answer["restarted"]), (True, False))
