@@ -47,7 +47,7 @@ def install_stop_handler(on_stop):
 def run_web_ui(app, *, web_ui_port, nginx_port, public_ip):
     """Log the startup summary and run the web UI server.
 
-    Loopback only: nginx's Basic Auth is the only gate, so nothing may reach Flask
+    Loopback only: nginx is the only gate, so nothing may reach Flask
     around it (on a macvlan network the container's own address is on the LAN).
     Werkzeug's threaded server, the one Flask-SocketIO ran until 2.5: every request is
     a thread, each open event stream (GET /api/events) included. The full

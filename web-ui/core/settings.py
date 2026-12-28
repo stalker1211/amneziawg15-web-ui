@@ -13,7 +13,7 @@ logged and ignored. Deployment-only variables (NGINX_PORT, AWG_LOG_FILE) are not
 settings and stay in app.py; retired ones are listed in RETIRED, and their stored
 values are dropped at boot.
 
-The Basic Auth credential is not stored here but in /etc/amnezia/.htpasswd, which
+The panel's password is not stored here but in /etc/amnezia/.htpasswd, which
 nginx reads directly (see Access).
 """
 
@@ -178,9 +178,9 @@ NOT_LOGGED = frozenset({"geoip_provider"})
 # Variables that no longer do anything. A container that still sets one is told so at
 # boot (app.py) instead of being left to wonder why it has no effect.
 RETIRED = {
-    "API_TOKEN": "removed in 2.4; nginx Basic Auth is the only credential",
+    "API_TOKEN": "removed in 2.4; a script sends the user name and the password (Basic Auth)",
     "AUTO_START_SERVERS": "removed in 2.5; each server comes back as it was last left",
-    "ALLOWED_ORIGINS": "removed in 2.5 with Socket.IO; live updates are an ordinary request behind Basic Auth",
+    "ALLOWED_ORIGINS": "removed in 2.5 with Socket.IO; live updates are an ordinary request behind the sign-in",
     **dict.fromkeys(
         ("DEFAULT_MTU", "DEFAULT_SUBNET", "DEFAULT_PORT", "DEFAULT_DNS", "ENABLE_NAT", "BLOCK_LAN_CIDRS"),
         "removed in 2.5 with the new-server defaults; the New server form starts from your newest server",
@@ -300,7 +300,8 @@ class WrongPassword(ValueError):
 
 
 class Access:
-    """The Basic Auth credential: /etc/amnezia/.htpasswd, which nginx reads directly.
+    """The panel's password: /etc/amnezia/.htpasswd, which nginx reads for a script's request
+    and routes/signin.py for the page.
 
     scripts/start.sh writes it at boot: from NGINX_PASSWORD when set (and NGINX_USER
     renames it), else it keeps the stored one, else admin/changeme, which opens nothing but the

@@ -29,8 +29,8 @@ docker run -d --name amnezia-web-ui \
   stalker1211/amneziawg15-web-ui:latest
 ```
 
-Open `http://<host>:8080` (`admin` / `changeme`), change the password (**⚙ → Access →
-Change password**), add a server. The first server gets port 51820; publish a UDP port for each further
+Open `http://<host>:8080`, sign in as `admin` / `changeme`, choose a password of your own (the panel does
+nothing else until then), add a server. The first server gets port 51820; publish a UDP port for each further
 one. Compose and variables: [Docker Deployment](#-docker-deployment).
 
 ## ✨ Features
@@ -50,6 +50,7 @@ one. Compose and variables: [Docker Deployment](#-docker-deployment).
 - Activity log, also in `docker logs`
 - Alerts to a Telegram chat, or every change and session too
 - Docker health check on drift
+- A sign-in page that password managers fill, a list of who is signed in, and a way to sign any of them out
 - A read-only sign-in for dashboards: one JSON summary, no keys
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
 - Panel settings (sign-in, log levels, GeoIP and its provider, IP checks) in **⚙**; any can be pinned by a variable
@@ -245,7 +246,7 @@ An invalid value is logged and ignored.
 
 | Variable | Default | Setting |
 |----------|---------|---------|
-| `NGINX_USER` / `NGINX_PASSWORD` | `admin` / `changeme` | The Basic Auth sign-in, stored hashed in `/etc/amnezia/.htpasswd`; see [Security](#security) |
+| `NGINX_USER` / `NGINX_PASSWORD` | `admin` / `changeme` | The sign-in, stored hashed in `/etc/amnezia/.htpasswd`; `changeme` opens only the choice of another password; see [Security](#security) |
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co, and ipinfo.io when that fails) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers, then ipinfo.io. ⚙ → Privacy can test it and shows how it has answered |
@@ -332,9 +333,13 @@ are logged follows the Web UI level:
 errors follow in its format, and stay in `/var/log/nginx/error.log` too.
 
 ```
-2026-10-05T18:04:21+00:00 debug 200 POST /api/servers/a1b2c3/stop 192.168.1.50 user=admin bytes=21
+2026-10-05T18:04:21+00:00 debug 200 POST /api/servers/a1b2c3/stop 192.168.1.50 bytes=21
+2026-10-05T18:04:21+00:00 debug 200 GET /api/servers 192.168.1.60 user=admin bytes=5120
 2026/10/05 18:04:21 [error] 41#41: *11 user "admin": password mismatch, client: 192.168.1.50, ...
 ```
+
+`user=` is there when the request came with a password, as a script's does, and not for somebody signed in on
+the page.
 
 **Behind a reverse proxy**, every request comes from the proxy's address. List it in
 **⚙ → Access → Trusted proxies** (`TRUSTED_PROXIES`) and nginx takes the client from
@@ -421,11 +426,15 @@ stopped successfully`) with a second `match` after the first (the regex has no `
 
 ## 🔧 API Endpoints
 
-Every `/api/*` route is behind nginx Basic Auth ([Security](#security)); the web UI
-listens on 127.0.0.1 only, so nothing reaches it around nginx. Scripts use the same
-credential (`curl -u`), but for `/api/summary`, which takes only the monitor sign-in. **Mutating requests must send `Content-Type:
-application/json`** (`415` otherwise): this stops another site's page from driving the
-API with your cached credential.
+Every `/api/*` route needs a sign-in ([Security](#security)); the web UI listens on 127.0.0.1 only, so
+nothing reaches it around nginx. Scripts send the user name and the password with each request (HTTP Basic
+Auth): `curl -u` does. A refusal does not ask for them, so a tool that waits to be asked has to be told to
+send them (`wget --auth-no-challenge`). `/api/summary` takes only the monitor sign-in. **Mutating requests
+must send `Content-Type: application/json`** (`415` otherwise): this stops another site's page from driving
+the API as you.
+
+`401` is no sign-in or a wrong one, `403` a panel still on `changeme`, `429` too many requests with a password
+at once (100, then 5 a second from an address).
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -455,6 +464,9 @@ API with your cached credential.
 | POST | `/api/servers/<id>/clients/<cid>/new-keys` | a new key pair and preshared key, everything else kept; `"applied": false` when the running server did not take them (the old config still works) |
 | POST | `/api/servers/<id>/clients/<cid>/country-warning` | `{"on": true, "countries": ["DE", "NL"]}` (ISO 3166-1 codes; a part left out stays): an Activity warning when the client connects from another country; its config does not change |
 | POST | `/api/servers/<id>/clients/<cid>/issued` | record that the current config was handed to the device (clears `config_outdated`) |
+| POST | `/api/logout` | signs this browser out |
+| GET | `/api/signins` | who is signed in on the page: browser, address, since when, last used |
+| POST | `/api/signins/end` | `{"password", "id"}` ends one of them, `{"password", "others": true}` all but the one that asks |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
 | POST | `/api/settings` | `{"settings": {...}, "access": {"current_password", "user", "password"}, "monitor": {...}}`; `monitor` goes alone: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off; nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
@@ -476,12 +488,13 @@ curl -u admin:pass -H 'Content-Type: application/json' \
 
 ## 🏗️ Architecture
 
-One container, three kinds of process under supervisord: **nginx** (Basic Auth,
+One container, three kinds of process under supervisord: **nginx** (lets in who has signed in,
 reverse proxy), the **Flask web UI** (127.0.0.1:5000), and one **`amneziawg-go`**
 daemon per server. State lives in `/etc/amnezia/web_config.json`; the WireGuard
 `.conf` files under `/etc/amnezia/amneziawg/` are generated from it, never parsed back.
 Beside it `web_activity.jsonl` keeps the Activity events, a line each, and `web_state.json` the
-traffic history and each client's Last seen, written when the container stops.
+traffic history and each client's Last seen, written when the container stops. `web_tickets.json` holds who is
+signed in.
 
 ```
 web-ui/
@@ -521,7 +534,9 @@ put `/etc/amnezia` back and restart the container: the servers that were running
 back up. The backup holds the settings, the Telegram bot's token among them, and the hashed
 sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP addresses, and the first the
 user names typed at failed sign-ins, where a password lands now and then; without them the panel
-starts with an empty Activity and empty graphs.
+starts with an empty Activity and empty graphs. `web_tickets.json` signs nobody in by itself (it holds
+hashes), but an older copy of it brings back sign-ins that you ended since: change the password after
+restoring one.
 
 ### It does not connect
 
@@ -545,20 +560,43 @@ address while **Block private LAN ranges** is on.
 
 # Security
 
-The panel is exposed on its port behind HTTP Basic Auth.
+People sign in on a page; scripts send the password with each request. There is one user and no accounts.
 
 > [!IMPORTANT]
-> Basic Auth alone can be brute-forced. Protect the port with a firewall or a reverse
-> proxy of your own.
+> Over plain `http://` the password and the sign-in's cookie can be read on the way, and the page says so. Use
+> it on a network you trust, and put a reverse proxy with HTTPS in front for any other.
 
-A new volume signs in with `admin` / `changeme`, and the panel shows a **Default
-password** warning at the top until it is changed with **Change password** (there or in
-**⚙ → Access**; the current password is required). It is stored hashed (SHA-512 crypt) in `/etc/amnezia/.htpasswd` and survives
-image updates; other browsers are asked for the new one. `NGINX_PASSWORD` pins it
-instead (its fields turn read-only), which also works as a recovery: set it, restart,
-sign in, remove it.
+A new volume signs in with `admin` / `changeme`, and then asks for another password and does nothing else until
+it has one. A new password has 15 characters or more (a few words are fine) and is none of the common ones, nor
+made of words like `admin` or `amnezia`; one that was set before goes on working. Change it in **⚙ → Access →
+Change password**: that signs every other browser out. It is stored hashed (SHA-512 crypt) in
+`/etc/amnezia/.htpasswd` and survives image updates. `NGINX_PASSWORD` pins it instead (its fields turn read-only),
+which is also the way back in: set it, restart, sign in, remove it.
 
-**A dashboard does not need that sign-in**, which creates clients and downloads their
+**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** lists the browsers
+signed in, with **Sign out** for this one and **End** for any other, or all of them at once; ending asks for your
+password. Each sign-in, sign-out and failed sign-in is an Activity event.
+
+**Guessing is slowed**: from one address 5 tries on the page at once and then 10 a minute, and 5 a second for
+requests with a password after the first 100. Nothing is ever locked, or a stranger could lock you out. In Docker's
+bridge mode everybody has the same address to the container, so somebody guessing there slows your own sign-in too,
+though not a browser that is signed in: behind a proxy, list it under **Trusted proxies**.
+
+**HTTPS** is the proxy's part. With Caddy:
+
+```
+awg.example.com {
+    # Tells browsers to use https for this name only. Leave it out while you also open
+    # http://awg.example.com:8080.
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    reverse_proxy 192.168.1.10:8080
+}
+```
+
+Caddy says by itself that the visitor came over https (`X-Forwarded-Proto`), which marks the cookie as secure;
+another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**.
+
+**A dashboard does not need that password**, which creates clients and downloads their
 configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
 it on asks for its password, which must differ from yours, and for yours, to confirm;
 user `monitor` then reads `GET /api/summary` and gets `401` on everything else.

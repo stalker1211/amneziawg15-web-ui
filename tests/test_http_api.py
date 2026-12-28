@@ -114,7 +114,7 @@ class CreateServerValidationTests(unittest.TestCase):
 
 
 class NoAppLayerCredentialTests(unittest.TestCase):
-    """nginx's Basic Auth is the only gate (API_TOKEN went in 2.4), which holds only
+    """nginx is the only gate (API_TOKEN went in 2.4), which holds only
     because Flask cannot be reached around nginx."""
 
     def test_api_answers_without_any_credential_header(self):

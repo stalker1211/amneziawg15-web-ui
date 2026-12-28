@@ -1,5 +1,41 @@
 # CHANGELOG
 
+## Version 2.14.9 (not released yet)
+
+A sign-in page in place of the browser's own prompt, which iPhone and iPad could not fill. No device has to
+re-import its config.
+
+### Before you update
+- **A panel still on `changeme` opens nothing until you choose another password.** Sign in on the page and it asks for
+  one; until then the API answers `403`. The VPN runs on. If `NGINX_PASSWORD` sets `changeme`, give the variable a new
+  value.
+- **Scripts go on working** when they send the password themselves (`curl -u`). A tool that waits to be asked for it
+  has to be told to send it: `wget --auth-no-challenge`.
+- A browser that is signed in the old way stays in until it is closed, *Sign out* or not.
+
+### Signing in
+- **A page, for people.** Password managers fill it, on iPhone and iPad too, and offer a strong password where a
+  new one is asked for.
+- **A sign-in lasts 30 days**, or 14 without use, and over restarts and updates. A changed password ends every other
+  one, `NGINX_PASSWORD` included.
+- **Who is signed in** is in ⚙ → Access: the browser, its address, since when and last used, with *Sign out* for
+  this one and *End* for any other, or all of them at once.
+- A sign-in, a sign-out and an ended sign-in are in Activity, beside the failed ones, and in Telegram with
+  *Everything*.
+
+### Security
+- **Guessing a password is slowed**, on the page and in the API: 5 tries at once and 10 a minute from an address,
+  100 and 5 a second for scripts. Nothing is ever locked. Ten wrong passwords typed into the panel's own dialogs
+  sign that browser out.
+- **New passwords have 15 characters or more**, are none of the common ones, and are not made of words like `admin` or
+  `amnezia`. The monitor's too. One set before goes on working; a weak one in a variable is named in the log.
+- Over https the cookie is marked for https alone. Over http the page says that the connection is not encrypted.
+- Two headers are tighter: `Cross-Origin-Opener-Policy`, and `base-uri 'none'` and `form-action` in the
+  Content-Security-Policy.
+
+### Logs
+- nginx's request lines have `user=` only for a request with a password.
+
 ## Version 2.14.8 (2026-12-27)
 
 A review of the whole backend and of the page's scripts, and the fixes to what it found. No device that connects
