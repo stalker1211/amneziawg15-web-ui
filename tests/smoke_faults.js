@@ -424,6 +424,48 @@ const scenarios = {
         });
         return [out.asks && out.kept, out];
     },
+    'switching off a client that is online asks first, an offline one is suspended at once': async (page) => {
+        const out = await page.evaluate(async () => {
+            const server = running();
+            const [client] = server.clients;
+            const as = (active, suspended = false) => { client.suspended = suspended; server.traffic = { ...server.traffic, [client.id]: { ...server.traffic[client.id], active } }; };
+            const box = () => el('d-state');
+            const asks = () => !el('askRoot').hidden && el('ask').textContent.includes(`Suspend ${client.name}?`);
+            const sent = () => asked.filter((a) => a.endsWith('/suspend')).length;
+            rule('/suspend', { method: 'POST', status: 200, times: 9, body: { suspended: true, client: { name: client.name } } });
+            const flip = async () => { asked = []; box().click(); await wait(80); };
+            const res = {};
+            amneziaApp.loadServers = async () => {}; // the state stays as this test sets it
+            amneziaApp.updateServerTraffic = () => {};
+            as(true);
+            amneziaApp.showClientParamsModal(server.id, client.id);
+            await wait(300);
+            await flip();
+            res.asks = asks() && box().checked && sent() === 0;
+            document.querySelector('#ask .btn[data-close]').click();
+            await wait(80);
+            res.cancelled = box().checked && sent() === 0;
+            await flip();
+            document.querySelector('#ask [data-confirm]').click();
+            await wait(200);
+            res.suspended = sent() === 1;
+            as(true);
+            await flip();
+            as(true, true); // suspended in another tab meanwhile: a flip would switch it on
+            document.querySelector('#ask [data-confirm]').click();
+            await wait(200);
+            res.elsewhere = sent() === 0 && !box().checked;
+            await flip(); // on again: nothing to ask
+            res.onAtOnce = !asks() && sent() === 1;
+            await wait(200);
+            as(false);
+            amneziaApp.syncDrawerState();
+            await flip();
+            res.offlineAtOnce = !asks() && sent() === 1;
+            return res;
+        });
+        return [Object.values(out).every(Boolean), out];
+    },
     'the dialogs with a form: no answer to the check, or a refused Save, leaves the button on': async (page) => {
         const out = await page.evaluate(async () => {
             await amneziaApp.openSettings();

@@ -67,6 +67,8 @@ to re-import its config.
 - **Unsaved changes are not lost by accident.** ×, Escape and a click beside ask first, in every form and in
   the dialogs of ⚙; Cancel closes at once. A client's *QR code* button waits until its changes are saved or undone: it dropped them and
   showed the old config.
+- **Switching off a client that is online asks first**, as stopping a server does. An offline one is suspended
+  at once.
 - **A question no longer closes the dialog under it**: Cancel at "Remove the bot?" dropped what was typed there.
 - In the dialogs of ⚙ a Save that was refused, or a check without an answer, leaves the button on, as in the
   other forms.

@@ -1369,11 +1369,27 @@ class AmneziaApp {
         return data;
     }
 
-    // The Enabled switch of a client's drawer. The route flips the state it finds.
+    // The Enabled switch of a client's drawer. Suspending one that is online asks first, as a
+    // server's stop does. The route flips the state it finds, so one that was suspended
+    // elsewhere while the question was open is left alone.
     async toggleClientSuspend(serverId, clientId) {
         if (this.stateStillAsked(clientId)) return;
-        const client = this.findClient(serverId, clientId);
+        const server = (this.lastServers || []).find((s) => s.id === serverId);
+        let client = this.findClient(serverId, clientId);
+        if (server && client && window.ServerUi.isOnline(server, client, (server.traffic || {})[clientId], (t) => this.isClientActiveFromTraffic(t))) {
+            this.syncDrawerState();
+            const ok = await window.Ui.confirm({
+                title: `Suspend ${this.escapeHtml(client.name)}?`,
+                body: 'It is online now. It loses the VPN until you switch it on again; its config stays valid.',
+                confirmLabel: 'Suspend client',
+                danger: false,
+            });
+            if (!ok) return;
+            client = this.findClient(serverId, clientId);
+            if (!client || client.suspended) { this.syncDrawerState(); return; }
+        }
         this.stateAsked.set(clientId, !!client?.suspended);
+        this.syncDrawerState();
         try {
             const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/suspend`, {});
             const name = data?.client?.name || 'Client';
