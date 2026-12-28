@@ -29,6 +29,8 @@ re-import its config.
   sign that browser out.
 - **New passwords are checked**: 8 characters or more, as before, none of 80,000 common ones, and more than words like
   `admin` or `amnezia`. The monitor's too. One set before goes on working; a weak one in a variable is named in the log.
+- **Ending a sign-in, or changing the password, also stops a request already on its way**: it is refused when it
+  arrives.
 - Over https the cookie is marked for https alone. Over http the page says that the connection is not encrypted.
 - Two headers are tighter: `Cross-Origin-Opener-Policy`, and `base-uri 'none'` and `form-action` in the
   Content-Security-Policy.

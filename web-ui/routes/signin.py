@@ -11,8 +11,9 @@ GET  /api/signins          who is signed in: {signins: [{id, browser, address, i
 POST /api/signins/end      {password, id} ends one, {password, others: true} all but this one
 
 nginx is the gate (config/nginx.conf): it lets a request in with a good ticket or, for scripts,
-with the password. /login alone is open, so nothing here may tell a stranger more than whether the
-name and the password were right together: no version, no address, no server's name.
+with the password, and Flask asks again as the request reaches it (install_recheck). /login alone
+is open, so nothing here may tell a stranger more than whether the name and the password were
+right together: no version, no address, no server's name.
 
 No check of Origin on POST /login: the panel's Referrer-Policy makes the browser send "null". It
 needs none, since a sign-in from another site needs the password; what a ticket lets one do is
@@ -264,3 +265,46 @@ def register_signin_routes(app, signin):
 
     app.register_blueprint(signin_bp)
     return instead_of_the_panel
+
+
+# What nginx lets in without a ticket or the password (config/nginx.conf), so Flask asks nothing
+# either: the sign-in page and its two internal locations, the loopback-only health check, the
+# static files, and the summary, which has a password of its own and nothing that signs in.
+OPEN = frozenset(
+    {
+        "signin_routes.show",
+        "signin_routes.sign_in",
+        "signin_routes.check",
+        "signin_routes.slow",
+        "system_routes.get_container_uptime",
+        "server_routes.get_summary",
+        "static",
+    }
+)
+
+
+def install_recheck(app, signin):
+    """Ask again, as a request reaches Flask, what nginx asked as it arrived: whether its ticket,
+    or else its password, is still good. app.py alone: the tests and tests/demo_server.py have no
+    nginx in front.
+
+    nginx asks once, with the headers, and hands the request on only once its body is in (it
+    buffers it), and a body may come a byte at a time for as long as nginx waits between two reads.
+    Without this, a request sent before a sign-out, an ended sign-in or a changed password ran
+    after it: one kept waiting 80 s created a client and got its private key."""
+
+    @app.before_request
+    def still_signed_in():
+        if request.endpoint in OPEN:
+            return None
+        if signin.tokens():  # a ticket was sent, so nginx looked at nothing else
+            good = signin.ticket() is not None
+        else:
+            sent = request.authorization
+            good = bool(sent and sent.type == "basic" and signin.access.signs_in(sent.username or "", sent.password or ""))
+        if good:
+            return None
+        logger.info("A request to %s was refused: its sign-in ended after nginx let it in", request.endpoint or "no route")
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Sign in first"}), 401
+        return redirect("/login", 303)

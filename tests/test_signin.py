@@ -3,6 +3,7 @@ out, and the list of sign-ins. The gate itself, nginx's side, is tried on a cont
 (tests/gate_check.py); tests/test_guards.py pins its text.
 """
 
+import base64
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from unittest import mock
 
 from core.settings import Access, Settings
 from core.tickets import END
-from routes.signin import browser_name
+from routes.signin import OPEN, browser_name
 
 from tests.support import build_app, build_manager
 
@@ -49,11 +50,13 @@ class BrowserNameTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class SignInCase(unittest.TestCase):
+    RECHECK = False  # Flask asks for a ticket or the password itself, as behind nginx (install_recheck)
+
     def setUp(self):
         manager = build_manager(settings=Settings({}))
         self.access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
         self.write(PASSWORD)
-        self.app, self.manager = build_app(manager=manager, access=self.access)
+        self.app, self.manager = build_app(manager=manager, access=self.access, recheck=self.RECHECK)
         self.file = Path(manager.config_dir, "web_tickets.json")
 
     def write(self, password, user="admin"):
@@ -457,6 +460,76 @@ class SignInsTests(SignInCase):
         text = self.file.read_text(encoding="utf-8") + json.dumps(self.events())
         for secret in (PASSWORD, "wrong-Passw0rd", "$6$"):
             self.assertNotIn(secret, text)
+
+
+class RecheckTests(SignInCase):
+    """Flask asks again what nginx asked (install_recheck). nginx asks as the headers arrive and
+    hands a request on once its body is in, which may be long after: each request here is one that
+    nginx let in, its sign-in ended since."""
+
+    RECHECK = True
+    NEW = "another-harbor-friday"
+
+    def with_password(self, password=PASSWORD, user="admin"):
+        return self.browser(authorization="Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
+
+    def refused(self, client):
+        """Every kind of request, refused: nothing done, no stream, a page sent to sign in."""
+        server = self.manager.config["servers"][0]
+        response = client.post(f"/api/servers/{server['id']}/clients", json={"name": "late"})
+        self.assertEqual((response.status_code, response.get_json()), (401, {"error": "Sign in first"}))
+        self.assertEqual(server["clients"], [])
+        self.assertEqual(client.get("/api/events").status_code, 401)
+        response = client.get("/")
+        self.assertEqual((response.status_code, response.headers["Location"]), (303, "/login"))
+
+    def test_a_good_ticket_or_the_password_goes_through(self):
+        self.assertEqual(self.signed_in().get("/api/servers").status_code, 200)
+        self.assertEqual(self.with_password().get("/api/servers").status_code, 200)
+
+    def test_a_request_whose_sign_in_ended_on_its_way_is_refused(self):
+        def signed_out(client):
+            client.post("/api/logout", json={})
+
+        def ended_from_another_browser(_client):
+            self.signed_in().post("/api/signins/end", json={"password": PASSWORD, "others": True})
+
+        def password_changed(_client):
+            self.signed_in().post("/api/settings", json={"access": {"current_password": PASSWORD, "password": self.NEW}})
+
+        self.manager.create_wireguard_server({"name": "Office", "auto_start": False})
+        for end in (signed_out, ended_from_another_browser, password_changed):
+            with self.subTest(end.__name__):
+                self.write(PASSWORD)
+                client = self.signed_in()
+                token = client.get_cookie("awg_ticket").value
+                end(client)
+                late = self.browser()
+                late.set_cookie("awg_ticket", token)
+                self.refused(late)
+
+    def test_a_password_changed_on_its_way_is_refused(self):
+        self.manager.create_wireguard_server({"name": "Office", "auto_start": False})
+        self.signed_in().post("/api/settings", json={"access": {"current_password": PASSWORD, "password": self.NEW}})
+        self.refused(self.with_password())
+        self.assertEqual(self.with_password(self.NEW).get("/api/servers").status_code, 200)
+        # As the page has it, not as nginx's crypt, which stops at a NUL; and the name exactly.
+        self.assertEqual(self.with_password(self.NEW + "\0more").get("/api/servers").status_code, 401)
+        self.assertEqual(self.with_password(self.NEW, user="Admin").get("/api/servers").status_code, 401)
+
+    def test_a_ticket_sent_is_all_that_counts(self):
+        client = self.with_password()
+        client.set_cookie("awg_ticket", "A" * 43)
+        self.assertEqual(client.get("/api/servers").status_code, 401)
+
+    def test_what_nginx_leaves_open_stays_open(self):
+        self.assertLessEqual(OPEN, {rule.endpoint for rule in self.app.url_map.iter_rules()})
+        stranger = self.browser()
+        self.assertEqual(stranger.get("/login").status_code, 200)
+        self.assertEqual(stranger.get("/signin/check").status_code, 401)  # its own answer, not a 303
+        self.assertEqual(stranger.get("/signin/slow").status_code, 200)
+        self.assertEqual(stranger.get("/api/summary").status_code, 200)  # the monitor's, asked by nginx
+        self.assertEqual(self.sign_in(stranger).status_code, 303)
 
 
 if __name__ == "__main__":

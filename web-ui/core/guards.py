@@ -12,7 +12,8 @@ def install_guards(app, access=None):
     """Set up the before_request guards.
 
     None of them asks who is there: Flask listens on 127.0.0.1 only, so every request, the
-    event stream included, has already passed nginx's gate (DEVELOPMENT.md §6).
+    event stream included, has already passed nginx's gate, and app.py has the sign-in ask
+    again (routes/signin.py install_recheck; DEVELOPMENT.md §6).
     """
 
     @app.before_request

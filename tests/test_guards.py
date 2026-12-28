@@ -1,10 +1,11 @@
 """Tests for the auth model: nginx is the only gate, on every proxied path.
 
-Flask listens on 127.0.0.1 only (pinned in test_http_api), so it trusts that anything reaching it
-passed nginx, which lets a request in with a ticket (routes/signin.py) or the password. Both sides
-are checked here: nginx's text asks for one or the other on every location that proxies to Flask,
-but for the sign-in page and the localhost-only /status, and Flask sets no cookie but the ticket.
-What nginx makes of that text is tried on a container, by tests/gate_check.py.
+Flask listens on 127.0.0.1 only (pinned in test_http_api), so anything reaching it passed nginx,
+which lets a request in with a ticket (routes/signin.py) or the password, and Flask asks again as
+the request reaches it (install_recheck, tried in test_signin). Both sides are checked here:
+nginx's text asks for one or the other on every location that proxies to Flask, but for the
+sign-in page and the localhost-only /status, and Flask sets no cookie but the ticket. What nginx
+makes of that text is tried on a container, by tests/gate_check.py.
 """
 
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 from tests.support import build_app
 
 NGINX_CONF = Path(__file__).resolve().parent.parent / "config" / "nginx.conf"
+APP_PY = Path(__file__).resolve().parent.parent / "web-ui" / "app.py"
 
 
 class NoSessionTests(unittest.TestCase):
@@ -115,6 +117,13 @@ class NginxAuthConfigTests(unittest.TestCase):
 
     def test_a_redirect_names_no_host(self):
         self.assertIn("absolute_redirect off;", _nginx_text())
+
+    def test_flask_asks_again_once_the_body_is_in(self):
+        # nginx asks as the headers arrive and hands a request on once its body is in, which may
+        # be long after; Flask then asks again (routes/signin.py). A body handed on as it came
+        # would reach that question before it was all there.
+        self.assertIn("install_recheck(app, signin)", APP_PY.read_text(encoding="utf-8"))
+        self.assertNotRegex(_nginx_text(), r"proxy_request_buffering\s+off")
 
     def test_the_monitor_sign_in_opens_the_summary_and_nothing_else(self):
         # Its own file on its own exact location; the main sign-in everywhere else.

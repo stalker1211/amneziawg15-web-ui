@@ -3,9 +3,9 @@
 
 Every route of the app, read from its URL map so that a new one is covered, is asked for without
 anything, with a wrong password, and with a ticket that is forged, signed out, 14 days unused, 30
-days old or an old password's: each is refused. A good ticket and the password get through. Then
-the limits on guessing, what a restart keeps, and where a token must never be: a log, an event, a
-file.
+days old or an old password's: each is refused. A good ticket and the password get through, and
+a request whose body comes after its sign-out does not. Then the limits on guessing, what a
+restart keeps, and where a token must never be: a log, an event, a file.
 
 It signs in, writes tickets of other ages into web_tickets.json and restarts the container, so give
 it a throwaway one, with a password that is not `changeme`:
@@ -23,6 +23,7 @@ import hashlib
 import http.client
 import json
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,29 @@ class Panel:
                 pass
             time.sleep(0.2)
         raise SystemExit("the container did not come back")
+
+
+def held(host, method, path, ticket, body):
+    """A request whose headers go now and its body when the returned function is called, which
+    gives the answer's status. nginx asks about the ticket with the headers, and hands the request
+    on with the body; only the status line is read, so a stream that opens does not hang it."""
+    name, _, port = host.partition(":")
+    sock = socket.create_connection((name, int(port or 80)), timeout=15)
+    head = (
+        f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nCookie: awg_ticket={ticket}\r\n"
+        f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+    )
+    sock.sendall(head.encode() + body[:1])
+
+    def finish():
+        sock.sendall(body[1:])
+        data = b""
+        while b"\r\n" not in data and (chunk := sock.recv(4096)):
+            data += chunk
+        sock.close()
+        return int(data.split(b" ", 2)[1])
+
+    return finish
 
 
 def refused(path, answer):
@@ -235,6 +259,15 @@ def main():
         (plain, secure) == ("awg_ticket", "__Host-awg_ticket"),
         (plain, secure),
     )
+
+    # A request let in before its sign-out, its body sent after: Flask asks again as it arrives.
+    _, _, late = panel.sign_in()
+    asked = held(panel.host, "POST", "/api/validate", late, b'{"server": {"name": "x"}}')
+    streamed = held(panel.host, "GET", "/api/events", late, b"{}")
+    argv = ["curl", "-s", "-b", f"awg_ticket={late}", "-H", "Content-Type: application/json", "-d", "{}"]
+    subprocess.run([*argv, f"http://{panel.host}/api/logout"], capture_output=True, check=True)
+    statuses = asked(), streamed()
+    check("a request sent before a sign-out, its body after, is refused, a stream too", statuses == (401, 401), statuses)
 
     # Guessing. Each limit is per address, and a ticket from the same one gets in meanwhile.
     def looked_at(path, **credentials):

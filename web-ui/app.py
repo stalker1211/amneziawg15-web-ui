@@ -14,7 +14,7 @@ from core.settings import Access, Settings, retired_variables
 from core.tickets import Tickets
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
-from routes.signin import SignIn, register_signin_routes
+from routes.signin import SignIn, install_recheck, register_signin_routes
 from routes.system import register_system_routes, render_page
 from services.amnezia_manager import AmneziaManager
 
@@ -109,6 +109,8 @@ register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_po
 register_server_routes(app, amnezia_manager, to_bool=to_bool)
 signin = SignIn(access, Tickets(TICKETS_FILE), amnezia_manager)
 instead_of_the_panel = register_signin_routes(app, signin)
+# nginx asked as the request arrived; this asks again as it reaches Flask, its body in.
+install_recheck(app, signin)
 register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 
 

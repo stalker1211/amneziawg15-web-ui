@@ -283,12 +283,14 @@ def build_manager(**overrides):
     return manager
 
 
-def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
+def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None, recheck=False):
     """The Flask app wired as app.py does it -- real guards and routes -- around a stubbed manager.
 
     app.py itself is not imported: it builds everything at import time against
     /etc/amnezia and a real AmneziaManager. The sign-in's routes are registered when `access`
     is given, the settings' when the manager has settings too (build_manager(settings=...)).
+    With `recheck` Flask asks for a ticket or the password itself, as app.py has it behind nginx;
+    without, a request is in as if nginx had let it in.
     """
     from core.guards import install_guards
     from core.helpers import to_bool
@@ -296,7 +298,7 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
     from flask import Flask
     from routes.servers import register_server_routes
     from routes.settings import register_settings_routes
-    from routes.signin import SignIn, register_signin_routes
+    from routes.signin import SignIn, install_recheck, register_signin_routes
     from routes.system import register_system_routes
 
     manager = manager or build_manager()
@@ -312,6 +314,8 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
     if access is not None:
         signin = SignIn(access, Tickets(os.path.join(manager.config_dir, "web_tickets.json")), manager)
         app.instead_of_the_panel = register_signin_routes(app, signin)  # app.py's `/` asks it
+        if recheck:
+            install_recheck(app, signin)
         if manager.settings is not None:
             register_settings_routes(app, manager, signin, build_label="test")
     return app, manager
