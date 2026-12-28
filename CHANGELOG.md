@@ -64,9 +64,14 @@ to re-import its config.
 - *Activity* says "loading…" while it loads, not "Nothing recorded yet."
 
 ### Forms and dialogs
-- **Unsaved changes are not lost by accident.** Escape and a click beside a form ask first; Cancel and × close
-  it at once. A client's *QR code* button waits until its changes are saved or undone: it dropped them and
+- **Unsaved changes are not lost by accident.** ×, Escape and a click beside ask first, in every form and in
+  the dialogs of ⚙; Cancel closes at once. A client's *QR code* button waits until its changes are saved or undone: it dropped them and
   showed the old config.
+- **A question no longer closes the dialog under it**: Cancel at "Remove the bot?" dropped what was typed there.
+- In the dialogs of ⚙ a Save that was refused, or a check without an answer, leaves the button on, as in the
+  other forms.
+- Notices of a failure start the same way, "Could not …"; for a start, a stop, a delete, a suspend and new keys they name
+  the server or client.
 - *AWG Logs* stays where you read; at the end of the log it goes on.
 - The password dialog is not armed for a moment by the check of what was typed before.
 - With the keyboard: Tab stays in an open dialog, and the focus comes back to the button that opened it.

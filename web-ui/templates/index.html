@@ -101,7 +101,7 @@
     </div>
 
     <!-- Roots for static/js/ui.js: the drawer (forms), centred dialogs (views and
-         questions), the ⋯ menu, the tooltip and toasts. Hidden until used. -->
+         short forms), questions, the ⋯ menu, the tooltip and toasts. Hidden until used. -->
     <div id="drawerRoot" hidden>
         <div class="drawer-overlay fixed inset-0 z-40 bg-gray-900/40 dark:bg-black/60" data-close="drawer"></div>
         <aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" tabindex="-1"
@@ -128,6 +128,17 @@
             <div class="min-h-full flex items-center justify-center p-4">
                 <div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle"
                      class="dialog-panel pointer-events-auto w-full max-w-lg rounded-xl bg-white shadow-[0_16px_40px_rgba(15,23,42,.18)] border border-gray-400 dark:bg-[#1f2937] dark:border-[#334155] dark:shadow-[0_16px_40px_rgba(0,0,0,.5)]"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- A question (Ui.confirm), over whatever is open: answered, that is as it was. -->
+    <div id="askRoot" hidden>
+        <div class="dialog-overlay fixed inset-0 z-50 bg-gray-900/40 dark:bg-black/60" data-close="ask"></div>
+        <div class="fixed inset-0 z-50 overflow-y-auto pointer-events-none">
+            <div class="min-h-full flex items-center justify-center p-4">
+                <div id="ask" role="dialog" aria-modal="true" aria-labelledby="askTitle"
+                     class="dialog-panel pointer-events-auto w-full max-w-md rounded-xl bg-white shadow-[0_16px_40px_rgba(15,23,42,.18)] border border-gray-400 dark:bg-[#1f2937] dark:border-[#334155] dark:shadow-[0_16px_40px_rgba(0,0,0,.5)]"></div>
             </div>
         </div>
     </div>

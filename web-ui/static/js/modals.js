@@ -68,7 +68,7 @@ class ModalUi {
             config = await this.getJson(`/api/servers/${serverId}/clients/${clientId}/config-both`);
         } catch (error) {
             console.error('Error fetching config for QR code:', error);
-            this.showTempMessage('Could not load the config: ' + error.message, 'error');
+            this.showTempMessage(`Could not load the config: ${error.message}`, 'error');
             return;
         }
         if (unlessOpen && (window.Ui.isDrawerOpen() || window.Ui.isDialogOpen())) return;
@@ -189,7 +189,7 @@ class ModalUi {
                 ${table}
                 <div class="flex flex-wrap justify-end gap-2">
                     ${old ? `<button type="button" class="btn btn-primary" data-action="client-qr" data-server="${safe(serverId)}" data-client="${safe(clientId)}">${window.Ui.icon('qr')}Show the config</button>` : ''}
-                    <button type="button" class="btn btn-secondary" data-close="dialog">Close</button>
+                    <button type="button" class="btn ${old ? 'btn-secondary' : 'btn-primary'}" data-close="dialog">Close</button>
                 </div>
             </div>`, { size: 'max-w-lg' });
     }
@@ -246,7 +246,7 @@ class ModalUi {
             await this.markConfigIssued(serverId, clientId);
         } catch (error) {
             console.error('Error downloading client config:', error);
-            this.showTempMessage('Error downloading client config: ' + error.message, 'error');
+            this.showTempMessage(`Could not download the config: ${error.message}`, 'error');
         }
     }
 
@@ -969,7 +969,7 @@ class ModalUi {
             config = await this.getJson(`/api/servers/${serverId}/config`);
         } catch (error) {
             console.error('Error fetching server config:', error);
-            this.showTempMessage('Error loading server configuration: ' + error.message, 'error');
+            this.showTempMessage(`Could not load the server's config: ${error.message}`, 'error');
             return;
         }
         const safe = (v) => this.escapeHtml(v ?? '');
@@ -994,7 +994,7 @@ class ModalUi {
             await this.downloadBlob(`/api/servers/${serverId}/config/download`, `server-${serverId}.conf`);
         } catch (error) {
             console.error('Error downloading server config:', error);
-            this.showTempMessage('Error downloading server config: ' + error.message, 'error');
+            this.showTempMessage(`Could not download the server's config: ${error.message}`, 'error');
         }
     }
 }

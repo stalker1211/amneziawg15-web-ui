@@ -332,7 +332,7 @@ const scenarios = {
     },
 
     // --- what is typed and not saved ------------------------------------------------------------
-    'unsaved changes: Escape and a click beside the drawer ask first, Cancel and an untouched form do not': async (page) => {
+    'unsaved changes: ×, Escape and a click beside the drawer ask first, Cancel and an untouched form do not': async (page) => {
         const open = (what) => page.evaluate(async (form) => {
             const server = running();
             if (form === 'client') amneziaApp.showClientParamsModal(server.id, server.clients[0].id);
@@ -340,7 +340,7 @@ const scenarios = {
             if (form === 'server') await amneziaApp.openCreateServerModal();
             await wait(500);
         }, what);
-        const at = () => page.evaluate(() => `${window.Ui.isDrawerOpen() ? 'drawer' : ''}${window.Ui.isDialogOpen() ? `+${el('dialogTitle').textContent}` : ''}`);
+        const at = () => page.evaluate(() => `${window.Ui.isDrawerOpen() ? 'drawer' : ''}${window.Ui.isDialogOpen() ? `+${el('askTitle').textContent}` : ''}`);
         const escape = async () => { await page.keyboard.press('Escape'); await sleep(150); return at(); };
         const beside = async () => { await page.mouse.click(200, 500); await sleep(150); return at(); };
         const press = async (selector) => { await page.click(selector); await sleep(150); return at(); };
@@ -355,16 +355,101 @@ const scenarios = {
         out.escapeAsks = await escape() === 'drawer+Discard the changes?';
         out.escapeAgainKeeps = await escape() === 'drawer';
         out.besideAsks = await beside() === 'drawer+Discard the changes?';
-        out.keep = await press('#dialog [data-close]') === 'drawer' && await page.evaluate(() => el('c-allowed_ips').value) === '192.168.50.0/24';
-        await escape();
-        out.discard = await press('#dialog [data-confirm]') === '';
+        out.keep = await press('#ask .btn[data-close]') === 'drawer' && await page.evaluate(() => el('c-allowed_ips').value) === '192.168.50.0/24';
+        out.crossAsks = await press('#drawer header [data-close]') === 'drawer+Discard the changes?';
+        out.discard = await press('#ask [data-confirm]') === '';
         await open('client');
         await edit('c-allowed_ips', '192.168.50.0/24');
         out.cancel = await press('#drawerFoot [data-close="drawer"]') === '';
+        await open('client');
+        out.crossUntouched = await press('#drawer header [data-close]') === '';
         await open('add');
         await edit('c-name', 'Phone');
         out.newFormAsks = await escape() === 'drawer+Discard this form?';
-        out.newFormGoes = await press('#dialog [data-confirm]') === '';
+        out.newFormGoes = await press('#ask [data-confirm]') === '';
+        return [Object.values(out).every(Boolean), out];
+    },
+    'the dialogs with a form leave as the drawers do: ×, Escape and a click beside ask, Cancel does not': async (page) => {
+        await page.evaluate(() => amneziaApp.openSettings());
+        const at = () => page.evaluate(() => `${el('dialogRoot').hidden ? '' : 'dialog'}${el('askRoot').hidden ? '' : '+ask'}`);
+        const press = async (selector) => { await page.click(selector); await sleep(120); return at(); };
+        const escape = async () => { await page.keyboard.press('Escape'); await sleep(120); return at(); };
+        const beside = async () => { await page.mouse.click(60, 900); await sleep(120); return at(); };
+        const out = {};
+        const forms = { // how it opens, and an edit
+            proxies: [() => amneziaApp.openProxiesDialog(), () => type('s-trusted_proxies', '192.0.2.1')],
+            geoip: [() => amneziaApp.openGeoipDialog(), () => type('s-geoip_provider', 'https://geo.example')],
+            bot: [() => amneziaApp.openBotDialog(true), () => type('s-telegram_chat', '-100555')],
+            monitor: [() => amneziaApp.openMonitorDialog(), () => type('mon-password', 'longenough1')],
+            password: [() => amneziaApp.openPasswordDialog(), () => type('pw-password', 'longenough1')],
+            countries: [() => amneziaApp.openCountriesDialog(running().id, running().clients[0].id), () => { document.querySelector('#cw-list input').click(); }],
+        };
+        for (const [name, [open, edit]] of Object.entries(forms)) {
+            const seen = [];
+            await page.evaluate(open);
+            seen.push(await escape() === ''); // untouched
+            await page.evaluate(open);
+            if (name === 'countries') await page.evaluate(() => type('cw-filter', 'ger')); // the filter is not saved
+            if (name === 'password') await page.evaluate(() => type('pw-current', 'filled in by the browser'));
+            seen.push(await escape() === '');
+            await page.evaluate(open);
+            await page.evaluate(edit);
+            const kept = await page.evaluate(() => [...document.querySelectorAll('#dialog input')].map((i) => (i.type === 'checkbox' ? i.checked : i.value)).join());
+            seen.push(await press('#dialog [aria-label="Close"]') === 'dialog+ask');
+            seen.push(await press('#ask .btn[data-close]') === 'dialog');
+            seen.push(await escape() === 'dialog+ask', await escape() === 'dialog');
+            seen.push(await beside() === 'dialog+ask');
+            await escape();
+            seen.push(await page.evaluate(() => [...document.querySelectorAll('#dialog input')].map((i) => (i.type === 'checkbox' ? i.checked : i.value)).join()) === kept);
+            await escape();
+            seen.push(await press('#ask [data-confirm]') === '');
+            await page.evaluate(open);
+            await page.evaluate(edit);
+            seen.push(await press('#dialog [data-discard]') === '');
+            out[name] = seen.every(Boolean) || seen.join();
+        }
+        out.drawerStays = await page.evaluate(() => window.Ui.isDrawerOpen());
+        return [Object.values(out).every((v) => v === true), out];
+    },
+    'a question over a dialog leaves it as it was: Remove bot?, Cancel': async (page) => {
+        const out = await page.evaluate(async () => {
+            await amneziaApp.openSettings();
+            amneziaApp.openBotDialog();
+            type('s-telegram_chat', '-100555');
+            amneziaApp.removeTelegramBot();
+            const asks = !el('askRoot').hidden && /Remove the bot/.test(el('ask').textContent);
+            document.querySelector('#ask .btn[data-close]').click();
+            await wait(100);
+            return { asks, kept: el('s-telegram_chat')?.value === '-100555' && el('askRoot').hidden };
+        });
+        return [out.asks && out.kept, out];
+    },
+    'the dialogs with a form: no answer to the check, or a refused Save, leaves the button on': async (page) => {
+        const out = await page.evaluate(async () => {
+            await amneziaApp.openSettings();
+            const res = {};
+            const forms = {
+                set: [() => amneziaApp.openProxiesDialog(), () => type('s-trusted_proxies', '192.0.2.1')],
+                mon: [() => amneziaApp.openMonitorDialog(), () => ['mon-password', 'mon-password2', 'mon-current'].forEach((id) => type(id, 'longenough1'))],
+                pw: [() => amneziaApp.openPasswordDialog(), () => ['pw-current', 'pw-password', 'pw-password2'].forEach((id) => type(id, 'longenough1'))],
+            };
+            for (const [key, [open, edit]] of Object.entries(forms)) {
+                await open();
+                rules = [];
+                rule('/api/validate', { method: 'POST', status: 500 });
+                edit();
+                await wait(500);
+                const on = () => !el(`${key}Save`).disabled;
+                const says = () => el(`${key}Checks`).textContent;
+                const unchecked = on() && /Could not check the form/.test(says());
+                rule('/api/settings', { method: 'POST', status: 400 });
+                el(`${key}Form`).requestSubmit();
+                await wait(300);
+                res[key] = unchecked && on() && says() === 'no, said the test';
+                window.Ui.closeDialog();
+            }
+            return res;
+        });
         return [Object.values(out).every(Boolean), out];
     },
     'a client\'s QR code waits for its changes to be saved or undone': async (page) => {
@@ -400,7 +485,7 @@ const scenarios = {
         await sleep(400);
         out.drawer = await tab('#drawerRoot', 12);
         await page.evaluate(() => { window.Ui.confirm({ title: 'Sure?' }); });
-        out.dialog = await tab('#dialog', 6);
+        out.dialog = await tab('#ask', 6);
         await page.evaluate(() => { window.Ui.closeDialog(); window.Ui.closeDrawer(); });
         out.free = await page.evaluate(() => !el('page').inert && !el('drawerRoot').inert);
         return [out.drawer === 0 && out.dialog === 0 && out.free, out];
@@ -412,7 +497,7 @@ const scenarios = {
             const item = async (words) => { dots().focus(); dots().click(); [...document.querySelectorAll('#menu button')].find((b) => b.textContent.includes(words)).click(); await wait(200); };
             const res = {};
             await item('Delete client');
-            document.querySelector('#dialog [data-close]').click();
+            document.querySelector('#ask .btn[data-close]').click();
             res.cancelled = document.activeElement === dots();
             await item('Settings');
             await amneziaApp.loadServers(); // draws every card again

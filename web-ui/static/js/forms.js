@@ -121,7 +121,7 @@ class FormUi {
             ${left}<span class="flex-1"></span>
             <button type="button" id="drawerStatus" hidden data-action="show-checks"
                 class="px-1 text-xs font-medium text-red-700 hover:underline dark:text-[#f87171]"></button>
-            <button type="button" class="btn btn-secondary" data-close="drawer">Cancel</button>
+            <button type="button" class="btn btn-secondary" data-close="drawer" data-discard>Cancel</button>
             <button type="submit" id="drawerPrimary" class="btn btn-primary">${primaryLabel}</button>`;
     }
 
@@ -520,18 +520,38 @@ class FormUi {
         return !this.drawerCtx?.edit || this.changedControls().size > 0;
     }
 
-    // Escape or a click beside a form: what is typed and not saved is not lost without a
+    // ×, Escape or a click beside a form: what is typed and not saved is not lost without a
     // question. Not while it is being saved, which leaving does not stop.
     /** @this {AmneziaApp} */
     mayLeaveDrawer(ctx) {
         if (ctx.saving || !this.changedControls().size) return true;
-        window.Ui.confirm({
-            title: ctx.edit ? 'Discard the changes?' : 'Discard this form?',
-            body: 'What you typed is not saved.',
-            confirmLabel: 'Discard',
-            cancelLabel: 'Keep editing',
-        }).then((ok) => { if (ok && ctx === this.drawerCtx) window.Ui.closeDrawer(); });
+        this.askDiscard(ctx.edit ? 'Discard the changes?' : 'Discard this form?')
+            .then((ok) => { if (ok && ctx === this.drawerCtx) window.Ui.closeDrawer(); });
         return false;
+    }
+
+    askDiscard(title) {
+        return window.Ui.confirm({ title, body: 'What you typed is not saved.', confirmLabel: 'Discard', cancelLabel: 'Keep editing' });
+    }
+
+    // A dialog with a form, which leaves as a drawer's does. `state.saving` is the caller's, while
+    // its Save is on its way. The password of now, which a browser may fill in, is no change.
+    /** @this {AmneziaApp} */
+    formDialog(html) {
+        const state = { saving: false };
+        const typed = () => [.../** @type {NodeListOf<HTMLInputElement>} */ (form.querySelectorAll('input, select, textarea'))]
+            .filter((el) => !('tool' in el.dataset) && el.autocomplete !== 'current-password').map((el) => this.controlValue(el)).join('\n');
+        const box = window.Ui.openDialog(html, {
+            size: 'max-w-md',
+            mayLeave: () => {
+                if (state.saving || typed() === opened) return true;
+                this.askDiscard('Discard the changes?').then((ok) => { if (ok && form.isConnected) window.Ui.closeDialog(); });
+                return false;
+            },
+        });
+        const form = box.querySelector('form');
+        const opened = typed();
+        return { box, form, state };
     }
 
     // Sends the form to /api/validate and shows the answer. Resolves the result, or
@@ -1262,7 +1282,7 @@ class FormUi {
             title: 'Country warning',
             sub: safe(client.name),
             body: `
-                ${this.formField('cw-filter', 'Filter', '', { placeholder: 'a name or a code', attrs: `spellcheck="false" autocomplete="off" ${mouse ? 'data-autofocus' : ''}`,
+                ${this.formField('cw-filter', 'Filter', '', { placeholder: 'a name or a code', attrs: `data-tool spellcheck="false" autocomplete="off" ${mouse ? 'data-autofocus' : ''}`,
                     hint: 'Pick the countries it may connect from. Activity warns of any other, once until it is back.' })}
                 <div id="cw-list" class="pick-list" role="group" aria-label="Countries">
                     ${rows.map((r, i) => `<label class="pick-row${i && r.group !== rows[i - 1].group ? ' pick-next' : ''}" data-find="${safe(plain(r.name))}">
@@ -1555,18 +1575,17 @@ class FormUi {
                 await this.settingsSaved(saved);
             },
         } = options;
-        const box = window.Ui.openDialog(`
+        const { box, form, state } = this.formDialog(`
             ${window.Ui.dialogHeader(title, sub)}
             <form id="setForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${body}
                 <p id="setChecks" class="text-xs" role="status"></p>
                 <div class="flex flex-wrap items-center justify-end gap-2">
                     ${left}<span class="flex-1"></span>
-                    <button type="button" class="btn btn-secondary" data-close="dialog">Cancel</button>
+                    <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
                     <button type="submit" id="setSave" class="btn btn-primary" disabled>Save</button>
                 </div>
-            </form>`, { size: 'max-w-md' });
-        const form = box.querySelector('#setForm');
+            </form>`);
         const checks = box.querySelector('#setChecks');
         const save = /** @type {HTMLButtonElement} */ (box.querySelector('#setSave'));
         const say = (text, tone) => {
@@ -1580,16 +1599,18 @@ class FormUi {
             const settings = collect();
             const changed = Object.keys(settings).length > 0;
             let errors = [];
+            let unchecked = false; // no answer: no fault of the form, and Save is checked again
             if (changed) {
                 try {
                     errors = (await this.postJson('/api/validate', checked(settings))).errors || [];
                 } catch (error) {
-                    errors = [error.message];
+                    errors = [`Could not check the form: ${error.message}`];
+                    unchecked = true;
                 }
                 if (ask !== asked || !form.isConnected) return;
             }
             say(errors.join(' ') || missing() || (changed ? note() : ''), errors.length ? 'bad' : '');
-            save.disabled = !changed || errors.length > 0 || !!missing();
+            save.disabled = !changed || (errors.length > 0 && !unchecked) || !!missing();
         };
         let timer = 0;
         form.addEventListener('input', () => {
@@ -1604,9 +1625,11 @@ class FormUi {
             save.disabled = true;
             say('Saving…', ''); // it may wait for a save before it
             let saved;
+            state.saving = true;
             try {
                 saved = await send(collect());
             } catch (error) {
+                state.saving = false;
                 if (!form.isConnected) {
                     this.showTempMessage(error.message, 'error');
                     return;
@@ -1761,6 +1784,7 @@ class FormUi {
             confirmLabel: 'Remove bot',
         });
         if (!ok) return;
+        window.Ui.closeDialog();
         try {
             this.applySettings(await this.postSettings({ telegram_token: '', ...(chatPinned ? {} : { telegram_chat: '' }) }), 'telegram');
             this.showTempMessage('The bot is removed', 'success');
@@ -1890,7 +1914,7 @@ class FormUi {
     // Over the drawer: the monitor's password, its repeat, and the panel's own.
     /** @this {AmneziaApp} */
     openMonitorDialog() {
-        const box = window.Ui.openDialog(`
+        const { box, form, state } = this.formDialog(`
             ${window.Ui.dialogHeader('Monitor password', 'For the user monitor, who can read /api/summary and nothing else.')}
             <form id="monForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${this.formField('mon-password', 'Monitor password', '', { type: 'password', attrs: 'autocomplete="new-password" data-autofocus',
@@ -1900,19 +1924,19 @@ class FormUi {
                     hint: 'The one you sign in to this panel with.' })}
                 <p id="monChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">
-                    <button type="button" class="btn btn-secondary" data-close="dialog">Cancel</button>
+                    <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
                     <button type="submit" id="monSave" class="btn btn-primary" disabled>Switch on</button>
                 </div>
-            </form>`, { size: 'max-w-md' });
+            </form>`);
         const value = (id) => this.control(id)?.value || '';
         const checks = box.querySelector('#monChecks');
         const save = /** @type {HTMLButtonElement} */ (box.querySelector('#monSave'));
-        const form = box.querySelector('#monForm');
         let asked = 0;
         const check = async () => {
             const password = value('mon-password');
             const errors = [];
             const ask = ++asked;
+            let unchecked = '';
             if (password) {
                 try {
                     // The same rule as the panel's own password.
@@ -1921,11 +1945,11 @@ class FormUi {
                     errors.push(...(answer.errors || []));
                 } catch (error) {
                     if (ask !== asked) return;
-                    errors.push(error.message);
+                    unchecked = `Could not check the form: ${error.message}`; // Save is checked again
                 }
             }
             if (value('mon-password2') && password !== value('mon-password2')) errors.push('The password and its repeat differ.');
-            checks.textContent = errors.join(' ');
+            checks.textContent = [unchecked, ...errors].filter(Boolean).join(' ');
             save.disabled = errors.length > 0 || !password || !value('mon-password2') || !value('mon-current');
         };
         let timer = 0;
@@ -1940,9 +1964,12 @@ class FormUi {
             if (save.disabled) return;
             save.disabled = true;
             let saved;
+            state.saving = true;
             try {
                 saved = await this.postJson('/api/settings', { monitor: { password: value('mon-password'), current_password: value('mon-current') } });
             } catch (error) {
+                state.saving = false;
+                save.disabled = false; // it may go through the next time
                 if (form.isConnected) checks.textContent = error.message;
                 else this.showTempMessage(error.message, 'error');
                 return;
@@ -1975,7 +2002,7 @@ class FormUi {
         const access = data.access;
         const userPinned = access.user_source === 'env';
         const passwordPinned = access.password_source === 'env';
-        const box = window.Ui.openDialog(`
+        const { box, form, state } = this.formDialog(`
             ${window.Ui.dialogHeader('Change password', 'Saving signs other browsers out; this one keeps working.')}
             <form id="pwForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${access.password_is_default && passwordPinned ? this.formCallout('The password is <span class="font-mono">changeme</span>, set by '
@@ -1989,10 +2016,10 @@ class FormUi {
                 ${this.formField('pw-password2', 'Repeat new password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}` })}
                 <p id="pwChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">
-                    <button type="button" class="btn btn-secondary" data-close="dialog">Cancel</button>
+                    <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
                     <button type="submit" id="pwSave" class="btn btn-primary" disabled>Change password</button>
                 </div>
-            </form>`, { size: 'max-w-md' });
+            </form>`);
         const value = (id) => this.control(id)?.value || '';
         const credential = () => {
             const user = value('pw-user').trim();
@@ -2001,7 +2028,6 @@ class FormUi {
                 ...(!passwordPinned && value('pw-password') ? { password: value('pw-password') } : {}),
             };
         };
-        const form = box.querySelector('#pwForm');
         const checks = box.querySelector('#pwChecks');
         const save = /** @type {HTMLButtonElement} */ (box.querySelector('#pwSave'));
         let asked = 0;
@@ -2013,6 +2039,7 @@ class FormUi {
             if (value('pw-password') && value('pw-password') !== value('pw-password2')) errors.push('The new password and its repeat differ.');
             if (Object.keys(changes).length && !value('pw-current')) errors.push('Enter the current password.');
             const ask = ++asked;
+            let unchecked = '';
             if (Object.keys(changes).length && !errors.length) {
                 try {
                     const answer = await this.postJson('/api/validate', { access: changes });
@@ -2020,10 +2047,10 @@ class FormUi {
                     errors.push(...(answer.errors || []));
                 } catch (error) {
                     if (ask !== asked) return;
-                    errors.push(error.message);
+                    unchecked = `Could not check the form: ${error.message}`; // Save is checked again
                 }
             }
-            checks.textContent = errors.join(' ');
+            checks.textContent = [unchecked, ...errors].filter(Boolean).join(' ');
             save.disabled = !Object.keys(changes).length || errors.length > 0;
         };
         let timer = 0;
@@ -2039,9 +2066,12 @@ class FormUi {
             const current = value('pw-current');
             save.disabled = true;
             let saved;
+            state.saving = true;
             try {
                 saved = await this.postJson('/api/settings', { access: { ...changes, current_password: current } });
             } catch (error) {
+                state.saving = false;
+                save.disabled = false; // it may go through the next time
                 if (form.isConnected) checks.textContent = error.message;
                 else this.showTempMessage(error.message, 'error');
                 return;
@@ -2078,7 +2108,7 @@ class FormUi {
             this.showTempMessage(result.failed.length ? `Could not restart ${result.failed.join(', ')}`
                 : `Restarted ${result.restarted.length} server${result.restarted.length === 1 ? '' : 's'}`, result.failed.length ? 'error' : 'success');
         } catch (error) {
-            this.showTempMessage(`Restart failed: ${error.message}`, 'error');
+            this.showTempMessage(`Could not restart the servers: ${error.message}`, 'error');
         }
         this.loadServers();
     }
@@ -2164,7 +2194,7 @@ class FormUi {
             const message = this.geoipTestMessage(await this.postJson('/api/settings/geoip-test', { provider }));
             this.showTempMessage(message.text, { good: 'success', warn: 'info' }[message.tone] || 'error');
         } catch (error) {
-            this.showTempMessage(`GeoIP provider test: ${error.message}`, 'error');
+            this.showTempMessage(`Could not test the GeoIP provider: ${error.message}`, 'error');
         }
     }
 
@@ -2236,7 +2266,7 @@ class FormUi {
             this.openServerSettings(await this.getJson(`/api/servers/${serverId}/info`));
         } catch (error) {
             console.error('Error fetching server info:', error);
-            this.showTempMessage('Error loading server configuration: ' + error.message, 'error');
+            this.showTempMessage(`Could not load the server's settings: ${error.message}`, 'error');
         }
     }
 }

@@ -630,7 +630,7 @@ class AmneziaApp {
             this.showTempMessage(dns ? `${egress}. ${dns.text}` : egress, !probe.external_ip ? 'error' : dns && !dns.ok ? 'info' : 'success');
         } catch (error) {
             console.error('Error checking egress IP and DNS:', error);
-            this.showTempMessage('Error checking egress IP and DNS: ' + error.message, 'error');
+            this.showTempMessage(`Could not check the egress IP and DNS: ${error.message}`, 'error');
             this.loadServers();
         } finally {
             if (buttonElement) buttonElement.disabled = false;
@@ -1249,7 +1249,7 @@ class AmneziaApp {
             this.showTempMessage(`${server?.name || 'Server'} deleted`, 'success');
         } catch (error) {
             console.error('Error deleting server:', error);
-            this.showTempMessage('Error deleting server: ' + error.message, 'error');
+            this.showTempMessage(`Could not delete ${server?.name || 'the server'}: ${error.message}`, 'error');
         }
         this.loadServers();
     }
@@ -1278,7 +1278,7 @@ class AmneziaApp {
             this.showTempMessage(`${name} has new keys: import the new config`, 'success');
         } catch (error) {
             console.error('Error renewing client keys:', error);
-            this.showTempMessage('Error renewing client keys: ' + error.message, 'error');
+            this.showTempMessage(`Could not renew the keys of ${name}: ${error.message}`, 'error');
             return;
         }
         await this.showClientQRCode(serverId, clientId);
@@ -1299,7 +1299,7 @@ class AmneziaApp {
             this.showTempMessage(`${client?.name || 'Client'} deleted`, 'success');
         } catch (error) {
             console.error('Error deleting client:', error);
-            this.showTempMessage('Error deleting client: ' + error.message, 'error');
+            this.showTempMessage(`Could not delete ${client?.name || 'the client'}: ${error.message}`, 'error');
         }
         this.loadServers();
     }
@@ -1372,7 +1372,8 @@ class AmneziaApp {
     // The Enabled switch of a client's drawer. The route flips the state it finds.
     async toggleClientSuspend(serverId, clientId) {
         if (this.stateStillAsked(clientId)) return;
-        this.stateAsked.set(clientId, !!this.findClient(serverId, clientId)?.suspended);
+        const client = this.findClient(serverId, clientId);
+        this.stateAsked.set(clientId, !!client?.suspended);
         try {
             const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/suspend`, {});
             const name = data?.client?.name || 'Client';
@@ -1381,7 +1382,7 @@ class AmneziaApp {
                 : `${name} reactivated`, 'success');
         } catch (error) {
             console.error('Error toggling client suspend:', error);
-            this.showTempMessage('Error toggling client suspend: ' + error.message, 'error');
+            this.showTempMessage(`Could not ${client?.suspended ? 'reactivate' : 'suspend'} ${client?.name || 'the client'}: ${error.message}`, 'error');
         }
         await this.loadServers();
         this.stateAsked.delete(clientId);
@@ -1414,7 +1415,7 @@ class AmneziaApp {
             this.showTempMessage(`${server?.name || 'Server'} ${shouldRun ? 'started' : 'stopped'}`, 'success');
         } catch (error) {
             console.error(`Error ${action}ing server:`, error);
-            this.showTempMessage(`Error ${action}ing server: ` + error.message, 'error');
+            this.showTempMessage(`Could not ${action} ${server?.name || 'the server'}: ${error.message}`, 'error');
         }
         await this.loadServers();
         this.stateAsked.delete(serverId);

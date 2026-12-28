@@ -3,7 +3,7 @@
 // page, cannot be styled for dark mode and say "this page says" above the question.
 //
 // Stateless helpers on window.Ui; the page provides the roots they draw into
-// (#toasts, #dialogRoot, #drawerRoot, #menu, #tip in index.html). Every value they
+// (#toasts, #dialogRoot, #askRoot, #drawerRoot, #menu, #tip in index.html). Every value they
 // interpolate is escaped here; `body`/`sub` arguments are trusted HTML the caller built.
 // Every `title` shows in the page's own tooltip (#tip) rather than the browser's.
 const Ui = (() => {
@@ -67,28 +67,31 @@ const Ui = (() => {
         setTimeout(() => el.remove(), kind === 'error' ? 7000 : 4000);
     }
 
-    // What lies under an open dialog or drawer takes no focus: Tab stays in what is open.
+    // What lies under an open question, dialog or drawer takes no focus: Tab stays in what is open.
     function syncInert() {
         const dialog = isDialogOpen();
         $('#page').inert = dialog || isDrawerOpen();
         $('#drawerRoot').inert = dialog;
+        $('#dialogRoot').inert = !$('#askRoot').hidden;
     }
 
-    // --- dialogs: views (QR, logs, config) and questions ---------------------------
+    // --- dialogs: views (QR, logs, config) and short forms --------------------------
     let dialogReturn = null;
-    let dialogResolve = null;
     let dialogOnClose = null;
+    let dialogMayLeave = null;
 
-    function openDialog(html, { size = 'max-w-lg', onClose = null } = {}) {
+    // `mayLeave`: as openDrawer's.
+    function openDialog(html, { size = 'max-w-lg', onClose = null, mayLeave = null } = {}) {
         closeMenu();
         untitle();
-        if (!$('#dialogRoot').hidden) closeDialog();
+        closeDialog();
         const root = $('#dialogRoot');
         const box = $('#dialog');
         box.className = `${box.className.replace(/\bmax-w-\S+/g, '').trim()} ${size}`;
         box.innerHTML = html;
         dialogReturn = document.activeElement;
         dialogOnClose = onClose;
+        dialogMayLeave = mayLeave;
         root.hidden = false;
         syncInert();
         requestAnimationFrame(() => root.classList.add('is-open'));
@@ -96,7 +99,9 @@ const Ui = (() => {
         return box;
     }
 
-    function closeDialog(result = false) {
+    // Closes the dialog, and a question over it unanswered.
+    function closeDialog() {
+        closeAsk();
         const root = $('#dialogRoot');
         if (!root || root.hidden) return;
         root.classList.remove('is-open');
@@ -105,22 +110,18 @@ const Ui = (() => {
         $('#dialog').innerHTML = '';
         const onClose = dialogOnClose;
         dialogOnClose = null;
+        dialogMayLeave = null;
         onClose?.();
         returnFocus(dialogReturn);
-        if (dialogResolve) {
-            const resolve = dialogResolve;
-            dialogResolve = null;
-            resolve(result);
-        }
         dialogGone.splice(0).forEach((tell) => tell());
     }
 
-    // Resolves once no dialog is open: for a question nobody asked for just now, which must
+    // Resolves once no dialog and no question is open: for a question nobody asked for just now, which must
     // not take the place of what is being typed.
     /** @type {Array<() => void>} */
     const dialogGone = [];
     async function dialogsClosed() {
-        while (!$('#dialogRoot').hidden) await /** @type {Promise<void>} */ (new Promise((resolve) => { dialogGone.push(resolve); }));
+        while (isDialogOpen()) await /** @type {Promise<void>} */ (new Promise((resolve) => { dialogGone.push(resolve); }));
     }
 
     const dialogHeader = (title, sub = '') => `
@@ -132,26 +133,55 @@ const Ui = (() => {
             <button type="button" class="icon-btn -mr-2" data-close="dialog" aria-label="Close">${icon('x')}</button>
         </div>`;
 
-    // An in-app confirm. `title` and `body` are trusted HTML (escape names first).
+    // --- questions -----------------------------------------------------------------
+    let askReturn = null;
+    let askResolve = null;
+
+    function closeAsk(result = false) {
+        const root = $('#askRoot');
+        if (!root || root.hidden) return;
+        root.classList.remove('is-open');
+        root.hidden = true;
+        syncInert();
+        $('#ask').innerHTML = '';
+        returnFocus(askReturn);
+        const resolve = askResolve;
+        askResolve = null;
+        resolve?.(result);
+        dialogGone.splice(0).forEach((tell) => tell());
+    }
+
+    // An in-app confirm, over the drawer or dialog that is open: whatever the answer, that
+    // stays as it is. `title` and `body` are trusted HTML (escape names first).
     // Resolves true only when the confirm button is pressed.
     function confirm({ title, body = '', confirmLabel = 'OK', cancelLabel = 'Cancel', danger = true }) {
         const badge = danger
             ? `<span class="flex-none w-10 h-10 rounded-full flex items-center justify-center bg-red-100 text-red-600 dark:bg-[#3b1219] dark:text-[#fca5a5]">${icon('trash', 'w-5 h-5')}</span>`
             : `<span class="flex-none w-10 h-10 rounded-full flex items-center justify-center bg-amber-100 text-amber-800 dark:bg-[#451a03] dark:text-[#fcd34d]">${icon('alert', 'w-5 h-5')}</span>`;
-        const box = openDialog(`
+        closeMenu();
+        untitle();
+        closeAsk();
+        const root = $('#askRoot');
+        const box = $('#ask');
+        box.innerHTML = `
             <div class="p-5 flex gap-4">
                 ${badge}
                 <div class="flex flex-col gap-1.5 min-w-0">
-                    <h2 id="dialogTitle" class="text-base font-semibold text-gray-900 dark:text-[#f1f5f9]">${title}</h2>
+                    <h2 id="askTitle" class="text-base font-semibold text-gray-900 dark:text-[#f1f5f9]">${title}</h2>
                     <div class="text-sm text-gray-900 dark:text-[#e5e7eb]">${body}</div>
                 </div>
             </div>
             <div class="px-5 py-3 flex flex-wrap justify-end gap-2 border-t border-gray-300 dark:border-[#334155]">
-                <button type="button" class="btn btn-secondary" data-close="dialog" data-autofocus>${esc(cancelLabel)}</button>
+                <button type="button" class="btn btn-secondary" data-close="ask">${esc(cancelLabel)}</button>
                 <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-confirm>${esc(confirmLabel)}</button>
-            </div>`, { size: 'max-w-md' });
-        box.querySelector('[data-confirm]').addEventListener('click', () => closeDialog(true));
-        return new Promise((resolve) => { dialogResolve = resolve; });
+            </div>`;
+        box.querySelector('[data-confirm]').addEventListener('click', () => closeAsk(true));
+        askReturn = document.activeElement;
+        root.hidden = false;
+        syncInert();
+        requestAnimationFrame(() => root.classList.add('is-open'));
+        /** @type {HTMLElement} */ (box.querySelector('[data-close]')).focus();
+        return new Promise((resolve) => { askResolve = resolve; });
     }
 
     // --- drawer: the forms (new server, settings, add/edit client) -----------------
@@ -162,7 +192,7 @@ const Ui = (() => {
     // `onSubmit` runs for the form's submit (Enter, or the footer's type=submit button).
     // The focus goes to the drawer itself, never to a field: iPadOS lays its keyboard bar over
     // the page for a focused one. Tab goes on to its first control. `mayLeave`: asked before
-    // Escape or a click beside the drawer closes it; false keeps it open.
+    // ×, Escape or a click beside the drawer closes it; false keeps it open.
     function openDrawer({ title, sub = '', body, foot, onSubmit = null, onClose = null, mayLeave = null }) {
         closeMenu();
         untitle();
@@ -201,13 +231,18 @@ const Ui = (() => {
         returnFocus(drawerReturn);
     }
 
-    // Escape and a click beside the drawer, which may come by accident; its × and Cancel do not.
+    // ×, Escape and a click beside: they close, and what is typed may still be wanted. Cancel
+    // (data-discard) says that it is not.
     function leaveDrawer() {
         if (!drawerMayLeave || drawerMayLeave()) closeDrawer();
     }
 
+    function leaveDialog() {
+        if (!dialogMayLeave || dialogMayLeave()) closeDialog();
+    }
+
     const isDrawerOpen = () => !$('#drawerRoot').hidden;
-    const isDialogOpen = () => !$('#dialogRoot').hidden;
+    const isDialogOpen = () => !$('#dialogRoot').hidden || !$('#askRoot').hidden;
 
     // --- menu: the ⋯ buttons -------------------------------------------------------
     let menuAnchor = null;
@@ -528,9 +563,10 @@ const Ui = (() => {
         if (closer) {
             // The second click of a double one, on the overlay of the dialog the first opened.
             if (e.detail > 1 && closer.classList.contains('dialog-overlay')) return;
-            if (closer.dataset.close !== 'drawer') closeDialog(false);
-            else if (closer.classList.contains('drawer-overlay')) leaveDrawer();
-            else closeDrawer();
+            const discard = 'discard' in closer.dataset;
+            if (closer.dataset.close === 'ask') closeAsk();
+            else if (closer.dataset.close === 'dialog') (discard ? closeDialog : leaveDialog)();
+            else (discard ? closeDrawer : leaveDrawer)();
             return;
         }
         if (!target.closest('#menu') && !target.closest('[aria-haspopup="menu"]')) closeMenu();
@@ -539,7 +575,8 @@ const Ui = (() => {
         if (e.key !== 'Escape') return;
         untitle(); // and the Escape goes on to close what is open
         if (!$('#menu').hidden) { const anchor = menuAnchor; closeMenu(); returnFocus(anchor); return; }
-        if (!$('#dialogRoot').hidden) { closeDialog(false); return; }
+        if (!$('#askRoot').hidden) { closeAsk(); return; }
+        if (!$('#dialogRoot').hidden) { leaveDialog(); return; }
         if (!$('#drawerRoot').hidden) leaveDrawer();
     });
     window.addEventListener('resize', closeMenu);

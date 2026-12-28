@@ -2137,9 +2137,9 @@ function check(label, condition, detail) {
         release();
         await wait(500);
         out.asksLater = el('s-geoip_provider')?.value === 'https://typed.example' && !opener.isConnected;
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        document.querySelector('#dialog [data-discard]').click(); // Cancel: Escape would ask about what is typed
         await wait(300);
-        out.asksThen = /Restart 1 running server now/.test(el('dialog').textContent);
+        out.asksThen = /Restart 1 running server now/.test(el('ask').textContent);
         delete amneziaApp.postJson;
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         await wait(200);
@@ -2259,7 +2259,7 @@ function check(label, condition, detail) {
         const armed = () => !el('setSave').disabled;
         const press = async (where, action) => { document.querySelector(`${where} [data-action="${action}"]`).click(); await pause(400); };
         const turn = async () => { el('s-telegram').click(); await pause(700); };
-        const confirmed = async () => { document.querySelector('#dialog [data-confirm]').click(); await pause(700); };
+        const confirmed = async () => { document.querySelector('#ask [data-confirm]').click(); await pause(700); };
         await amneziaApp.openSettings();
         await pause(500);
         const before = await amneziaApp.getJson('/api/settings');
@@ -2333,7 +2333,7 @@ function check(label, condition, detail) {
         out.newChat = armed();
         const saves = sent.length;
         await press('#dialog', 'telegram-remove');
-        out.removeAsks = /Remove the bot/.test(el('dialog').textContent);
+        out.removeAsks = /Remove the bot/.test(el('ask').textContent);
         window.Ui.closeDialog();
         await pause(300);
         out.removeKept = sent.length === saves && !!el('s-telegram-status');
@@ -2802,14 +2802,14 @@ function check(label, condition, detail) {
             await pause(200);
         };
         await ask();
-        const body = document.getElementById('dialog').textContent;
+        const body = document.getElementById('ask').textContent;
         out.asks = /New keys for smoke-keys\?/.test(body) && /every device/.test(body) && /transport parameters/.test(body);
         window.Ui.closeDialog();
         await pause(300);
         out.cancelled = await config() === before && !window.Ui.isDialogOpen();
 
         await ask();
-        document.querySelector('#dialog [data-confirm]').click();
+        document.querySelector('#ask [data-confirm]').click();
         for (let i = 0; i < 40 && !document.querySelector('#qrModal canvas, #qrModal img'); i += 1) await pause(100);
         const after = await config();
         out.shown = document.getElementById('configText')?.textContent === after && /This replaces the config/.test(document.getElementById('qrModal')?.textContent || '');
@@ -2828,7 +2828,7 @@ function check(label, condition, detail) {
         const { postJson } = amneziaApp;
         amneziaApp.postJson = async (url, ...rest) => (/new-keys$/.test(url) ? { applied: false } : postJson.call(amneziaApp, url, ...rest));
         await ask();
-        document.querySelector('#dialog [data-confirm]').click();
+        document.querySelector('#ask [data-confirm]').click();
         await pause(900);
         delete amneziaApp.postJson;
         out.refused = !window.Ui.isDialogOpen() && /the old config still works/.test(document.body.textContent);
@@ -2858,7 +2858,7 @@ function check(label, condition, detail) {
         const online = onlineOf(server());
         box.click();
         await wait(200);
-        const text = document.getElementById('dialog').textContent;
+        const text = document.getElementById('ask').textContent;
         out.asks = /^\s*Stop .+\?/.test(text) && (online.length ? online.every((c) => text.includes(c.name)) : /No client is online/.test(text));
         out.onUntilAnswered = box.checked;
         window.Ui.closeDialog();
@@ -2870,7 +2870,7 @@ function check(label, condition, detail) {
             ? { ok: false, status: 500, json: async () => ({ error: 'smoke' }) } : apiFetch.call(amneziaApp, url, options));
         box.click();
         await wait(200);
-        document.querySelector('#dialog [data-confirm]').click();
+        document.querySelector('#ask [data-confirm]').click();
         await wait(700);
         amneziaApp.apiFetch = apiFetch;
         out.backOnFailure = box.checked && says('running') && server().status === 'running';
@@ -2879,12 +2879,12 @@ function check(label, condition, detail) {
         const card = () => document.querySelector(`article[data-server-id="${id}"]`);
         box.click();
         await wait(200);
-        document.querySelector('#dialog [data-confirm]').click();
+        document.querySelector('#ask [data-confirm]').click();
         out.stopped = await until(() => !box.checked && says('stopped') && server().status !== 'running')
             && /Stopped/.test(card().textContent) && !card().querySelector('.card-band');
         box.click();
         await wait(100);
-        out.startAsksNothing = document.getElementById('dialogRoot').hidden;
+        out.startAsksNothing = !window.Ui.isDialogOpen();
         out.started = await until(() => box.checked && says('running') && server().status === 'running')
             && !!card().querySelector('.card-band');
         out.typedKept = host.isConnected && host.value === 'vpn.example.org' && server().endpoint_host !== host.value;
