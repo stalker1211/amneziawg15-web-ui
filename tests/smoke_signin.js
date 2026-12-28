@@ -1,9 +1,9 @@
-// Signing in, in a real browser: the page and its own script, the default password that has to
-// go, a changed one, the list of sign-ins, the monitor sign-in and the way out. At no point may
+// Signing in, in a real browser: the page and its own script, the first password, a changed
+// one, the list of sign-ins, the monitor sign-in and the way out. At no point may
 // an answer carry a challenge: that is what brings up the browser's own prompt.
 //
 // It CHANGES THE PASSWORD, twice: run it against a throwaway container on a fresh volume, which
-// still has admin/changeme.
+// has no password yet.
 //
 //   docker run -d --name awgpw --cap-add NET_ADMIN --device /dev/net/tun -p 18080:80 amneziawg-web-ui:local
 //   node tests/smoke_signin.js http://127.0.0.1:18080
@@ -59,7 +59,8 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     const page = await open(mine);
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
     await page.goto(`${BASE}/`);
-    check('the panel leads to the sign-in page', path(page) === '/login', page.url());
+    check('a new panel leads to its first page, which asks for a password and says for whom', path(page) === '/login'
+        && /has no password yet.*You will sign in as admin\./.test(await note(page)) && await page.title() === 'Choose a password · AmneziaWG Web UI', await note(page));
     const theme = () => page.evaluate(() => `${document.body.classList.contains('dark')}:${localStorage.getItem('amnezia_theme')}`);
     const themes = [await theme()];
     await page.click('#theme');
@@ -83,19 +84,27 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await page.bringToFront();
     check('the digits move, and stand still for whoever asks for less motion', still && await moves(page), { still });
 
-    await signIn(page, 'not-the-password');
-    check('a wrong password: said, the name kept, the password not', path(page) === '/login' && /Wrong user name or password/.test(await note(page))
-        && await page.evaluate(() => document.getElementById('user').value !== '' && document.getElementById('password').value === ''), await note(page));
-
-    // --- the default password ----------------------------------------------------------------
-    await signIn(page, 'changeme');
-    check('changeme leads to choosing another', path(page) === '/' && /default password/.test(await note(page)), await note(page));
-    check('and to nothing else', await page.evaluate(async () => (await fetch('/api/servers')).status) === 403);
+    // --- the first password ------------------------------------------------------------------
+    const changeme = `Basic ${Buffer.from(`${USER}:changeme`).toString('base64')}`;
+    const opened = [];
+    for (const at of ['/', '/api/servers']) opened.push((await fetch(BASE + at, { redirect: 'manual', headers: { Authorization: changeme } })).status);
+    check('changeme opens nothing', opened.join(' ') === '303 403', opened);
+    // A form on another site, sent by this very browser.
+    const elsewhere = await open(mine);
+    await elsewhere.setContent(`<form method="post" action="${BASE}/login"><input name="password" value="${SECOND}"><input name="repeat" value="${SECOND}"><button>x</button></form>`);
+    await Promise.all([elsewhere.waitForNavigation({ waitUntil: 'load' }), elsewhere.click('button')]);
+    check('a form on another site chooses nothing', path(elsewhere) === '/login' && /has no password yet/.test(await note(elsewhere)), await note(elsewhere));
+    await elsewhere.close();
+    await page.bringToFront();
+    await page.reload(); // what was typed goes
     const choose = async (password, repeat = password) => {
-        await page.type('#password', password);
-        await page.type('#repeat', repeat);
-        await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.btn-primary')]);
-        return note(page);
+        for (;;) {
+            await page.type('#password', password);
+            await page.type('#repeat', repeat);
+            await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.btn-primary')]);
+            if (!/Too many tries/.test(await note(page))) return note(page);
+            await sleep(6500);
+        }
     };
     const refused = [await choose('short'), await choose('123456789987654321'), await choose('amneziawg-admin-1'), await choose(FIRST, `${FIRST}x`)];
     check('a short, a common, a made-up one and a wrong repeat are refused, each with why',
@@ -110,6 +119,10 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await other.setUserAgent(PHONE);
     await other.setJavaScriptEnabled(false);
     await other.goto(`${BASE}/`);
+    check('there is a password now: a sign-in page like any', path(other) === '/login' && await other.title() === 'Sign in · AmneziaWG Web UI' && !await note(other), await note(other));
+    await signIn(other, 'not-the-password');
+    check('a wrong password: said, the name kept, the password not', path(other) === '/login' && /Wrong user name or password/.test(await note(other))
+        && await other.$eval('#user', (e) => /** @type {HTMLInputElement} */ (e).value) !== '' && await other.$eval('#password', (e) => /** @type {HTMLInputElement} */ (e).value) === '', await note(other));
     await signIn(other, FIRST);
     check('signing in works without the script', path(other) === '/' && await other.title() === 'AmneziaWG Web UI', other.url());
     await other.setJavaScriptEnabled(true);

@@ -8,8 +8,8 @@
 1. Build the image (`amneziawg-web-ui:check`, never `:local`).
 2. The image carries the tree: md5 of every tracked file in web-ui/ and scripts/. Easy
    to be fooled here by hand, since day-to-day testing bind-mounts the source.
-3. Boot it without a bind mount, on the default admin/changeme: the API answers 403, and
-   signing in leads to choosing another password (2.14.9). With that one / gives 200, without
+3. Boot it without a bind mount and without a password: the API answers 403, and the first
+   page asks for one (2.14.9). With that one / gives 200, without
    it or with a wrong one the way to /login; every script loads; a form POST gets 415;
    .htpasswd is root:nginx 640. Then sign-ins over boots: NGINX_PASSWORD unchanged keeps them,
    a new one ends them, and the page says so. Then the monitor sign-in (2.11):
@@ -75,7 +75,7 @@ REPO = Path(__file__).resolve().parent.parent
 IMAGE, NAME, CLIENT, PORT = "amneziawg-web-ui:check", "awg-release-check", "awg-release-client", 18099
 MONITOR, MONITOR_PORT = "awg-release-monitor", 18100  # the monitor sign-in's container and volume
 SIGNIN, SIGNIN_PORT = "awg-release-signin", 18101  # sign-ins over boots, then gate_check.py; with a volume
-FRESH, FRESH_PORT = "awg-release-fresh", 18102  # smoke_signin.js, from admin/changeme on
+FRESH, FRESH_PORT = "awg-release-fresh", 18102  # smoke_signin.js, from the first password on
 PASSWORD = "plum-harbor-tuesday"  # chosen in place of the default one
 HOST = "awg.check"  # the panel's alias on its network: what client configs dial
 BASE = f"http://127.0.0.1:{PORT}"
@@ -140,10 +140,11 @@ def sign_in(password, base=BASE):
 
 
 def choose_password(base=BASE):
-    """From admin/changeme to PASSWORD, as the page asks: what a refused one and a good one answer."""
-    ticket = sign_in("changeme", base)
-    common = "123456789987654321"
-    return [form("/signin/password", {"password": p, "repeat": p}, ticket, base)[0] for p in (common, PASSWORD)]
+    """PASSWORD for the first one, as the page asks for it: what one without the page's code, a
+    common one and a good one answer."""
+    code = re.search(r'name="code" value="([^"]+)"', form("/login", None, base=base)[1])
+    tries = (("", PASSWORD), (code and code.group(1), "123456789987654321"), (code and code.group(1), PASSWORD))
+    return [form("/login", {"code": sent, "password": p, "repeat": p}, base=base)[0] for sent, p in tries]
 
 
 def api(method, path, data=None):
@@ -553,9 +554,9 @@ def main():
         if not check("the page answers", wait(lambda: http("GET", "/login", password=None)[0] == 200)):
             sys.exit(f"\nStopped: nothing answers on {BASE} (docker logs {NAME})")
         got = [http("GET", path, password="changeme")[0] for path in ("/", "/api/servers")]
-        check("changeme opens nothing: / leads to the sign-in, the API 403", got == [303, 403], got)
+        check("changeme opens nothing: / leads to the first page, the API 403", got == [303, 403], got)
         got = choose_password()
-        check("another is chosen on the page, a common one refused", got == [400, 303], got)
+        check("a password is chosen there, but not from another page, and no common one", got == [403, 400, 303], got)
         got = [http("GET", path, password=p)[0] for path in ("/", "/api/servers") for p in (PASSWORD, None, "wrong")]
         check("with the password 200; without it or with a wrong one / leads to /login, the API 401",
               got == [200, 303, 303, 200, 401, 401], got)  # fmt: skip

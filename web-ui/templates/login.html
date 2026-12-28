@@ -3,7 +3,8 @@
 {#- The sign-in page (routes/signin.py), open to anyone: nothing here says what the panel holds,
     where it is or which version it runs, so the files carry no ?v= either. It works without its
     script, which only sets the theme, shows a password and draws the digits. `step` is what is
-    asked: a name and a password, or `choose`, another password for the default one. #}
+    asked: a name and a password, or `choose`, the panel's first password, where `code` shows that
+    the form came from this page. #}
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -61,11 +62,12 @@
             <canvas id="digits" aria-hidden="true"></canvas>
             <div class="lg-top"><img class="lg-mark" src="{{ url_for('static', filename='logo.png') }}" alt=""><h1 class="lg-title {{ ink }}">AmneziaWG Web UI</h1></div>
             {%- if step == 'choose' %}
-            <form class="lg-form lg-wide" method="post" action="/signin/password">
+            <form class="lg-form lg-wide" method="post" action="/login">
                 {%- if error %}{{ note('callout-red', '✗', error) }}
                 {%- elif pinned %}{{ note('callout-amber', '⚠\uFE0E', 'The password is still changeme, set by NGINX_PASSWORD. Give the variable a new value and restart the container.') }}
-                {%- else %}{{ note('callout-amber', '⚠\uFE0E', 'This panel still has its default password. Choose your own: at least 8 characters; longer is better.') }}{% endif %}
+                {%- else %}{{ note('callout-amber', '⚠\uFE0E', 'This panel has no password yet. Choose one: at least 8 characters; longer is better. You will sign in as ' ~ user ~ '.') }}{% endif %}
                 {%- if not pinned %}
+                <input type="hidden" name="code" value="{{ code }}">
                 <input class="lg-unseen" name="user" value="{{ user }}" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
                 {{- password('password', 'New password', 'new-password') }}
                 {{- password('repeat', 'Repeat it', 'new-password') }}

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core.settings import Access, Settings
+from core.settings import Access, Settings, WrongPassword
 from core.tickets import END
 from routes.signin import OPEN, browser_name
 
@@ -165,12 +165,14 @@ class SignInTests(SignInCase):
         self.assertEqual(self.events(), [])
 
     def test_the_password_is_hashed_whatever_the_name(self):
+        self.browser().get("/login")  # whether it is `changeme` is hashed once a file
         for user in ("admin", "mallory"):
             with mock.patch.object(Access, "hash_password", return_value="$6$no") as hashed:
                 self.sign_in(self.browser(), "wrong-password", user)
             hashed.assert_called_once()
 
     def test_a_password_openssl_would_cut_is_not_hashed(self):
+        self.browser().get("/login")  # whether it is `changeme` is hashed once a file
         for password in ("x" * 257, "я" * 129, PASSWORD + "\0more", f"{PASSWORD}\nmore"):
             with mock.patch.object(Access, "hash_password") as hashed:
                 self.assertEqual(self.sign_in(self.browser(), password).status_code, 403)
@@ -312,8 +314,9 @@ class ChangedPasswordTests(SignInCase):
         self.assertEqual(self.checked(mine), 204)
 
 
-class DefaultPasswordTests(SignInCase):
-    """While the password is `changeme`: signing in leads to choosing another, and to nothing else."""
+class FirstPasswordTests(SignInCase):
+    """While the password is `changeme` there is none yet: the page asks for the first one, and
+    nothing else opens."""
 
     NEW = "another-harbor-friday"
 
@@ -321,44 +324,87 @@ class DefaultPasswordTests(SignInCase):
         super().setUp()
         self.write("changeme")
 
-    def choose(self, client, password, repeat=None):
-        return client.post("/signin/password", data={"password": password, "repeat": password if repeat is None else repeat})
+    def code(self, client):
+        """What stands hidden in the page's form, as the browser sends it back."""
+        return re.search(r'name="code" value="([^"]+)"', client.get("/login").get_data(as_text=True)).group(1)
 
-    def panel(self, client):
-        """What `/` shows in the panel's place."""
-        with self.app.test_request_context("/", headers={"Cookie": f"awg_ticket={client.get_cookie('awg_ticket').value}"}):
+    def choose(self, client, password, repeat=None, **fields):
+        sent = {"code": self.code(client), "password": password, "repeat": password if repeat is None else repeat, **fields}
+        return client.post("/login", data=sent)
+
+    def panel(self):
+        """What `/` answers in the panel's place."""
+        with self.app.test_request_context("/"):
             return self.app.instead_of_the_panel()
+
+    def test_the_first_page_asks_for_a_password(self):
+        response = self.browser().get("/login")
+        self.assertEqual((response.status_code, response.headers["Cache-Control"]), (200, "no-store"))
+        self.assertNotIn("Set-Cookie", response.headers)
+        text = response.get_data(as_text=True)
+        self.assertIn("This panel has no password yet.", text)
+        self.assertIn("You will sign in as admin.", text)
+        self.assertRegex(text, r'<form[^>]*method="post"[^>]*action="/login"')
+        self.assertEqual(text.count('autocomplete="new-password"'), 2)
+        self.assertNotIn("current-password", text)
+        self.assertEqual((self.panel().status_code, self.panel().headers["Location"]), (303, "/login"))
+
+    def test_it_names_who_will_sign_in(self):
+        self.write("changeme", user="<b>ops</b>")  # NGINX_USER
+        text = self.browser().get("/login").get_data(as_text=True)
+        self.assertIn("You will sign in as &lt;b&gt;ops&lt;/b&gt;.", text)
 
     def test_the_api_answers_403_and_the_summary_goes_on(self):
         client = self.browser()
-        self.sign_in(client, "changeme")
         for method, path in (("GET", "/api/servers"), ("GET", "/api/events"), ("GET", "/api/settings"), ("POST", "/api/settings"),
                              ("POST", "/api/logout"), ("DELETE", "/api/servers/x"), ("GET", "/api/nothing")):  # fmt: skip
             response = client.open(path, method=method, json={})
             self.assertEqual(response.status_code, 403, path)
-            self.assertIn("default password", response.get_json()["error"])
+            self.assertIn("no password of its own", response.get_json()["error"])
         self.assertEqual(client.get("/api/summary").status_code, 200)  # a credential of its own
 
-    def test_choosing_opens_the_panel_and_ends_the_old_ticket(self):
+    def test_choosing_opens_the_panel(self):
         client, other = self.browser(), self.browser()
-        for each in (client, other):
-            self.assertEqual(self.sign_in(each, "changeme").status_code, 303)
-        old = client.get_cookie("awg_ticket").value
-        text = self.panel(client).get_data(as_text=True)
-        self.assertRegex(text, r'<form[^>]*action="/signin/password"')
-        self.assertEqual(text.count('autocomplete="new-password"'), 2)
         response = self.choose(client, self.NEW)
         self.assertEqual((response.status_code, response.headers["Location"]), (303, "/"))
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertTrue(self.access.verify(self.NEW))
-        self.assertNotEqual(client.get_cookie("awg_ticket").value, old)
         self.assertEqual((self.checked(client), self.checked(other)), (204, 401))
         self.assertEqual(client.get("/api/servers").status_code, 200)
-        self.assertIsNone(self.panel(client))
-        self.assertEqual(self.events()[-1], ("access.change", {"user_changed": False}))
+        self.assertIsNone(self.panel())
+        # Who chose it is in Activity, as whoever signs in.
+        signed_in = ("auth.ok", {"address": "192.0.2.7", "browser": "Chrome on Windows"})
+        self.assertEqual(self.events(), [("access.change", {"user_changed": False}), signed_in])
+        self.assertRegex(other.get("/login").get_data(as_text=True), r'<input[^>]*name="user"[^>]*autocomplete="username"')
+        self.assertEqual(self.sign_in(other, self.NEW).status_code, 303)
+
+    def test_nobody_signs_in_with_changeme(self):
+        for password in ("changeme", PASSWORD):  # or on a page from before a restart
+            response = self.sign_in(self.browser(), password)
+            self.assertEqual(response.status_code, 403)
+            self.assertNotIn("Set-Cookie", response.headers)
+            self.assertIn("This panel has no password yet.", response.get_data(as_text=True))
+        self.assertEqual(self.events(), [])
+
+    def test_a_form_on_another_site_chooses_nothing(self):
+        # The browser of somebody at home would send it, with the changeme it may have cached.
+        client = self.browser(authorization="Basic YWRtaW46Y2hhbmdlbWU=")
+        fields = {"password": self.NEW, "repeat": self.NEW}
+        for sent, said in (({}, "no password yet"), ({"code": ""}, "has restarted"), ({"code": "Я"}, "has restarted"),
+                           ({"code": self.code(client) + "x"}, "has restarted")):  # fmt: skip
+            response = client.post("/login", data={**fields, **sent})
+            self.assertEqual(response.status_code, 403)
+            self.assertNotIn("Set-Cookie", response.headers)
+            self.assertIn(said, response.get_data(as_text=True))
+            self.assertTrue(self.access.is_default())
+
+    def test_each_start_has_another_code(self):
+        again, _ = build_app(manager=self.manager, access=self.access)
+        self.assertNotEqual(self.code(self.browser()), self.code(again.test_client()))
+        self.assertGreater(len(self.code(self.browser())), 40)
 
     def test_a_weak_one_is_refused_with_the_reason(self):
         client = self.browser()
-        self.sign_in(client, "changeme")
         for password, repeat, why in (
             ("changeme", None, "common"), ("short", None, "at least 8"), ("123456789987654321", None, "common"),
             ("amnezia-admin-1234", None, "tried first"), (self.NEW, "another-harbor-monday", "differ"), ("", None, "at least 8"),
@@ -370,38 +416,42 @@ class DefaultPasswordTests(SignInCase):
                 self.assertNotIn(password, text)
         self.assertTrue(self.access.is_default())
 
-    def test_the_password_alone_does_not_choose(self):
-        # A browser that cached admin/changeme would send it along with a form from any site.
-        client = self.browser(authorization="Basic YWRtaW46Y2hhbmdlbWU=")
-        response = self.choose(client, self.NEW)
-        self.assertEqual((response.status_code, response.headers["Location"]), (303, "/login"))
-        self.assertTrue(self.access.is_default())
-        with self.app.test_request_context("/"):
-            self.assertEqual(self.app.instead_of_the_panel().headers["Location"], "/login")
-
-    def test_it_changes_the_default_one_alone(self):
+    def test_it_chooses_the_first_one_alone(self):
+        client = self.browser()
+        code = self.code(client)
         self.write(PASSWORD)
-        client = self.signed_in()
-        self.assertEqual(self.choose(client, self.NEW).headers["Location"], "/")
+        response = client.post("/login", data={"code": code, "password": self.NEW, "repeat": self.NEW})
+        self.assertEqual(response.status_code, 403)  # a sign-in now, and a wrong one
         self.assertTrue(self.access.verify(PASSWORD))
 
-    def test_pinned_by_the_variable_the_page_says_so(self):
-        self.access.environ = {"NGINX_PASSWORD": "changeme"}
+    def test_of_two_at_once_the_second_signs_in(self):
         client = self.browser()
-        self.sign_in(client, "changeme")
-        text = self.panel(client).get_data(as_text=True)
+        with mock.patch.object(Access, "change", side_effect=WrongPassword):
+            response = self.choose(client, self.NEW)
+        self.assertEqual((response.status_code, response.headers["Location"]), (303, "/login"))
+        self.assertNotIn("Set-Cookie", response.headers)
+
+    def test_pinned_by_the_variable_the_page_says_so(self):
+        client = self.browser()
+        code = self.code(client)
+        self.access.environ = {"NGINX_PASSWORD": "changeme"}
+        text = client.get("/login").get_data(as_text=True)
         self.assertIn("NGINX_PASSWORD", text)
         self.assertNotIn("<input", text)
-        self.assertEqual(self.choose(client, self.NEW).status_code, 400)
+        sent = client.post("/login", data={"code": code, "password": self.NEW, "repeat": self.NEW})
+        self.assertEqual(sent.status_code, 400)
         self.assertTrue(self.access.is_default())
 
     def test_a_password_that_cannot_be_written_is_said(self):
-        client = self.browser()
-        self.sign_in(client, "changeme")
         with mock.patch.object(Access, "_write", side_effect=OSError(28, "No space left on device")):
-            response = self.choose(client, self.NEW)
+            response = self.choose(self.browser(), self.NEW)
         self.assertEqual(response.status_code, 500)
         self.assertIn("No space left on device", response.get_data(as_text=True))
+
+    def test_too_many_tries_leave_the_form(self):
+        text = self.browser().get("/signin/slow").get_data(as_text=True)  # what nginx shows with its 429
+        self.assertIn("Too many tries.", text)
+        self.assertIn('name="repeat"', text)
 
 
 class SignOutTests(SignInCase):

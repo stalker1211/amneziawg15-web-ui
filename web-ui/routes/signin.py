@@ -3,7 +3,8 @@ way out, and the list of sign-ins in ⚙ → Access.
 
 GET  /login                the page; with a good ticket, on to the panel
 POST /login                {user, password}, a plain form: a ticket in a cookie and a 303 to /
-POST /signin/password      {password, repeat}: another password for the default one, a plain form too
+                           While the panel has no password of its own (it is `changeme`), both are the
+                           choice of the first one instead: {code, password, repeat}
 GET  /signin/slow          the page nginx shows with a 429 (internal)
 GET  /signin/check         204 or 401: nginx's auth_request, on every request (internal)
 POST /api/logout           ends this browser's ticket
@@ -16,7 +17,8 @@ is open, so nothing here may tell a stranger more than whether the name and the 
 right together: no version, no address, no server's name.
 
 No check of Origin on POST /login: the panel's Referrer-Policy makes the browser send "null". It
-needs none, since a sign-in from another site needs the password; what a ticket lets one do is
+needs none, since a sign-in from another site needs the password, and the choice of the first one the
+code that stands in its page; what a ticket lets one do is
 under /api/, where core/guards.py asks for JSON, and SameSite=Lax keeps the cookie off a form that
 another site sends.
 """
@@ -160,7 +162,7 @@ class SignIn:
 
 
 def register_signin_routes(app, signin):
-    """Returns what `/` asks first: a page to show in the panel's place, or None."""
+    """Returns what `/` asks first: where to go in the panel's place, or None."""
     signin_bp = Blueprint("signin_routes", __name__)
     access, tickets = signin.access, signin.tickets
 
@@ -176,8 +178,25 @@ def register_signin_routes(app, signin):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    # In the form that chooses the first password, where nobody has signed in yet: a form on another
+    # site, sent by the browser of somebody at home, would set one that only that site knows. It
+    # cannot read this page. Whoever can may as well choose the password, so one code for as long as
+    # the panel runs is enough.
+    code = secrets.token_urlsafe(32)
+
+    def choose(status=200, error=None):
+        return page(status, step="choose", user=access.user(), pinned=access.pinned("NGINX_PASSWORD"), code=code, error=error)
+
+    def into_the_panel(line):
+        response = signin.give(redirect("/", 303), line)
+        signin.record("auth.ok", address=client_address(), browser=signin.browser())
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @signin_bp.route("/login", methods=["GET"])
     def show():
+        if access.is_default():
+            return choose()
         if signin.ticket():
             return redirect("/", 303)
         return page(note_name="changed" if signin.outdated() else None)
@@ -185,60 +204,56 @@ def register_signin_routes(app, signin):
     @signin_bp.route("/login", methods=["POST"])
     def sign_in():
         """nginx has counted the try (5 at once, 10 a minute from an address)."""
+        if access.is_default():
+            return choose_the_first()
         user, password = request.form.get("user", ""), request.form.get("password", "")
         line = access.fingerprint()  # before the check: a password changed meanwhile is not signed in with
         if not line:
             # The page tells a stranger no more than of a wrong password, so the log has to.
             logger.error(
-                "Nobody can sign in: %s holds no password. A restart of the container without that file "
-                "brings back the default one; NGINX_PASSWORD sets another",
+                "Nobody can sign in: %s holds no password. After a restart of the container without that "
+                "file the page asks for a new one; NGINX_PASSWORD sets one too",
                 access.path,
             )
         if not line or not access.signs_in(user, password):
             shown = sanitize_config_value(user)[:64]
             signin.manager.auth_log.count(client_address(), shown)
             return page(403, note_name="wrong", user=shown)
-        response = redirect("/", 303)
-        signin.give(response, line)
-        signin.record("auth.ok", address=client_address(), browser=signin.browser())
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    def choose(status=200, error=None):
-        return page(status, step="choose", user=access.user(), pinned=access.pinned("NGINX_PASSWORD"), error=error)
+        return into_the_panel(line)
 
     def instead_of_the_panel():
-        """What `/` shows while the password is the default one, else None: the choice of another.
-        Whoever came with the password alone signs in first, for the ticket the choice needs."""
-        if not access.is_default():
-            return None
-        return choose() if signin.ticket() else redirect("/login", 303)
+        """Where `/` leads while the panel has no password of its own, else None."""
+        return redirect("/login", 303) if access.is_default() else None
 
-    @signin_bp.route("/signin/password", methods=["POST"])
-    def choose_password():
-        """Only with a ticket: a password that the browser cached comes along with a form from
-        any site. The old password is not asked for, since it is `changeme` and was just typed."""
-        if not signin.ticket():
-            return redirect("/login", 303)
-        if not access.is_default():
-            return redirect("/", 303)
+    def choose_the_first():
+        """The first password, and the panel with it: nobody signs in with `changeme`, which only
+        marks that there is none yet and stands in README for anybody to read."""
+        sent = request.form.get("code")
+        if sent is None:  # a sign-in page opened before, or another site's form
+            return choose(403)
+        if not hmac.compare_digest(sent.encode("utf-8", "replace"), code.encode()):
+            return choose(403, "The panel has restarted since this page was opened. Choose the password again.")
         password = request.form.get("password", "")
         if password != request.form.get("repeat", ""):
             return choose(400, "The password and its repeat differ.")
         try:
             line = access.change(access.DEFAULT_PASSWORD, password=password)
+        except WrongPassword:  # somebody chose one this very moment
+            return redirect("/login", 303)
         except ValueError as error:
             return choose(400, f"{error}.")
         except OSError as error:
             logger.error("The new password could not be written: %s", error)
             return choose(500, f"It could not be saved: {error.strerror or type(error).__name__}.")
-        logger.info("The default password was changed on the sign-in page")
+        logger.info("The panel's first password was chosen on its page")
         signin.manager.activity.record("change", "access.change", detail={"user_changed": False})
         signin.line_changed(line)
-        return signin.give(redirect("/", 303), line)
+        return into_the_panel(line)
 
     @signin_bp.route("/signin/slow")
     def slow():
+        if access.is_default():
+            return choose(error="Too many tries. Wait a minute, then try again.")
         return page(note_name="slow")
 
     @signin_bp.route("/signin/check")

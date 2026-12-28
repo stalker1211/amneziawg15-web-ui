@@ -13,8 +13,8 @@ fi
 # reads it and the panel's settings drawer changes it (core/settings.py Access). One
 # rule, as for every setting: NGINX_PASSWORD, when set, writes through at every boot
 # (and doubles as recovery: set it, restart, remove it); otherwise the stored one
-# stays; with neither it is admin/changeme, and the panel does nothing but ask for another
-# while it is (it checks the hash). NGINX_USER renames the stored user.
+# stays; with neither it is admin/changeme, by whose hash the panel knows that it has none yet: it
+# opens nothing and its page asks for the first one. NGINX_USER renames the stored user.
 HTPASSWD=/etc/amnezia/.htpasswd
 mkdir -p /etc/amnezia
 
@@ -68,7 +68,7 @@ elif [ -s "$HTPASSWD" ]; then
 else
     user="${NGINX_USER:-admin}"
     write_htpasswd "$HTPASSWD" "$user" "$(hash_password changeme)" \
-        && echo "WARNING: Basic Auth is $user/changeme (no NGINX_PASSWORD, nothing stored): sign in and choose another, nothing else works until then"
+        && echo "WARNING: no password yet (no NGINX_PASSWORD, nothing stored): open the panel's page and choose one for '$user', nothing else works until then"
 fi
 
 # The monitor sign-in: a second credential, user `monitor`, that opens GET /api/summary

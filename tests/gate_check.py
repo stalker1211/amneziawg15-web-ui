@@ -236,7 +236,7 @@ def main():
     ):  # fmt: skip
         kept_out = [
             (method, path, answer[0]) for method, path in every
-            if path not in own and path != "/signin/password" and (refused(path, answer := panel.ask(method, path, **credentials)) or answer[0] >= 500)
+            if path not in own and (refused(path, answer := panel.ask(method, path, **credentials)) or answer[0] >= 500)
         ]  # fmt: skip
         check(f"{len(every)} routes take {name}", not kept_out, kept_out[:5])
 

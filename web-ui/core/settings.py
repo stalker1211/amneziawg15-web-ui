@@ -304,8 +304,8 @@ class Access:
     and routes/signin.py for the page.
 
     scripts/start.sh writes it at boot: from NGINX_PASSWORD when set (and NGINX_USER
-    renames it), else it keeps the stored one, else admin/changeme, which opens nothing but the
-    choice of another (routes/signin.py). The drawer changes it here, after checking the
+    renames it), else it keeps the stored one, else admin/changeme, which opens nothing: it marks
+    that the page has to ask for the first one (routes/signin.py). The drawer changes it here, after checking the
     current password. Hashes are SHA-512 crypt ($6$) from
     `openssl passwd`, which reads the password on stdin, never argv.
 

@@ -1,4 +1,4 @@
-"""Request guards: anti-CSRF for the API, no API on the default password, and no answer of the
+"""Request guards: anti-CSRF for the API, no API before a password is chosen, and no answer of the
 API kept by the browser.
 
 Kept out of app.py, which builds the whole app at import time (a real
@@ -19,12 +19,12 @@ def install_guards(app, access=None):
 
     @app.before_request
     def refuse_the_default_password():
-        """While the password is `changeme` the API does nothing for anyone: all there is to do is
-        to choose another, on the page (routes/signin.py). The summary has a password of its own."""
+        """While the password is `changeme`, which marks that none has been chosen, the API does
+        nothing for anyone: all there is to do is to choose one, on the page (routes/signin.py). The summary has a password of its own."""
         if access is None or not request.path.startswith("/api/") or request.path == "/api/summary":
             return None
         if access.is_default():
-            return jsonify({"error": "The panel is on its default password: sign in on its page and choose another"}), 403
+            return jsonify({"error": "The panel has no password of its own yet: open its page and choose one"}), 403
         return None
 
     @app.before_request

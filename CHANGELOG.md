@@ -6,9 +6,9 @@ A sign-in page in place of the browser's own prompt, which iPhone and iPad could
 re-import its config.
 
 ### Before you update
-- **A panel still on `changeme` opens nothing until you choose another password.** Sign in on the page and it asks for
-  one; until then the API answers `403`. The VPN runs on. If `NGINX_PASSWORD` sets `changeme`, give the variable a new
-  value.
+- **A panel still on `changeme` opens nothing until you choose a password.** Its page asks for one, with no sign-in
+  before it; until then the API answers `403`. The VPN runs on. If `NGINX_PASSWORD` sets `changeme`, give the variable
+  a new value: the page only says so. Any other password goes on working.
 - **Scripts go on working** when they send the password themselves (`curl -u`). A tool that waits to be asked for it
   has to be told to send it: `wget --auth-no-challenge`. One that changes the user name or the password sends that
   alone: `POST /api/settings` takes no settings beside it.
@@ -19,6 +19,8 @@ re-import its config.
 ### Signing in
 - **A page, for people.** Password managers fill it, on iPhone and iPad too, and offer a strong password where a
   new one is asked for.
+- **A new panel asks for a password as it is first opened**, in place of `admin` / `changeme`. You then sign in as
+  `admin`, or as `NGINX_USER` says.
 - **A sign-in lasts 30 days**, or 14 without use, and over restarts and updates. A changed password or user name ends
   every other one for good, `NGINX_PASSWORD` and `NGINX_USER` included.
 - **Who is signed in** is in ⚙ → Access: the browser, its address, since when and last used, with *Sign out* for

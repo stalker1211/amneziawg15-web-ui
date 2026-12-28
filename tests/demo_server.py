@@ -644,7 +644,7 @@ def main():
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on; 0.0.0.0 for the LAN (no sign-in!)")
     parser.add_argument("--empty", action="store_true", help="start with no servers")
-    parser.add_argument("--default", action="store_true", help="on the default password, as a fresh volume")
+    parser.add_argument("--default", action="store_true", help="without a password yet, as a fresh volume")
     parser.add_argument("--label", default="demo · example data", help="build label under the heading")
     parser.add_argument("--day-time", metavar="HH:MM", help="play the invented day as if it were HH:MM now (screenshots)")
     args = parser.parse_args()
@@ -657,7 +657,7 @@ def main():
     app = create_flask_app(str(web_ui / "templates"), str(web_ui / "static"))
     # Settings as a deployment would have them: AWG_LOG_LEVEL pinned by its variable (the
     # drawer shows it read-only), the rest stored. The sign-in is admin with PASSWORD, or with
-    # --default the changeme of a fresh volume, which opens only the choice of another.
+    # --default the changeme of a fresh volume: the page asks for the first password.
     Path(tmp, "web_config.json").write_text(
         json.dumps({"servers": [], "settings": {"log_level": "INFO"}}),
         encoding="utf-8",

@@ -29,9 +29,8 @@ docker run -d --name amnezia-web-ui \
   stalker1211/amneziawg15-web-ui:latest
 ```
 
-Open `http://<host>:8080`, sign in as `admin` / `changeme`, choose a password of your own (the panel does
-nothing else until then), add a server. The first server gets port 51820; publish a UDP port for each further
-one. Compose and variables: [Docker Deployment](#-docker-deployment).
+Open `http://<host>:8080`, choose a password (the panel does nothing else until then; you will sign in as
+`admin`), add a server. The first server gets port 51820; publish a UDP port for each further one. Compose and variables: [Docker Deployment](#-docker-deployment).
 
 ## ✨ Features
 
@@ -246,7 +245,7 @@ An invalid value is logged and ignored.
 
 | Variable | Default | Setting |
 |----------|---------|---------|
-| `NGINX_USER` / `NGINX_PASSWORD` | `admin` / `changeme` | The sign-in, stored hashed in `/etc/amnezia/.htpasswd`; `changeme` opens only the choice of another password; see [Security](#security) |
+| `NGINX_USER` / `NGINX_PASSWORD` | `admin` / none | The sign-in, stored hashed in `/etc/amnezia/.htpasswd`; without a password the page asks for one as it is first opened; `changeme` counts as none and opens nothing; see [Security](#security) |
 | `MONITOR_PASSWORD` | *(none)* | A second sign-in, user `monitor`, for a dashboard: it opens `GET /api/summary` and nothing else. Not needed when it is set in ⚙; see [Security](#security) |
 | `ENABLE_GEOIP` | `1` | Country, city and owner of endpoint, public and egress IPs (asks ipapi.co, and ipinfo.io when that fails) |
 | `GEOIP_PROVIDER` | `ipapi.co` | Where those places come from: ipapi.co, or the `https://` base URL of a service answering `<url>/<ip>/json/` in ipapi.co's shape (a local GeoLite2 lookup keeps addresses on your network); when it fails, ipapi.co answers, then ipinfo.io. ⚙ → Privacy can test it and shows how it has answered |
@@ -434,7 +433,7 @@ send them (`wget --auth-no-challenge`). `/api/summary` takes only the monitor si
 must send `Content-Type: application/json`** (`415` otherwise): this stops another site's page from driving
 the API as you.
 
-`401` is no sign-in or a wrong one, `403` a panel still on `changeme`, `429` too many requests with a password
+`401` is no sign-in or a wrong one, `403` a panel that has no password yet, `429` too many requests with a password
 at once (100, then 5 a second from an address).
 
 | Method | Path | Purpose |
@@ -567,13 +566,13 @@ People sign in on a page; scripts send the password with each request. There is 
 > Over plain `http://` the password and the sign-in's cookie can be read on the way, and the page says so. Use
 > it on a network you trust, and put a reverse proxy with HTTPS in front for any other.
 
-A new volume signs in with `admin` / `changeme`, and then asks for another password and does nothing else until
-it has one. A new password has 8 characters or more (longer is better, and a few words are fine) and is none of
+A new panel asks for a password as its page is first opened, and does nothing else until it has one. Whoever opens
+it first chooses it, so do that right after the install, or set `NGINX_PASSWORD`. A new password has 8 characters or more (longer is better, and a few words are fine) and is none of
 the common ones, nor little more than words like `admin` or `amnezia`; one that was set before goes on working. Change it in **⚙ → Access →
 Change password**: that signs every other browser out. It is stored hashed (SHA-512 crypt) in
 `/etc/amnezia/.htpasswd` and survives image updates; only that file's first line counts. `NGINX_PASSWORD` pins it
-instead (its fields turn read-only), which is also the way back in: set it, restart, sign in, remove it. Without that
-file a restart begins with `admin` / `changeme` again.
+instead (its fields turn read-only), which is also the way back in: set it, restart, sign in, remove it. So is deleting
+that file and restarting: the page then asks for a new one.
 
 **A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** lists the browsers
 signed in, with **Sign out** for this one and **End** for any other, or all of them at once; ending asks for your

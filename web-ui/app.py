@@ -79,7 +79,7 @@ events = EventBroadcaster()
 
 settings = Settings()
 access = Access(HTPASSWD_FILE)
-# The anti-CSRF JSON check, and no API on the default password (see core/guards.py).
+# The anti-CSRF JSON check, and no API before a password is chosen (see core/guards.py).
 install_guards(app, access)
 
 # The built-in new-server values: the form's first server (page_config), and what an
@@ -101,7 +101,10 @@ amnezia_manager = AmneziaManager(
 logging.getLogger().setLevel(settings.values["log_level"])
 logger.info("settings: %s", ", ".join(f"{k}={v} ({settings.sources[k]})" for k, v in settings.loggable().items()))
 if access.is_default():
-    logger.warning("The panel is on the default password (%s/changeme): sign in and choose another", access.user())
+    if access.pinned("NGINX_PASSWORD"):
+        logger.warning("NGINX_PASSWORD is still changeme, which opens nothing: give it another value and restart")
+    else:
+        logger.warning("The panel has no password yet: open its page and choose one, before anybody else does")
 for name, weak in access.weak_variables():
     logger.warning("%s goes on working, but Settings would refuse it as a new password: it %s", name, weak)
 
