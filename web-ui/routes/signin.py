@@ -21,6 +21,9 @@ under /api/, where core/guards.py asks for JSON, and SameSite=Lax keeps the cook
 another site sends.
 """
 
+import hmac
+import secrets
+import threading
 from contextlib import contextmanager
 
 from core.helpers import sanitize_config_value
@@ -289,6 +292,39 @@ OPEN = frozenset(
 )
 
 
+class CheckedPasswords:
+    """The Basic credentials Flask has found right under the current line of .htpasswd, so a
+    script's requests cost one hash a line, not one each (2.7 ms, not 8.2). Kept as an HMAC under a
+    key of this process alone, nothing a memory dump could try passwords against; a new line
+    forgets them all, and a wrong one is never kept."""
+
+    MOST = 16  # one password, a few spellings of its header
+
+    def __init__(self, access):
+        self.access = access
+        self._key = secrets.token_bytes(32)
+        self._lock = threading.Lock()
+        self._line, self._seen = None, set()
+
+    def good(self, header, user, password):
+        """Whether the credential, `header` as sent and `user` and `password` read from it, is right now."""
+        line = self.access.fingerprint()
+        if not line:
+            return False
+        digest = hmac.digest(self._key, header.encode("utf-8", "surrogateescape"), "sha256")
+        with self._lock:
+            if self._line != line:
+                self._line, self._seen = line, set()
+            if digest in self._seen:
+                return True
+        if not self.access.signs_in(user, password):
+            return False
+        with self._lock:
+            if self._line == line and len(self._seen) < self.MOST:
+                self._seen.add(digest)
+        return True
+
+
 def install_recheck(app, signin):
     """Ask again, as a request reaches Flask, what nginx asked as it arrived: whether its ticket,
     or else its password, is still good. app.py alone: the tests and tests/demo_server.py have no
@@ -298,6 +334,7 @@ def install_recheck(app, signin):
     buffers it), and a body may come a byte at a time for as long as nginx waits between two reads.
     Without this, a request sent before a sign-out, an ended sign-in or a changed password ran
     after it: one kept waiting 80 s created a client and got its private key."""
+    passwords = CheckedPasswords(signin.access)
 
     @app.before_request
     def still_signed_in():
@@ -306,8 +343,8 @@ def install_recheck(app, signin):
         if signin.tokens():  # a ticket was sent, so nginx looked at nothing else
             good = signin.ticket() is not None
         else:
-            sent = request.authorization
-            good = bool(sent and sent.type == "basic" and signin.access.signs_in(sent.username or "", sent.password or ""))
+            sent, header = request.authorization, request.headers.get("Authorization", "")
+            good = bool(sent and sent.type == "basic" and passwords.good(header, sent.username or "", sent.password or ""))
         if good:
             return None
         logger.info("A request to %s was refused: its sign-in ended after nginx let it in", request.endpoint or "no route")

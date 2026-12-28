@@ -525,6 +525,25 @@ class RecheckTests(SignInCase):
         self.assertEqual(self.with_password(self.NEW + "\0more").get("/api/servers").status_code, 401)
         self.assertEqual(self.with_password(self.NEW, user="Admin").get("/api/servers").status_code, 401)
 
+    def test_a_script_s_password_is_hashed_once_a_line(self):
+        def hashes(*clients):
+            with mock.patch.object(Access, "hash_password", wraps=Access.hash_password) as hashed:
+                statuses = [client.get("/api/servers").status_code for client in clients]
+            return statuses, hashed.call_count
+
+        self.signed_in().get("/api/servers")  # the default password's guard hashes once a file
+        script = self.with_password()
+        self.assertEqual(hashes(script), ([200], 1))
+        self.assertEqual(hashes(script, script, script), ([200] * 3, 0))
+        # A new line forgets it: the old password is refused, the new one hashed once, then kept.
+        self.signed_in().post("/api/settings", json={"access": {"current_password": PASSWORD, "password": self.NEW}})
+        self.assertEqual(script.get("/api/servers").status_code, 401)
+        new = self.with_password(self.NEW)
+        self.assertEqual(hashes(new, new, new), ([200] * 3, 1))
+        # A wrong one is never kept: each is hashed.
+        wrong = self.with_password("not-the-password")
+        self.assertEqual(hashes(wrong, wrong), ([401] * 2, 2))
+
     def test_a_ticket_sent_is_all_that_counts(self):
         client = self.with_password()
         client.set_cookie("awg_ticket", "A" * 43)
