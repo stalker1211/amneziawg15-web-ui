@@ -32,6 +32,11 @@ class AmneziaApp {
         this.trafficHistory = {};
         this.trafficAt = 0;
         this.lastResyncAt = 0;
+        this.resyncTimer = null; // a resync after one that failed (resyncSoon)
+        // GET /api/servers: how many were asked, and which of them the page shows.
+        this.serversAsked = 0;
+        this.serversShown = 0;
+        this.serversFailed = false;
         this.drawerCtx = null;
         // The Status switches being answered: a server's or a client's id → what was asked for
         // (toggleServer, toggleClientSuspend). Each its own, so one never holds up another.
@@ -41,6 +46,8 @@ class AmneziaApp {
         // The Activity ring, newest first (loadRecentActivity, then noteActivity), for the
         // cards' foot lines and the open health problems; the foot each card shows.
         this.recentActivity = [];
+        // The events that came while the ring is being loaded, else null.
+        this.activityPending = null;
         this.footHtml = {};
         // The stopped servers whose clients are shown (fold-clients).
         this.unfolded = new Set();
@@ -493,6 +500,7 @@ class AmneziaApp {
         if (this.events) {
             this.events.close();
             this.events = null;
+            this.lastResyncAt = 0; // what happens from here on is missed: the next stream resyncs
         }
     }
 
@@ -513,8 +521,7 @@ class AmneziaApp {
         this.eventsRetryTimer = setTimeout(() => this.openEvents(), 3000);
     }
 
-    // pageshow, visibilitychange and a stream opening tend to come together; one
-    // reload serves them all.
+    // The page's load and its first stream come together; one reload serves both.
     resyncAppState() {
         const now = Date.now();
         if (now - this.lastResyncAt < 2000) return;
@@ -522,6 +529,15 @@ class AmneziaApp {
         this.loadServers({ resync: true });
         this.loadPublicIp();
         this.loadRecentActivity();
+    }
+
+    // One of those got no answer, or an error: no event may come to ask again, so ask in a
+    // moment. A hidden tab does when it is shown.
+    resyncSoon() {
+        clearTimeout(this.resyncTimer);
+        this.resyncTimer = setTimeout(() => {
+            if (document.visibilityState === 'visible' && !this.api.signingIn) this.resyncAppState();
+        }, 5000);
     }
 
     // The header pill: "Live" while the stream is open (traffic arrives every 7 s),
@@ -657,9 +673,8 @@ class AmneziaApp {
 
     async loadPublicIp() {
         try {
-            const response = await this.apiFetch('/api/system/status');
-            const data = await response.json();
-            if (response.ok) this.noteBuild(data.build_label);
+            const data = await this.getJson('/api/system/status');
+            this.noteBuild(data.build_label);
             this.ipCheckSeconds = Number(data.ip_check_seconds) || 0;
             this.publicIpCheck = data.public_ip_check || null;
             this.geoipOn = data.geoip !== false;
@@ -675,21 +690,32 @@ class AmneziaApp {
                 }
             }
         } catch (error) {
-            console.error('Error loading public IP:', error);
+            console.error('Error loading public IP:', error); // what is shown stays
+            this.resyncSoon();
         }
     }
 
     // `resync`: the page may have missed ticks (a hidden tab, a new stream), so every
-    // running server's last hour is fetched again, not only a newly started one's.
+    // running server's last hour is fetched again, not only a newly started one's. An answer
+    // that a later request's overtook is older than what is shown, and dropped. Without an
+    // answer the cards stay, and it is asked again (resyncSoon).
     async loadServers({ resync = false } = {}) {
+        const asked = ++this.serversAsked;
         try {
             const servers = await this.getJson('/api/servers');
-            this.lastServers = Array.isArray(servers) ? servers : [];
-            this.renderServers(servers);
+            if (asked > this.serversShown) {
+                this.lastServers = Array.isArray(servers) ? servers : [];
+                this.renderServers(servers);
+                this.serversShown = asked;
+                this.serversFailed = false;
+            }
             this.loadTrafficHistory(resync);
         } catch (error) {
             console.error('Error loading servers:', error);
-            this.showServerError('Failed to load servers');
+            if (!this.serversShown) this.showServerError('Failed to load servers. Trying again…');
+            else if (!this.serversFailed && !this.api.signingIn) this.showTempMessage('Could not load the servers. Trying again…', 'error');
+            this.serversFailed = true;
+            this.resyncSoon();
         }
     }
 
@@ -711,7 +737,8 @@ class AmneziaApp {
         if (this.renderWaits) return;
 
         // A full render replaces every button, so a ⋯ menu would stay anchored to a
-        // detached one.
+        // detached one, and the focus would be lost.
+        const focused = serversList.contains(document.activeElement) ? document.activeElement : null;
         window.Ui.closeMenu();
         serversList.innerHTML = window.ServerUi.renderServersHtml({
             servers,
@@ -726,6 +753,7 @@ class AmneziaApp {
                 return this.footHtml[server.id];
             },
         });
+        if (focused) window.Ui.returnFocus(focused);
         this.renderAttention();
         this.syncDrawerState();
         window.Ui.syncTip(); // a tip over a button that is gone goes too
@@ -853,20 +881,30 @@ class AmneziaApp {
 
     // The Activity ring (GET /api/activity, newest first): the cards' foot lines and the
     // open health problems come from it; the stream's `activity` events keep it current.
+    // Events the stream brings meanwhile are kept, as in the dialog's loadActivity.
     async loadRecentActivity() {
+        const pending = this.activityPending = [];
         try {
             const body = await this.getJson('/api/activity');
-            this.recentActivity = Array.isArray(body?.events) ? body.events : [];
+            if (this.activityPending !== pending) return; // a newer request has it
+            const events = Array.isArray(body?.events) ? body.events : [];
+            const top = events[0]?.seq ?? 0;
+            this.recentActivity = [...pending.filter((e) => e.seq > top).sort((a, b) => b.seq - a.seq), ...events];
         } catch (error) {
             console.error('Error loading activity:', error);
+            if (this.activityPending !== pending) return;
+            this.activityPending = null;
+            this.resyncSoon();
             return;
         }
+        this.activityPending = null;
         this.refreshVerdicts();
     }
 
     // One SSE `activity` event; one at or below the newest seq is a duplicate.
     noteActivity(event) {
         if (!Number.isFinite(event?.seq)) return;
+        this.activityPending?.push(event);
         if (this.recentActivity.length && event.seq <= this.recentActivity[0].seq) return;
         this.recentActivity.unshift(event);
         if (this.recentActivity.length > 1000) this.recentActivity.length = 1000;
@@ -1055,7 +1093,7 @@ class AmneziaApp {
                 const local = this.trafficHistory[server.id];
                 const last = data.t[data.t.length - 1] ?? 0;
                 local?.t.forEach((t, i) => {
-                    if (t <= last) return;
+                    if (t <= last || t > data.now + AmneziaApp.CLOCK_STEP) return; // or from before the clock was set back
                     history.t.push(t);
                     Object.entries(local.clients).forEach(([id, c]) => {
                         history.clients[id] ??= { down: new Array(history.t.length - 1).fill(null), up: new Array(history.t.length - 1).fill(null) };
@@ -1065,7 +1103,7 @@ class AmneziaApp {
                 });
                 this.padTrafficHistory(history);
                 this.trafficHistory[server.id] = history;
-                this.trafficAt = Math.max(this.trafficAt, data.now || 0);
+                if (data.now) this.noteTrafficTime(data.now);
             } catch (error) {
                 console.error('Error loading traffic history:', error);
             }
@@ -1073,11 +1111,24 @@ class AmneziaApp {
         this.drawTraffic();
     }
 
+    // How far (s) the server's clock may seem to go back without having been set back: the
+    // servers' ticks and the history's answers do not come in one order.
+    static CLOCK_STEP = 60;
+
+    // The newest tick's time, where the charts end; back too when the clock was set back.
+    noteTrafficTime(at) {
+        if (at > this.trafficAt || at < this.trafficAt - AmneziaApp.CLOCK_STEP) this.trafficAt = at;
+    }
+
     // One tick of a running server, from traffic_update: its clients' rates now, and
-    // whatever is over an hour old falls off.
+    // whatever is over an hour old falls off. What the clock recorded ahead of itself before
+    // it was set back goes, as in services/history.py: else nothing is added until it has
+    // caught up.
     appendTrafficTick(server, at) {
         const history = (this.trafficHistory[server.id] ??= { t: [], clients: {}, loaded: false });
-        if (history.t.length && at <= history.t[history.t.length - 1]) return;
+        if (history.t.includes(at)) return; // the history already had it
+        while (history.t.length && history.t[history.t.length - 1] > at) history.t.pop();
+        this.padTrafficHistory(history);
         history.t.push(at);
         (server.clients || []).forEach((client) => {
             const t = server.traffic[client.id];
@@ -1094,7 +1145,7 @@ class AmneziaApp {
             history.t.splice(0, drop);
             Object.values(history.clients).forEach((c) => { c.down.splice(0, drop); c.up.splice(0, drop); });
         }
-        this.trafficAt = Math.max(this.trafficAt, at);
+        this.noteTrafficTime(at);
     }
 
     // Every client's series as long as the times: null where it has no data.

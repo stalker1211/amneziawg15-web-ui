@@ -36,8 +36,8 @@
    every server's analyzer on, then off. Then a 10 s capture's CPU beside a large
    transfer through a tunnel. Then New keys (2.14) for a connected device: its old
    config passes nothing any more, the new one does.
-8. The smoke tests (smoke_ui, smoke_events, smoke_signin last: it changes the
-   password) with local Node against the published port (puppeteer: tests/browser.js,
+8. The smoke tests (smoke_ui, smoke_events, smoke_faults, smoke_signin last: it changes
+   the password) with local Node against the published port (puppeteer: tests/browser.js,
    a global `npm i -g puppeteer`).
 9. With --scan, `publish_dockerhub.sh --scan`.
 
@@ -584,7 +584,8 @@ def main():
 
         print("8. Smoke tests (local Node, on the published port)", flush=True)
         node = shutil.which("node")
-        for script in ("smoke_ui.js", "smoke_events.js", "smoke_signin.js"):  # signin last: it changes the password
+        # signin last: it changes the password
+        for script in ("smoke_ui.js", "smoke_events.js", "smoke_faults.js", "smoke_signin.js"):
             if not node:
                 check(script, False, "no node on PATH: install Node and `npm i -g puppeteer`")
                 continue

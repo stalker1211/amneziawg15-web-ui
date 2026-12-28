@@ -384,7 +384,7 @@ class FormUi {
     }
 
     // --- checking as you type -----------------------------------------------------
-    // ctx: { validateBody(), submit(), and optionally edit (true: something is saved already,
+    // ctx: { validateBody(), submit(close) (it closes the drawer with `close`), and optionally edit (true: something is saved already,
     //        so Save arms only on a change), saveLabel, localErrors(), onResult(result), mount(), serverId,
     //        onStateChange() (syncDrawerState: the server was started or stopped), and for a
     //        shortForm restLine() (HTML) and shownErrors() (how many of the server's errors
@@ -398,6 +398,7 @@ class FormUi {
             foot: this.drawerFooter(primaryLabel, left),
             onSubmit: () => this.submitDrawer(),
             onClose: () => { this.drawerCtx = null; clearTimeout(this.drawerCheckTimer); },
+            mayLeave: () => this.mayLeaveDrawer(ctx),
         });
         // After it: a drawer already open (⚙ clicked twice) closes in there, and its onClose
         // would take this one's.
@@ -405,8 +406,7 @@ class FormUi {
         this.drawerCheckSeq = 0;
         ctx.mount?.();
         this.syncPackets();
-        // An edit form remembers each field's value as it opened (changedControls).
-        if (ctx.edit) ctx.opened = this.waitingValues();
+        ctx.opened = this.waitingValues(); // each field's value as the form opened (changedControls)
         this.syncDrawerState(); // opened while its switch is being answered
         this.runDrawerCheck();
     }
@@ -475,8 +475,9 @@ class FormUi {
         return new Map(this.waitingControls().map((el) => [el.id, this.controlValue(el)]));
     }
 
-    // The ids of the controls a Save would change: what is marked, what arms Save, and what the
-    // server drawer sends.
+    // The ids of the controls changed since the form opened: in an edit form what a Save would
+    // change, so what is marked, what arms Save, and what the server drawer sends; in any form
+    // what leaving it would lose (mayLeaveDrawer).
     /** @this {AmneziaApp} */
     changedControls() {
         const opened = this.drawerCtx?.opened;
@@ -487,8 +488,14 @@ class FormUi {
     // the summary over a folded one. Generated values fire no event, but end in a check too.
     /** @this {AmneziaApp} */
     markChanged() {
-        if (!this.drawerCtx?.opened) return;
+        if (!this.drawerCtx?.edit) return;
         const changed = this.changedControls();
+        // A client's QR closes the form and holds the saved config: not beside changes.
+        const qr = /** @type {HTMLButtonElement | null} */ (document.querySelector('#drawerFoot [data-action="client-qr"]'));
+        if (qr) {
+            qr.disabled = changed.size > 0;
+            qr.title = changed.size ? 'Save the changes first' : '';
+        }
         this.waitingControls().forEach((el) => {
             const shown = el.type === 'checkbox' ? el.closest('label') : el.closest('.field-box') || el;
             shown.classList.toggle('is-changed', changed.has(el.id));
@@ -510,8 +517,21 @@ class FormUi {
 
     /** @this {AmneziaApp} */
     isDrawerDirty() {
-        const ctx = this.drawerCtx;
-        return !ctx?.opened || this.changedControls().size > 0;
+        return !this.drawerCtx?.edit || this.changedControls().size > 0;
+    }
+
+    // Escape or a click beside a form: what is typed and not saved is not lost without a
+    // question. Not while it is being saved, which leaving does not stop.
+    /** @this {AmneziaApp} */
+    mayLeaveDrawer(ctx) {
+        if (ctx.saving || !this.changedControls().size) return true;
+        window.Ui.confirm({
+            title: ctx.edit ? 'Discard the changes?' : 'Discard this form?',
+            body: 'What you typed is not saved.',
+            confirmLabel: 'Discard',
+            cancelLabel: 'Keep editing',
+        }).then((ok) => { if (ok && ctx === this.drawerCtx) window.Ui.closeDrawer(); });
+        return false;
     }
 
     // Sends the form to /api/validate and shows the answer. Resolves the result, or
@@ -600,7 +620,8 @@ class FormUi {
                 again = !!result?.unchecked;
                 return;
             }
-            await ctx.submit();
+            // By the answer another drawer may be open: that one stays.
+            await ctx.submit(() => { if (ctx === this.drawerCtx) window.Ui.closeDrawer(); });
         } catch (error) {
             failed = true;
             console.error('Saving failed:', error);
@@ -716,7 +737,7 @@ class FormUi {
                 validateBody: () => ({
                     server: { ...basics(), block_lan_cidrs: on('f-lan'), protocol: this.collectTransportForm().protocol, transport_params: transportParams() },
                 }),
-                submit: async () => {
+                submit: async (close) => {
                     const payload = {
                         ...basics(),
                         protocol: this.collectTransportForm().protocol,
@@ -727,7 +748,7 @@ class FormUi {
                         connection_analyzer: on('f-analyzer'),
                     };
                     const server = await this.postJson('/api/servers', payload);
-                    window.Ui.closeDrawer();
+                    close();
                     if (payload.auto_start && server.status !== 'running') {
                         this.showTempMessage(`${server.name} was created but did not start: see the panel's log`, 'error');
                     } else {
@@ -872,7 +893,7 @@ class FormUi {
                 }
                 impact.innerHTML = this.formCallout(text);
             },
-            submit: async () => {
+            submit: async (close) => {
                 const url = `/api/servers/${info.id}`;
                 const changed = [...this.changedControls()];
                 const values = this.waitingValues();
@@ -899,7 +920,7 @@ class FormUi {
                     if (some) this.loadServers();
                     throw error;
                 }
-                window.Ui.closeDrawer();
+                close();
                 await this.loadServers();
                 const fresh = (this.lastServers || []).find((s) => s.id === info.id);
                 if (down) {
@@ -1039,15 +1060,15 @@ class FormUi {
                 restLine,
                 localErrors: () => (name() ? [] : ['Enter a client name.']),
                 validateBody: () => ({ server_id: serverId, client_params: this.collectClientForm(), allowed_ips: this.allowedIps() }),
-                submit: async () => {
+                submit: async (close) => {
                     const data = await this.postJson(`/api/servers/${serverId}/clients`, {
                         name: name(),
                         allowed_ips: this.allowedIps(),
                         client_params: this.collectClientForm(),
                         copy_from_client_id: this.control('c-copyFrom')?.value || null,
                     });
-                    window.Ui.closeDrawer();
-                    this.showTempMessage(`${data.client?.name || name()} added with ${data.client?.client_ip || 'a new address'}`, 'success');
+                    close();
+                    this.showTempMessage(`${data.client?.name || 'The client'} added with ${data.client?.client_ip || 'a new address'}`, 'success');
                     // Its QR next, which counts as handing the config out; not over a form or
                     // a view opened meanwhile (the row's QR button has it).
                     await this.loadServers();
@@ -1091,12 +1112,12 @@ class FormUi {
             edit: true,
             saveLabel: 'Save changes',
             validateBody: () => ({ server_id: serverId, client_params: this.collectClientForm(), allowed_ips: this.allowedIps() }),
-            submit: async () => {
+            submit: async (close) => {
                 const data = await this.postJson(`/api/servers/${serverId}/clients/${clientId}/client-params`, {
                     client_params: this.collectClientForm(),
                     allowed_ips: this.allowedIps(),
                 });
-                window.Ui.closeDrawer();
+                close();
                 const saved = data.client || {};
                 const issued = !!saved.config_issued_at || saved.config_outdated;
                 this.showTempMessage(!issued ? `${client.name} saved.`
@@ -1922,10 +1943,11 @@ class FormUi {
             try {
                 saved = await this.postJson('/api/settings', { monitor: { password: value('mon-password'), current_password: value('mon-current') } });
             } catch (error) {
-                checks.textContent = error.message;
+                if (form.isConnected) checks.textContent = error.message;
+                else this.showTempMessage(error.message, 'error');
                 return;
             }
-            window.Ui.closeDialog();
+            if (form.isConnected) window.Ui.closeDialog(); // not one opened since
             this.refreshMonitor(saved.access.monitor);
             this.showTempMessage('Monitor sign-in switched on', 'success');
         });
@@ -1979,6 +2001,7 @@ class FormUi {
                 ...(!passwordPinned && value('pw-password') ? { password: value('pw-password') } : {}),
             };
         };
+        const form = box.querySelector('#pwForm');
         const checks = box.querySelector('#pwChecks');
         const save = /** @type {HTMLButtonElement} */ (box.querySelector('#pwSave'));
         let asked = 0;
@@ -2004,12 +2027,13 @@ class FormUi {
             save.disabled = !Object.keys(changes).length || errors.length > 0;
         };
         let timer = 0;
-        box.querySelector('#pwForm').addEventListener('input', () => {
+        form.addEventListener('input', () => {
             save.disabled = true;
+            asked += 1; // an answer on its way is about what was typed before
             clearTimeout(timer);
             timer = window.setTimeout(check, 300);
         });
-        box.querySelector('#pwForm').addEventListener('submit', async (event) => {
+        form.addEventListener('submit', async (event) => {
             event.preventDefault();
             const changes = credential();
             const current = value('pw-current');
@@ -2018,14 +2042,16 @@ class FormUi {
             try {
                 saved = await this.postJson('/api/settings', { access: { ...changes, current_password: current } });
             } catch (error) {
-                checks.textContent = error.message;
+                if (form.isConnected) checks.textContent = error.message;
+                else this.showTempMessage(error.message, 'error');
                 return;
             }
-            window.Ui.closeDialog();
-            this.applySettings(saved, 'access');
+            if (form.isConnected) window.Ui.closeDialog(); // not one opened since
             // Hand the new credential to this browser, so it keeps working without a
-            // sign-in prompt; other browsers ask for it.
+            // sign-in prompt; other browsers ask for it. Before anything else is asked: a
+            // request with the old one is a 401, and the browser prompts.
             if (await this.api.rememberCredentials(saved.access.user, changes.password ?? current)) {
+                this.applySettings(saved, 'access');
                 this.showTempMessage('Sign-in changed. This browser uses the new one; others will ask for it.', 'success');
                 this.loadServers();
             } else {

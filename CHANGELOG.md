@@ -2,7 +2,8 @@
 
 ## Version 2.14.8 (unreleased)
 
-A review of the whole backend, and the fixes to what it found. No device that connects today has to re-import its config.
+A review of the whole backend and of the page's scripts, and the fixes to what it found. No device that connects today has
+to re-import its config.
 
 ### Security
 - **Nobody without the password can forge a line in the log any more.** A request for a missing file under
@@ -45,6 +46,30 @@ A review of the whole backend, and the fixes to what it found. No device that co
 - Telegram that stops for good after an outage says so in the log.
 - A user name that starts with `#` and a password over 256 bytes are refused: with either nobody could sign in.
 - `scripts/api_status.py --refresh-egress` says when an egress was not refreshed.
+
+### The page, when an answer is late or missing
+- **Changing the password brings up no sign-in prompt.** Over anything but a local link the browser asked for
+  the new password, and Cancel reloaded the page.
+- **The cards stay when the servers cannot be loaded**, and the page asks again by itself. One failed request
+  left "Failed to load servers" in their place, beside a green *Live*.
+- **One lost request no longer reads as a changed password.** After a change of network the page could reload
+  and drop a form being filled in.
+- **A Save answered late closes only its own form**, not another one opened since.
+- An older answer no longer replaces a newer one: a client just suspended could show as enabled.
+- A tab hidden and shown again within two seconds loads what it missed, and an event that comes while the page
+  loads is not lost.
+- An error no longer turns the public IP into "Not detected".
+- The graphs on an open page go on too when the panel's clock is set back.
+- *Traffic* draws its chart after a first load that failed, and names the right range over the totals.
+- *Activity* says "loading…" while it loads, not "Nothing recorded yet."
+
+### Forms and dialogs
+- **Unsaved changes are not lost by accident.** Escape and a click beside a form ask first; Cancel and × close
+  it at once. A client's *QR code* button waits until its changes are saved or undone: it dropped them and
+  showed the old config.
+- *AWG Logs* stays where you read; at the end of the log it goes on.
+- The password dialog is not armed for a moment by the check of what was typed before.
+- With the keyboard: Tab stays in an open dialog, and the focus comes back to the button that opened it.
 
 ## Version 2.14.7 (2026-12-27)
 

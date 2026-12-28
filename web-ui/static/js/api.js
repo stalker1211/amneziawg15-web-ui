@@ -24,19 +24,34 @@ class ApiClient {
         try {
             response = await window.fetch(input, nextInit);
         } catch (error) {
-            // Safari reports a 401 on fetch as "access control checks", a TypeError,
-            // exactly like a network failure; a static file (no auth) tells them apart.
             // A request given up after its time limit says nothing about the sign-in.
-            if (error?.name !== 'TimeoutError' && await this.serverAnswers()) this.signInAgain();
+            if (error?.name !== 'TimeoutError' && await this.signInRefused()) this.signInAgain();
             throw error;
         }
         if (response.status === 401) this.signInAgain();
         return response;
     }
 
+    // After a request that failed without an answer. Safari reports a 401 on fetch as "access
+    // control checks", a TypeError, exactly like a network failure; a static file (no auth)
+    // tells them apart. One request may also be lost on the way (a change of network, a
+    // connection the server had closed): only a sign-in that is refused fails again, between
+    // two static files that come through.
+    async signInRefused() {
+        if (!await this.serverAnswers()) return false;
+        try {
+            return (await window.fetch('/api/settings', { signal: AbortSignal.timeout(ApiClient.PROBE_LIMIT) })).status === 401;
+        } catch (error) {
+            return error?.name !== 'TimeoutError' && this.serverAnswers();
+        }
+    }
+
+    // How long those questions may take (ms): the failed request's caller waits for them.
+    static PROBE_LIMIT = 5000;
+
     async serverAnswers() {
         try {
-            return (await window.fetch('/static/favicon.ico', { cache: 'no-store' })).ok;
+            return (await window.fetch('/static/favicon.ico', { cache: 'no-store', signal: AbortSignal.timeout(ApiClient.PROBE_LIMIT) })).ok;
         } catch (_) {
             return false;
         }

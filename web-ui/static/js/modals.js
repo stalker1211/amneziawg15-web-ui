@@ -250,7 +250,8 @@ class ModalUi {
         }
     }
 
-    // The daemon log for one interface, oldest first, reloaded every 10 s while open.
+    // The daemon log for one interface, oldest first, reloaded every 10 s while open; not
+    // while an older line is on show, which would move away under the reader. Reload does.
     /** @this {AmneziaApp} */
     showServerLogs(serverId, iface) {
         const server = (this.lastServers || []).find((s) => s.id === serverId) || {};
@@ -268,12 +269,16 @@ class ModalUi {
                 </div>
             </div>`, { size: 'max-w-3xl', onClose: () => clearInterval(poller) });
 
-        const refresh = async () => {
+        const refresh = async (pressed = false) => {
             const logEl = box.querySelector('#serverLogContent');
             const tsEl = box.querySelector('#logsLastUpdate');
             if (!logEl || !logEl.isConnected) return;
+            const reading = () => !pressed && logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight > 24; // a line's play
+            const paused = () => { if (tsEl) tsEl.textContent = 'paused while scrolled up'; };
+            if (reading()) { paused(); return; }
             try {
                 const data = await this.getJson(`/api/system/awg-log?interface=${encodeURIComponent(interfaceName)}&lines=400`);
+                if (reading()) { paused(); return; } // scrolled up meanwhile
                 const lines = Array.isArray(data?.lines) ? data.lines : [];
                 logEl.textContent = lines.join('\n') || 'No log lines yet.';
                 logEl.scrollTop = logEl.scrollHeight;
@@ -283,9 +288,9 @@ class ModalUi {
                 if (tsEl) tsEl.textContent = 'update failed';
             }
         };
-        box.querySelector('#logsManualRefresh').addEventListener('click', refresh);
+        box.querySelector('#logsManualRefresh').addEventListener('click', () => refresh(true));
         refresh();
-        poller = setInterval(refresh, 10000);
+        poller = setInterval(() => refresh(), 10000);
     }
 
     // A server's traffic history (GET .../traffic): 1 h every 7 s, 6 h and 24 h per
@@ -299,7 +304,7 @@ class ModalUi {
         if (!server) return;
         const safe = (v) => this.escapeHtml(v ?? '');
         const { C } = window.Charts;
-        const view = { serverId, range, data: null, hover: null, emph: null, pinned: null, seq: 0, timer: null };
+        const view = { serverId, range, laid: '', data: null, hover: null, emph: null, pinned: null, seq: 0, timer: null };
         this.trafficView = view;
         const count = (server.clients || []).length;
         const box = window.Ui.openDialog(`
@@ -332,27 +337,28 @@ class ModalUi {
             if (view.range === button.dataset.range) return;
             view.range = button.dataset.range;
             view.hover = null;
-            this.loadServerTraffic(view, true);
+            this.renderTrafficRange(view);
+            this.loadServerTraffic(view);
         }));
         view.timer = setInterval(() => this.loadServerTraffic(view), 60000);
-        this.loadServerTraffic(view, true);
+        this.renderTrafficRange(view);
+        this.loadServerTraffic(view);
     }
 
-    // Fetch the view's range; `rebuild` lays the chart and the rows out anew (on open
-    // and on a range switch), otherwise the data is replaced in place. An answer for a
-    // range no longer shown is dropped.
+    // Fetch the view's range. The first answer for a range lays the chart and the rows out
+    // (`laid`), whichever request it is to: the first may fail, or a tick's overtake it. A
+    // later one replaces the data in place. An answer for a range no longer shown is dropped.
     /** @this {AmneziaApp} */
-    async loadServerTraffic(view, rebuild = false) {
+    async loadServerTraffic(view) {
         if (this.trafficView !== view) return;
         view.seq += 1;
         const seq = view.seq;
         const range = view.range;
-        if (rebuild) this.renderTrafficRange(view);
         try {
             const body = await this.getJson(`/api/servers/${view.serverId}/traffic?range=${range}`);
             if (this.trafficView !== view || view.seq !== seq) return;
             view.data = window.Charts.fromApi(body);
-            if (rebuild) this.renderTrafficBlock(view);
+            if (view.laid !== range) this.renderTrafficBlock(view);
             this.updateTrafficView(view);
         } catch (error) {
             if (this.trafficView !== view || view.seq !== seq) return;
@@ -397,6 +403,7 @@ class ModalUi {
     renderTrafficBlock(view) {
         const block = document.getElementById('trafficBlock');
         if (!block) return;
+        view.laid = view.range;
         const safe = (v) => this.escapeHtml(v ?? '');
         const { C, hatchSwatch } = window.Charts;
         const cols = 'grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[7.5rem_minmax(0,1fr)_6.5rem] gap-x-3';
@@ -587,7 +594,7 @@ class ModalUi {
         plot.insertAdjacentHTML('beforeend', yLabels.filter(([, s]) => s !== '0').map(([y, s]) => `<span class="sm:hidden absolute left-1 -translate-y-1/2 px-1 rounded bg-white/80 text-[10px] tabular-nums ${C.muted} dark:bg-[#1f2937]/80" style="top:${y}px">${s}</span>`).join(''));
 
         // The x axis: round local times, every 10 min, 1 h or 4 h; none clipped at an edge.
-        const every = { '1h': 10, '6h': 60, '24h': 240 }[view.range] * 60;
+        const every = { '1h': 10, '6h': 60, '24h': 240 }[view.data.range] * 60; // not view.range: that may be on its way
         const first = new Date(t0 * 1000);
         first.setSeconds(0, 0);
         if (every >= 3600) {
@@ -723,8 +730,8 @@ class ModalUi {
             view.serverId = event.target.value || null;
             this.renderActivity(view);
         });
+        this.loadActivity(view); // first: it is loading, not empty
         this.renderActivity(view);
-        this.loadActivity(view);
     }
 
     // The whole ring. Events the stream brings meanwhile wait in `pending` and are kept

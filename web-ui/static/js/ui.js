@@ -67,6 +67,13 @@ const Ui = (() => {
         setTimeout(() => el.remove(), kind === 'error' ? 7000 : 4000);
     }
 
+    // What lies under an open dialog or drawer takes no focus: Tab stays in what is open.
+    function syncInert() {
+        const dialog = isDialogOpen();
+        $('#page').inert = dialog || isDrawerOpen();
+        $('#drawerRoot').inert = dialog;
+    }
+
     // --- dialogs: views (QR, logs, config) and questions ---------------------------
     let dialogReturn = null;
     let dialogResolve = null;
@@ -83,6 +90,7 @@ const Ui = (() => {
         dialogReturn = document.activeElement;
         dialogOnClose = onClose;
         root.hidden = false;
+        syncInert();
         requestAnimationFrame(() => root.classList.add('is-open'));
         (box.querySelector('[data-autofocus]') || box.querySelector('button, input, select, textarea'))?.focus();
         return box;
@@ -93,6 +101,7 @@ const Ui = (() => {
         if (!root || root.hidden) return;
         root.classList.remove('is-open');
         root.hidden = true;
+        syncInert();
         $('#dialog').innerHTML = '';
         const onClose = dialogOnClose;
         dialogOnClose = null;
@@ -148,11 +157,13 @@ const Ui = (() => {
     // --- drawer: the forms (new server, settings, add/edit client) -----------------
     let drawerReturn = null;
     let drawerOnClose = null;
+    let drawerMayLeave = null;
 
     // `onSubmit` runs for the form's submit (Enter, or the footer's type=submit button).
     // The focus goes to the drawer itself, never to a field: iPadOS lays its keyboard bar over
-    // the page for a focused one. Tab goes on to its first control.
-    function openDrawer({ title, sub = '', body, foot, onSubmit = null, onClose = null }) {
+    // the page for a focused one. Tab goes on to its first control. `mayLeave`: asked before
+    // Escape or a click beside the drawer closes it; false keeps it open.
+    function openDrawer({ title, sub = '', body, foot, onSubmit = null, onClose = null, mayLeave = null }) {
         closeMenu();
         untitle();
         if (!$('#drawerRoot').hidden) closeDrawer();
@@ -162,9 +173,11 @@ const Ui = (() => {
         $('#drawerFoot').innerHTML = foot;
         $('#drawerForm').onsubmit = (e) => { e.preventDefault(); onSubmit?.(e); };
         drawerOnClose = onClose;
+        drawerMayLeave = mayLeave;
         drawerReturn = document.activeElement;
         const root = $('#drawerRoot');
         root.hidden = false;
+        syncInert();
         document.body.style.overflow = 'hidden';
         $('#toasts')?.classList.add('lift');
         requestAnimationFrame(() => root.classList.add('is-open'));
@@ -176,14 +189,21 @@ const Ui = (() => {
         if (!root || root.hidden) return;
         root.classList.remove('is-open');
         root.hidden = true;
+        syncInert();
         document.body.style.overflow = '';
         $('#toasts')?.classList.remove('lift');
         $('#drawerForm').onsubmit = null;
         $('#drawerBody').innerHTML = '';
         const onClose = drawerOnClose;
         drawerOnClose = null;
+        drawerMayLeave = null;
         onClose?.();
         returnFocus(drawerReturn);
+    }
+
+    // Escape and a click beside the drawer, which may come by accident; its × and Cancel do not.
+    function leaveDrawer() {
+        if (!drawerMayLeave || drawerMayLeave()) closeDrawer();
     }
 
     const isDrawerOpen = () => !$('#drawerRoot').hidden;
@@ -204,8 +224,10 @@ const Ui = (() => {
             : `<button type="button" role="menuitem" data-i="${i}" class="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left ${it.danger
                 ? 'text-red-600 hover:bg-red-50 dark:text-[#fca5a5] dark:hover:bg-[#3b1219]'
                 : 'text-gray-800 hover:bg-gray-100 dark:text-[#e5e7eb] dark:hover:bg-[#273449]'} focus:outline-none focus-visible:bg-gray-100 dark:focus-visible:bg-[#273449]">${icon(it.icon)}${esc(it.label)}</button>`)).join('');
+        // The focus goes back to the ⋯ first: a dialog the item opens returns it there.
         menu.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
             closeMenu();
+            returnFocus(anchor);
             items[Number(b.dataset.i)].run();
         }));
         menu.hidden = false;
@@ -416,15 +438,26 @@ const Ui = (() => {
         if (held && (!held.isConnected || !held.getClientRects().length)) untitle();
     }
 
-    // Focus going back to the control that opened a dialog, drawer or menu: no tip for it. One
-    // that was drawn again meanwhile is found by its id.
+    // Focus going back to the control that opened a dialog, drawer or menu, or that a render
+    // replaced: no tip for it, and the page does not move.
     function returnFocus(el) {
         returning = true;
         try {
-            (el?.isConnected || !el?.id ? el : document.getElementById(el.id))?.focus?.();
+            (el?.isConnected ? el : drawnAgain(el))?.focus?.({ preventScroll: true });
         } finally {
             returning = false;
         }
+    }
+
+    // A control that was drawn again meanwhile: by its id, else by what it does and to whom (a
+    // card's name, icon and analyzer all open its settings: the one that looks the same).
+    function drawnAgain(el) {
+        if (!el) return null;
+        if (el.id) return document.getElementById(el.id);
+        if (!el.dataset?.action) return null;
+        const same = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll(`[data-action="${CSS.escape(el.dataset.action)}"]`))]
+            .filter((b) => b.dataset.server === el.dataset.server && b.dataset.client === el.dataset.client);
+        return same.find((b) => b.className === el.className) || same[0] || null;
     }
 
     document.addEventListener('pointermove', (e) => {
@@ -495,7 +528,9 @@ const Ui = (() => {
         if (closer) {
             // The second click of a double one, on the overlay of the dialog the first opened.
             if (e.detail > 1 && closer.classList.contains('dialog-overlay')) return;
-            if (closer.dataset.close === 'drawer') closeDrawer(); else closeDialog(false);
+            if (closer.dataset.close !== 'drawer') closeDialog(false);
+            else if (closer.classList.contains('drawer-overlay')) leaveDrawer();
+            else closeDrawer();
             return;
         }
         if (!target.closest('#menu') && !target.closest('[aria-haspopup="menu"]')) closeMenu();
@@ -505,7 +540,7 @@ const Ui = (() => {
         untitle(); // and the Escape goes on to close what is open
         if (!$('#menu').hidden) { const anchor = menuAnchor; closeMenu(); returnFocus(anchor); return; }
         if (!$('#dialogRoot').hidden) { closeDialog(false); return; }
-        if (!$('#drawerRoot').hidden) closeDrawer();
+        if (!$('#drawerRoot').hidden) leaveDrawer();
     });
     window.addEventListener('resize', closeMenu);
     window.addEventListener('scroll', closeMenu, true);
@@ -514,7 +549,7 @@ const Ui = (() => {
         esc, icon, toast,
         openDialog, closeDialog, dialogsClosed, dialogHeader, confirm,
         openDrawer, closeDrawer, isDrawerOpen, isDialogOpen,
-        openMenu, closeMenu, startRename, syncTip, registerTip, refreshTip,
+        openMenu, closeMenu, startRename, syncTip, registerTip, refreshTip, returnFocus,
     };
 })();
 

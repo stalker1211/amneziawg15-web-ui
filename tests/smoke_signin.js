@@ -4,7 +4,8 @@
 //
 // 1. In this tab's password dialog (⚙ → Change password): the page keeps working with no
 //    sign-in prompt. The dialog hands the new credential to the browser (ApiClient.rememberCredentials),
-//    so a new event stream and a reload go through.
+//    so a new event stream and a reload go through. Over a link with a 250 ms delay: a request
+//    with the old password, sent before that, only meets its 401 when there is one.
 // 2. Elsewhere (another browser; here a plain request): this tab's next stream gets a
 //    401, the browser gives it up, and the page reloads into the sign-in -- once, not
 //    in a loop.
@@ -51,8 +52,17 @@ const basic = (password) => 'Basic ' + Buffer.from(`${USER}:${password}`).toStri
   const type = async (id, v) => { await p.focus('#' + id); await p.keyboard.type(v); };
   await type('pw-current', OLD); await type('pw-password', NEW); await type('pw-password2', NEW);
   await sleep(1200);
+  // Chrome holds a request that meets a 401 for its own sign-in dialog: it gets no answer.
+  const net = await p.createCDPSession();
+  const unanswered = new Map();
+  net.on('Network.requestWillBeSent', (e) => unanswered.set(e.requestId, new URL(e.request.url).pathname));
+  net.on('Network.responseReceived', (e) => unanswered.delete(e.requestId));
+  await net.send('Network.enable');
+  await net.send('Network.emulateNetworkConditions', { offline: false, latency: 250, downloadThroughput: -1, uploadThroughput: -1 });
   await p.click('#pwSave');
   await sleep(3000);
+  await net.detach(); // and the delay with it
+  log.push(`requests held for a sign-in: ${[...unanswered.values()].join(' ') || 'none'}`);
   log.push('toast: ' + await p.evaluate(() => document.getElementById('toasts').textContent.trim()));
   log.push('banner after: ' + !(await p.evaluate(() => document.getElementById('passwordBanner').hidden)));
   log.push('servers load: ' + await p.evaluate(async () => (await fetch('/api/servers')).status));
@@ -110,7 +120,7 @@ const basic = (password) => 'Basic ' + Buffer.from(`${USER}:${password}`).toStri
 
   console.log(log.join('\n'));
   await b.close();
-  const ok = log.some((l) => /uses the new one/.test(l)) && log.includes('banner after: false') && log.includes('servers load: 200')
+  const ok = log.some((l) => /uses the new one/.test(l)) && log.includes('requests held for a sign-in: none') && log.includes('banner after: false') && log.includes('servers load: 200')
     && log.some((l) => /^new stream: true/.test(l)) && log.some((l) => /^reload: AmneziaWG Web UI/.test(l))
     && log.includes('monitor in the drawer: true') && log.includes('monitor switched off: false 403') && log.includes('monitor on /api/summary, /api/servers: 200 401')
     && log.includes('page after the monitor: 200') && log.includes('changed elsewhere: 200') && !/AmneziaWG/.test(landed) && after >= 1 && stream401 === after;
