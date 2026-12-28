@@ -68,7 +68,7 @@ class Panel:
         self.user, self.password = user, password
 
     def ask(self, method, path, *, ticket=None, password=None, form=None, headers=None, wait=True):
-        """(status, headers, the body's start) of one request, its path sent as written. A 429 is
+        """(status, headers, body) of one request, its path sent as written. A 429 is
         waited out unless it is what the caller looks for."""
         sent = dict(headers or {})
         if ticket is not None:
@@ -86,7 +86,7 @@ class Panel:
                 connection.request(method, path, body=body, headers=sent)
                 response = connection.getresponse()
                 stream = "text/event-stream" in (response.getheader("Content-Type") or "")
-                answer = response.status, response.headers, "" if stream else response.read(4000).decode("utf-8", "replace")
+                answer = response.status, response.headers, "" if stream else response.read(100_000).decode("utf-8", "replace")
             finally:
                 connection.close()
             if answer[0] != 429 or not wait:
@@ -161,7 +161,9 @@ def main():
     answer = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
     check("signed out", json.loads(answer) == {"signed_out": True}, answer)
     stored = json.loads(panel.sh(f"cat {TICKETS}"))
-    now, real = time.time(), stored["tickets"][0]
+    # That one, by its hash: a volume may hold the tickets of an earlier password too.
+    now, digest = time.time(), hashlib.sha256(good.encode()).hexdigest()
+    real = next(ticket for ticket in stored["tickets"] if ticket["token_sha256"] == digest)
     made = {
         "copy-of-the-good-one": {},
         "14-days-unused": {"issued": now - 20 * DAY, "used": now - 14 * DAY - 60},
