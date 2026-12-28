@@ -1,11 +1,10 @@
-"""Tests for the auth model: nginx's Basic Auth is the only gate, on every proxied path.
+"""Tests for the auth model: nginx is the only gate, on every proxied path.
 
-Flask listens on 127.0.0.1 only (pinned in test_http_api), so it trusts that anything
-reaching it passed nginx. Until 2.5 /socket.io/ was the exception, gated by a session
-cookie instead of the password; live updates are now GET /api/events, an ordinary
-request under /api/. So both sides are checked here: nginx asks for the password on
-every location that proxies to Flask but the localhost-only /status, and Flask keeps
-no session and sets no cookie.
+Flask listens on 127.0.0.1 only (pinned in test_http_api), so it trusts that anything reaching it
+passed nginx, which lets a request in with a ticket (routes/signin.py) or the password. Both sides
+are checked here: nginx's text asks for one or the other on every location that proxies to Flask,
+but for the sign-in page and the localhost-only /status, and Flask sets no cookie but the ticket.
+What nginx makes of that text is tried on a container, by tests/gate_check.py.
 """
 
 import re
@@ -18,12 +17,12 @@ NGINX_CONF = Path(__file__).resolve().parent.parent / "config" / "nginx.conf"
 
 
 class NoSessionTests(unittest.TestCase):
-    """Nothing but Basic Auth: no cookie to carry a credential, no key to keep."""
+    """Only signing in sets a cookie, and it is a ticket: no session of Flask's, no key to keep."""
 
     def setUp(self):
         self.app, _ = build_app()
 
-    def test_no_response_sets_a_cookie(self):
+    def test_no_other_response_sets_a_cookie(self):
         client = self.app.test_client()
         for path in ("/api/servers", "/api/system/status"):
             response = client.get(path)
@@ -34,7 +33,7 @@ class NoSessionTests(unittest.TestCase):
         self.assertIsNone(self.app.secret_key)
 
     def test_the_event_stream_is_under_api(self):
-        # So nginx's /api/ location, Basic Auth and all, covers it.
+        # So nginx's /api/ location, the gate and all, covers it.
         rules = {rule.rule for rule in self.app.url_map.iter_rules() if "events" in rule.rule}
         self.assertEqual(rules, {"/api/events"})
 
@@ -52,20 +51,70 @@ def _nginx_locations():
 
 
 class NginxAuthConfigTests(unittest.TestCase):
-    """The first gate: Flask trusts that anything reaching it passed Basic Auth."""
+    """The gate: Flask trusts that anything reaching it passed it."""
+
+    GATED = ("/", "/api/")
+    OPEN = ("= /login",)
+    INTERNAL = ("= /signin/slow", "= /signin/check")
+    NO_PROXY = ("/static/", "@signin", "@refused", "@slow")
 
     def setUp(self):
         self.locations = _nginx_locations()
 
     def test_expected_locations_exist(self):
-        self.assertEqual(set(self.locations), {"/", "/api/", "= /api/summary", "/static/", "/status"})
+        known = {*self.GATED, *self.OPEN, *self.INTERNAL, *self.NO_PROXY, "= /api/summary", "/status"}
+        self.assertEqual(set(self.locations), known)
+        proxied = {path for path, body in self.locations.items() if "proxy_pass " in body}
+        self.assertEqual(proxied, known - set(self.NO_PROXY))
 
-    def test_every_proxy_to_flask_requires_basic_auth(self):
-        # /status alone is open, and only to localhost (the Docker healthcheck).
-        proxied = [path for path, body in self.locations.items() if "proxy_pass" in body and path != "/status"]
-        self.assertEqual(sorted(proxied), ["/", "/api/", "= /api/summary"])
-        for path in proxied:
-            self.assertRegex(self.locations[path], r"auth_basic\s+\"", path)
+    def test_every_proxy_to_flask_asks_for_a_ticket_or_the_password(self):
+        for path in self.GATED:
+            for directive in (
+                "satisfy any;",
+                "auth_request /signin/check;",
+                "auth_basic $awg_realm;",
+                "limit_req zone=awg_basic ",
+            ):
+                self.assertIn(directive, self.locations[path], path)
+        for path in self.INTERNAL:
+            self.assertRegex(self.locations[path], r"^\s*internal;", path)
+        self.assertRegex(self.locations["= /api/summary"], r'auth_basic\s+"Monitoring";')
+        # The check sees every request's cookie, but it needs no body.
+        self.assertIn("proxy_pass_request_body off;", self.locations["= /signin/check"])
+
+    def test_a_password_is_looked_at_unless_a_ticket_is_sent(self):
+        # `off` is the realm of a request with a ticket cookie, or with no password: no challenge,
+        # so no prompt. Any other gets the prompt's realm, and is counted.
+        text = _nginx_text()
+        maps = {m.group(1): m.group(2) for m in re.finditer(r"map \S+(?:\s\S+)? (\$awg_\w+) \{([^}]*)\}", text)}
+        cookie = re.search(r'"~([^"]+)" 1;', maps["$awg_ticket_sent"]).group(1)
+        for sent in (
+            "awg_ticket=x",
+            "__Host-awg_ticket=x",
+            "a=1; awg_ticket=x",
+            "a=1;awg_ticket=",
+            "a=1; __Host-awg_ticket=x; b=2",
+        ):
+            self.assertRegex(sent, cookie)
+        for other in ("", "a=awg_ticket", "xawg_ticket=1", "a=1; my_awg_ticket=1", "awg_tickets=1"):
+            self.assertNotRegex(other, cookie)
+        self.assertEqual(maps["$awg_realm"].split(), ["default", '"Restricted', 'Content";', '"~^1:"', "off;", '"0:"', "off;"])
+
+    def test_every_guess_is_counted(self):
+        text = _nginx_text()
+        for zone, rate, path, burst in (
+            ("awg_basic", "5r/s", "/", 100), ("awg_basic", "5r/s", "/api/", 100),
+            ("awg_summary", "5r/s", "= /api/summary", 100), ("awg_login", "10r/m", "= /login", 5),
+        ):  # fmt: skip
+            self.assertRegex(text, rf"limit_req_zone \$awg_\w+ zone={zone}:1m rate={rate};")
+            self.assertIn(f"limit_req zone={zone} burst={burst} nodelay;", self.locations[path])
+        # At the summary a password is looked at whatever cookie is sent, so a forged ticket must
+        # not switch the count off there (it did: 200 guesses of 200 were looked at).
+        self.assertIn("limit_req_zone $awg_summary_guess zone=awg_summary", text)
+        self.assertRegex(text, r"map \$http_authorization \$awg_summary_guess")
+
+    def test_a_redirect_names_no_host(self):
+        self.assertIn("absolute_redirect off;", _nginx_text())
 
     def test_the_monitor_sign_in_opens_the_summary_and_nothing_else(self):
         # Its own file on its own exact location; the main sign-in everywhere else.
@@ -118,6 +167,8 @@ class NginxAuthConfigTests(unittest.TestCase):
         csp = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', conf).group(1)
         for directive in ("script-src 'self'", "object-src 'none'", "frame-ancestors 'none'"):
             self.assertIn(directive, csp)
+        self.assertIn("base-uri 'none'", csp)
+        self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', conf)
         self.assertIn('add_header X-Content-Type-Options "nosniff" always;', conf)
         self.assertIn('add_header Referrer-Policy "no-referrer" always;', conf)
         # nginx inherits add_header only into a location that sets none of its own.
