@@ -37,6 +37,8 @@ re-import its config.
 
 ### Logs
 - nginx's request lines have `user=` only for a request with a password.
+- A request refused for coming too fast (`429`) writes nothing to nginx's error log, and its request line only at
+  *Debug*, so a flood of them fills neither.
 
 ## Version 2.14.8 (2026-12-27)
 

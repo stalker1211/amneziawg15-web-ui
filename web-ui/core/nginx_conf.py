@@ -5,7 +5,7 @@ settings (core/settings.py):
 
   * log_level -- which requests nginx logs (`access_log ... if=$awg_log_<level>`, the
     maps in nginx.conf): DEBUG every request, INFO and WARNING the failed ones (4xx but
-    401, and 5xx), ERROR 5xx; /static/ and /status never. And `error_log stderr`, warn
+    401 and 429, and 5xx), ERROR 5xx; /static/ and /status never. And `error_log stderr`, warn
     or (ERROR) error. The error log *file* stays at warn: services/authlog.py reads
     failed sign-ins from it.
   * trusted_proxies -- `set_real_ip_from` per address: whose X-Forwarded-For names the

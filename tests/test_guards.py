@@ -115,6 +115,15 @@ class NginxAuthConfigTests(unittest.TestCase):
         self.assertIn("limit_req_zone $awg_summary_guess zone=awg_summary", text)
         self.assertRegex(text, r"map \$http_authorization \$awg_summary_guess")
 
+    def test_a_refusal_writes_no_line(self):
+        # Logged, a flood of refusals filled error.log, which nothing rotates, and the container's
+        # output; the failed passwords that services/authlog.py reads are still written (warn).
+        text = _nginx_text()
+        self.assertRegex(text, r"\nlimit_req_log_level (info|notice);")
+        maps = {m.group(1): m.group(2) for m in re.finditer(r"map \S+(?:\s\S+)? (\$awg_\w+) \{([^}]*)\}", text)}
+        self.assertIn('"0429" 0;', maps["$awg_log_warning"])
+        self.assertIn("429 debug;", maps["$awg_level"])
+
     def test_a_redirect_names_no_host(self):
         self.assertIn("absolute_redirect off;", _nginx_text())
 

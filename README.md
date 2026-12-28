@@ -326,7 +326,7 @@ are logged follows the Web UI level:
 | Web panel level | Requests logged |
 |---|---|
 | Debug | every request |
-| Info, Warnings | the failed ones: 4xx (but 401) and 5xx |
+| Info, Warnings | the failed ones: 4xx (but 401 and 429) and 5xx |
 | Errors | 5xx |
 
 `/static/` and the health check's `/status` are never logged. nginx's own warnings and
