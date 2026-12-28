@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,wrong-import-order
+from core.passwords import COMMON, weakness
 from core.settings import Access, Settings
 
 from tests.support import build_app, build_manager
@@ -166,6 +167,31 @@ class RetiredVariableTests(unittest.TestCase):
         self.assertIn("newest server", found[0][1])
 
 
+class PasswordRuleTests(unittest.TestCase):
+    """core/passwords.py: length, the common ones, the panel's own words, and nothing else."""
+
+    def test_what_is_refused_and_why(self):
+        for password, why in (
+            ("changeme", "at least 15"), ("fourteen chars", "at least 15"), ("", "at least 15"),
+            ("123456789987654321", "common"), ("1Q2W3E4R5T6Y7U8I", "common"), ("Mailcreated5240", "common"),
+            ("AmneziaWG-admin-2026!", "made of"), ("admin1234567890", "common"), ("admin-1234567-qwerty", "made of"), ("password-password-1", "made of"),
+            ("Dmitry-Panel-VPN-1", "made of"),
+        ):  # fmt: skip
+            self.assertRegex(weakness(password, "dmitry") or "", why, password)
+
+    def test_nothing_else_is_asked_for(self):
+        for password in ("plum harbor tuesday", "correct horse battery staple", "aaaabbbbccccddde", "ключ от старой дачи",
+                         "🍎🍏🍐🍊🍋🍌🍉🍇🍓🫐🍈🍒🍑🥭🍍", "9f8e7d6c5b4a392817065", "my admin likes long evenings", "x" * 256):  # fmt: skip
+            self.assertIsNone(weakness(password, "dmitry"), password)
+
+    def test_the_list_is_long_enough_and_lower_case(self):
+        # ASVS 6.2.4: at least 3000 that would pass the length.
+        lines = [line for line in COMMON.read_text(encoding="utf-8").splitlines() if not line.startswith("# ") and line != "#"]
+        self.assertGreater(len(lines), 3000)
+        self.assertEqual([line for line in lines if len(line) < 15 or line != line.casefold()], [])
+        self.assertIn("MIT License", COMMON.read_text(encoding="utf-8")[:1000])
+
+
 @unittest.skipUnless(HAVE_OPENSSL, "needs openssl")
 class AccessTests(unittest.TestCase):
     def setUp(self):
@@ -191,28 +217,65 @@ class AccessTests(unittest.TestCase):
     def test_a_change_needs_the_current_password_and_clears_the_banner(self):
         before = Path(self.access.path).read_text(encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "current password is wrong"):
-            self.access.change("nope", password="n3w-secret")
+            self.access.change("nope", password="n3w-secret-of-mine")
         self.assertEqual(Path(self.access.path).read_text(encoding="utf-8"), before)
 
-        self.access.change("changeme", password="n3w-secret")
-        self.assertTrue(self.access.verify("n3w-secret"))
+        self.access.change("changeme", password="n3w-secret-of-mine")
+        self.assertTrue(self.access.verify("n3w-secret-of-mine"))
         self.assertFalse(self.access.is_default())
         self.assertTrue(Path(self.access.path).read_text(encoding="utf-8").startswith("admin:$6$"))
         self.assertEqual(stat.S_IMODE(os.stat(self.access.path).st_mode), 0o640)
 
-        self.access.change("n3w-secret", user="dmitry")
+        self.access.change("n3w-secret-of-mine", user="dmitry")
         self.assertEqual(self.access.user(), "dmitry")
-        self.assertTrue(self.access.verify("n3w-secret"))
+        self.assertTrue(self.access.verify("n3w-secret-of-mine"))
 
     def test_rules_for_the_new_credential(self):
-        for user, password in (("", None), ("a b", None), ("a:b", None), (None, "short"), (None, "two\nlines!!")):
+        for user, password in (
+            ("", None),
+            ("a b", None),
+            ("a:b", None),
+            (None, "short"),
+            (None, "two\nlines, both of them"),
+            (None, "a NUL\0 cuts the rest"),
+        ):
             with self.assertRaises(ValueError, msg=(user, password)):
                 self.access.change("changeme", user=user, password=password)
+
+    def test_a_password_that_openssl_would_cut_is_wrong(self):
+        # It hashes the first line, up to a NUL, and 256 bytes: what it dropped was let through.
+        for password in ("changeme\n", "changeme\nx", "changeme\0x", "changeme\r", "\ud800", None, 5, "x" * 257):
+            self.assertFalse(self.access.verify(password), repr(password))
+        for password in ("changeme\n", "changeme\0x", "x" * 257):
+            self.assertFalse(self.access.signs_in("admin", password), repr(password))
+        self.assertTrue(self.access.signs_in("admin", "changeme"))
+
+    def test_the_fingerprint_is_of_the_line(self):
+        first = self.access.fingerprint()
+        self.assertRegex(first, r"^[0-9a-f]{64}$")
+        self.assertEqual(self.access.fingerprint(), first)
+        for change in ({"user": "dmitry"}, {"password": "n3w-secret-of-mine"}):
+            before = self.access.fingerprint()
+            self.assertEqual(self.access.change("changeme", **change), self.access.fingerprint())
+            self.assertNotEqual(self.access.fingerprint(), before)
+        for broken in ("", "admin", "admin:\n"):
+            Path(self.access.path).write_text(broken, encoding="utf-8")
+            self.assertIsNone(self.access.fingerprint())
+        os.unlink(self.access.path)
+        self.assertIsNone(self.access.fingerprint())
+
+    def test_a_weak_variable_is_named_and_never_shown(self):
+        environ = {"NGINX_PASSWORD": "short-one", "MONITOR_PASSWORD": "admin-amnezia-1234"}
+        weak = Access(self.access.path, environ=environ).weak_variables()
+        self.assertEqual([name for name, _why in weak], ["NGINX_PASSWORD", "MONITOR_PASSWORD"])
+        self.assertNotIn("short-one", str(weak))
+        for fine in ({}, {"NGINX_PASSWORD": "plum-harbor-tuesday"}, {"NGINX_PASSWORD": "changeme"}, {"NGINX_PASSWORD": " "}):
+            self.assertEqual(Access(self.access.path, environ=fine).weak_variables(), [], fine)
 
     def test_an_env_pinned_credential_is_read_only(self):
         pinned = Access(self.access.path, environ={"NGINX_PASSWORD": "x", "NGINX_USER": "ops"})
         with self.assertRaisesRegex(ValueError, "set by NGINX_PASSWORD"):
-            pinned.change("changeme", password="whatever-long")
+            pinned.change("changeme", password="whatever-is-long")
         with self.assertRaisesRegex(ValueError, "set by NGINX_USER"):
             pinned.change("changeme", user="other")
         self.assertEqual(pinned.payload()["password_source"], "env")
@@ -223,17 +286,20 @@ class AccessTests(unittest.TestCase):
     def test_the_monitor_sign_in_is_set_with_the_main_password_and_removed(self):
         path = Path(self.access.monitor_path)
         for args, why in (
-            (("changeme", "short"), "at least 8"),
-            (("changeme", None), "at least 8"),
-            (("wrong", "watch-me-1"), "current password is wrong"),
-            (("changeme", "changeme"), "must differ from the main"),
+            (("changeme", "short"), "at least 15"),
+            (("changeme", None), "at least 15"),
+            (("wrong", "watch-the-wall-1"), "current password is wrong"),
         ):
             with self.assertRaisesRegex(ValueError, why):
                 self.access.set_monitor(*args)
         self.assertFalse(path.exists())
         self.assertFalse(self.access.remove_monitor())  # there was none
+        long_one = Access(os.path.join(tempfile.mkdtemp(), ".htpasswd"), environ={})
+        Path(long_one.path).write_text(f"admin:{Access.hash_password('plum-harbor-tuesday')}\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "must differ from the main"):
+            long_one.set_monitor("plum-harbor-tuesday", "plum-harbor-tuesday")
 
-        for password in ("watch-me-1", "watch-me-2"):
+        for password in ("watch-the-wall-1", "watch-the-wall-2"):
             self.access.set_monitor("changeme", password)
             user, _, stored = path.read_text(encoding="utf-8").strip().partition(":")
             self.assertEqual((user, Access.hash_password(password, salt=stored.split("$")[2])), ("monitor", stored))
@@ -243,18 +309,18 @@ class AccessTests(unittest.TestCase):
 
         pinned = Access(self.access.path, environ={"MONITOR_PASSWORD": "x"})
         self.assertEqual(pinned.monitor(), {"enabled": True, "pinned": True})
-        for change in (lambda: pinned.set_monitor("changeme", "watch-me-3"), pinned.remove_monitor):
+        for change in (lambda: pinned.set_monitor("changeme", "watch-the-wall-3"), pinned.remove_monitor):
             with self.assertRaisesRegex(ValueError, "set by MONITOR_PASSWORD"):
                 change()
 
         # Nor may the main password become the monitor's: a dashboard would hold it again.
         with self.assertRaisesRegex(ValueError, "must differ from the monitor"):
-            self.access.change("changeme", password="watch-me-2")
+            self.access.change("changeme", password="watch-the-wall-2")
         self.assertTrue(self.access.verify("changeme"))
 
         self.assertTrue(self.access.remove_monitor())
         self.assertEqual(self.access.monitor(), {"enabled": False, "pinned": False})
-        self.access.change("changeme", password="watch-me-2")  # no monitor sign-in: free again
+        self.access.change("changeme", password="watch-the-wall-2")  # no monitor sign-in: free again
 
 
 class ManagerSettingsTests(unittest.TestCase):
@@ -293,7 +359,7 @@ class SettingsRouteTests(unittest.TestCase):
     def setUp(self):
         manager = build_manager(settings=Settings({"ENABLE_GEOIP": "1"}))
         self.access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
-        Path(self.access.path).write_text(f"admin:{Access.hash_password('changeme')}\n", encoding="utf-8")
+        Path(self.access.path).write_text(f"admin:{Access.hash_password('my-own-harbor-pw')}\n", encoding="utf-8")
         self.app, self.manager = build_app(manager=manager, access=self.access)
         self.http = self.app.test_client()
 
@@ -315,7 +381,7 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(payload["secrets"], {"telegram_token": False})  # never its value
         self.assertEqual((payload["values"]["geoip"], payload["sources"]["geoip"]), (True, "env"))
         self.assertEqual(payload["env"]["geoip"], "ENABLE_GEOIP")
-        self.assertTrue(payload["access"]["password_is_default"])
+        self.assertFalse(payload["access"]["password_is_default"])
         self.assertEqual(payload["about"]["build_label"], "test")
         body = json.dumps(payload)
         self.assertNotIn("$6$", body)
@@ -371,11 +437,11 @@ class SettingsRouteTests(unittest.TestCase):
 
         for bad in ({"user": "#bob"}, {"password": "a" * 257}, {"password": "я" * 129}, {"user": 5}, {"password": ["x" * 9]}):
             self.assertEqual(len(errors(**bad)), 1, bad)
-            self.post({"access": {"current_password": "changeme", **bad}}, 400)
+            self.post({"access": {"current_password": "my-own-harbor-pw", **bad}}, 400)
         self.assertEqual(errors(user="bob#", password="a" * 256), [])
-        self.post({"access": {"current_password": 5, "password": "n3w-secret"}}, 400)
+        self.post({"access": {"current_password": 5, "password": "n3w-secret-of-mine"}}, 400)
         self.assertEqual(self.http.post("/api/validate", json={"settings": 5, "access": {}}).status_code, 200)
-        self.assertTrue(self.access.verify("changeme"))
+        self.assertTrue(self.access.verify("my-own-harbor-pw"))
 
     def test_nginx_settings_that_cannot_be_written_are_logged(self):
         # They are saved; it stopped the save half way, and a boot altogether.
@@ -387,24 +453,31 @@ class SettingsRouteTests(unittest.TestCase):
         self.assertEqual(self.stored()["trusted_proxies"], "192.168.1.10")
 
     def test_a_password_change_with_a_wrong_current_password_applies_nothing(self):
-        body = {"access": {"current_password": "wrong", "password": "n3w-secret"}, "settings": {"awg_log_level": "debug"}}
+        body = {
+            "access": {"current_password": "wrong", "password": "n3w-secret-of-mine"},
+            "settings": {"awg_log_level": "debug"},
+        }
         self.post(body, 400)
         self.assertEqual(self.manager.awg_log_level, "error")  # not even the setting sent with it
-        self.assertFalse(self.access.verify("n3w-secret"))
+        self.assertFalse(self.access.verify("n3w-secret-of-mine"))
 
-        saved = self.post({"access": {"current_password": "changeme", "password": "n3w-secret"}})
+        saved = self.post({"access": {"current_password": "my-own-harbor-pw", "password": "n3w-secret-of-mine"}})
         self.assertTrue(saved["access_changed"])
         self.assertFalse(saved["access"]["password_is_default"])
-        self.assertTrue(self.access.verify("n3w-secret"))
+        self.assertTrue(self.access.verify("n3w-secret-of-mine"))
 
     def test_the_monitor_sign_in_over_http(self):
-        monitor = {"current_password": "changeme", "password": "watch-me-1"}
+        monitor = {"current_password": "my-own-harbor-pw", "password": "watch-the-wall-1"}
         self.post({"monitor": {**monitor, "current_password": "wrong"}}, 400)
         self.post({"monitor": {"enabled": True}}, 400)  # on needs a password
         self.post({"monitor": monitor, "settings": {"awg_log_level": "debug"}}, 400)
-        self.post({"monitor": monitor, "access": {"current_password": "changeme", "password": "n3w-secret"}}, 400)
+        self.post(
+            {"monitor": monitor, "access": {"current_password": "my-own-harbor-pw", "password": "n3w-secret-of-mine"}}, 400
+        )
         self.post({"monitor": True}, 400)
-        self.assertEqual((self.manager.awg_log_level, self.access.verify("changeme")), ("error", True))  # nothing applied
+        self.assertEqual(
+            (self.manager.awg_log_level, self.access.verify("my-own-harbor-pw")), ("error", True)
+        )  # nothing applied
         self.assertFalse(os.path.exists(self.access.monitor_path))
         saved = self.post({"monitor": monitor})
         self.assertEqual(saved["access"]["monitor"], {"enabled": True, "pinned": False})
@@ -418,7 +491,7 @@ class SettingsRouteTests(unittest.TestCase):
             [("access.change", {"monitor": False}), ("access.change", {"monitor": True})],
         )
         for text in (body, json.dumps(saved)):
-            self.assertNotIn("watch-me-1", text)
+            self.assertNotIn("watch-the-wall-1", text)
             self.assertNotIn("$6$", text)
 
     def test_the_geoip_test_asks_the_provider_as_typed_and_saves_nothing(self):

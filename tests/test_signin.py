@@ -233,6 +233,146 @@ class SignInTests(SignInCase):
         self.assertNotIn(line, self.browser().get("/login").get_data(as_text=True))
 
 
+class ChangedPasswordTests(SignInCase):
+    NEW = "another-harbor-friday"
+
+    def change(self, client, **access):
+        return client.post("/api/settings", json={"access": {"current_password": PASSWORD, **access}})
+
+    def test_the_tab_that_changed_it_goes_on_and_the_others_end(self):
+        for change in ({"password": self.NEW}, {"user": "dmitry"}):
+            with self.subTest(change):
+                self.write(PASSWORD)
+                mine, other = self.signed_in(), self.signed_in()
+                old, closed = mine.get_cookie("awg_ticket").value, self.manager.events.closed
+                response = self.change(mine, **change)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotEqual(mine.get_cookie("awg_ticket").value, old)
+                self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
+                self.assertEqual(self.manager.events.closed, closed + 1)
+                thief = self.browser()
+                thief.set_cookie("awg_ticket", old)
+                self.assertEqual(self.checked(thief), 401)
+
+    def test_without_a_ticket_none_is_given(self):
+        # A script, or a browser that still sends the password.
+        response = self.change(self.browser(), password=self.NEW)
+        self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (200, None))
+
+    def test_a_refused_change_leaves_everybody_in(self):
+        mine = self.signed_in()
+        for refused in (
+            {"current_password": "wrong", "password": self.NEW},
+            {"password": "short"},
+            {"password": "123456789987654321"},
+        ):
+            response = self.change(mine, **refused)
+            self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (400, None))
+        self.assertEqual((self.checked(mine), self.manager.events.closed), (204, 0))
+
+    def test_the_monitor_s_password_and_the_settings_end_nothing(self):
+        mine = self.signed_in()
+        for body in (
+            {"monitor": {"current_password": PASSWORD, "password": "wall-screen-of-mine"}},
+            {"settings": {"geoip": False}},
+        ):
+            response = mine.post("/api/settings", json=body)
+            self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (200, None))
+        self.assertEqual(self.checked(mine), 204)
+
+
+class DefaultPasswordTests(SignInCase):
+    """While the password is `changeme`: signing in leads to choosing another, and to nothing else."""
+
+    NEW = "another-harbor-friday"
+
+    def setUp(self):
+        super().setUp()
+        self.write("changeme")
+
+    def choose(self, client, password, repeat=None):
+        return client.post("/signin/password", data={"password": password, "repeat": password if repeat is None else repeat})
+
+    def panel(self, client):
+        """What `/` shows in the panel's place."""
+        with self.app.test_request_context("/", headers={"Cookie": f"awg_ticket={client.get_cookie('awg_ticket').value}"}):
+            return self.app.instead_of_the_panel()
+
+    def test_the_api_answers_403_and_the_summary_goes_on(self):
+        client = self.browser()
+        self.sign_in(client, "changeme")
+        for method, path in (("GET", "/api/servers"), ("GET", "/api/events"), ("GET", "/api/settings"), ("POST", "/api/settings"),
+                             ("POST", "/api/logout"), ("DELETE", "/api/servers/x"), ("GET", "/api/nothing")):  # fmt: skip
+            response = client.open(path, method=method, json={})
+            self.assertEqual(response.status_code, 403, path)
+            self.assertIn("default password", response.get_json()["error"])
+        self.assertEqual(client.get("/api/summary").status_code, 200)  # a credential of its own
+
+    def test_choosing_opens_the_panel_and_ends_the_old_ticket(self):
+        client, other = self.browser(), self.browser()
+        for each in (client, other):
+            self.assertEqual(self.sign_in(each, "changeme").status_code, 303)
+        old = client.get_cookie("awg_ticket").value
+        text = self.panel(client).get_data(as_text=True)
+        self.assertRegex(text, r'<form[^>]*action="/signin/password"')
+        self.assertEqual(text.count('autocomplete="new-password"'), 2)
+        response = self.choose(client, self.NEW)
+        self.assertEqual((response.status_code, response.headers["Location"]), (303, "/"))
+        self.assertTrue(self.access.verify(self.NEW))
+        self.assertNotEqual(client.get_cookie("awg_ticket").value, old)
+        self.assertEqual((self.checked(client), self.checked(other)), (204, 401))
+        self.assertEqual(client.get("/api/servers").status_code, 200)
+        self.assertIsNone(self.panel(client))
+        self.assertEqual(self.events()[-1], ("access.change", {"user_changed": False}))
+
+    def test_a_weak_one_is_refused_with_the_reason(self):
+        client = self.browser()
+        self.sign_in(client, "changeme")
+        for password, repeat, why in (
+            ("changeme", None, "at least 15"), ("short", None, "at least 15"), ("123456789987654321", None, "common"),
+            ("amnezia-admin-1234", None, "made of"), (self.NEW, "another-harbor-monday", "differ"), ("", None, "at least 15"),
+        ):  # fmt: skip
+            response = self.choose(client, password, repeat)
+            text = response.get_data(as_text=True)
+            self.assertEqual((response.status_code, why in text), (400, True), password)
+            if password:
+                self.assertNotIn(password, text)
+        self.assertTrue(self.access.is_default())
+
+    def test_the_password_alone_does_not_choose(self):
+        # A browser that cached admin/changeme would send it along with a form from any site.
+        client = self.browser(authorization="Basic YWRtaW46Y2hhbmdlbWU=")
+        response = self.choose(client, self.NEW)
+        self.assertEqual((response.status_code, response.headers["Location"]), (303, "/login"))
+        self.assertTrue(self.access.is_default())
+        with self.app.test_request_context("/"):
+            self.assertEqual(self.app.instead_of_the_panel().headers["Location"], "/login")
+
+    def test_it_changes_the_default_one_alone(self):
+        self.write(PASSWORD)
+        client = self.signed_in()
+        self.assertEqual(self.choose(client, self.NEW).headers["Location"], "/")
+        self.assertTrue(self.access.verify(PASSWORD))
+
+    def test_pinned_by_the_variable_the_page_says_so(self):
+        self.access.environ = {"NGINX_PASSWORD": "changeme"}
+        client = self.browser()
+        self.sign_in(client, "changeme")
+        text = self.panel(client).get_data(as_text=True)
+        self.assertIn("NGINX_PASSWORD", text)
+        self.assertNotIn("<form", text)
+        self.assertEqual(self.choose(client, self.NEW).status_code, 400)
+        self.assertTrue(self.access.is_default())
+
+    def test_a_password_that_cannot_be_written_is_said(self):
+        client = self.browser()
+        self.sign_in(client, "changeme")
+        with mock.patch.object(Access, "_write", side_effect=OSError(28, "No space left on device")):
+            response = self.choose(client, self.NEW)
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("No space left on device", response.get_data(as_text=True))
+
+
 class SignOutTests(SignInCase):
     def test_signing_out_ends_the_ticket_and_the_streams(self):
         client, other = self.signed_in(), self.signed_in()
@@ -295,7 +435,7 @@ class SignInsTests(SignInCase):
     def test_guessing_the_password_with_a_ticket_ends_it(self):
         # Behind the gate nginx no longer counts the tries: a stolen ticket could go on for ever.
         mine, thief = self.signed_in(), self.signed_in()
-        monitor = {"monitor": {"current_password": "guess", "password": "a-dashboard-of-mine"}}
+        monitor = {"monitor": {"current_password": "guess", "password": "wall-screen-of-mine"}}
         for n in range(10):
             self.assertEqual(self.checked(thief), 204, n)
             if n % 2:

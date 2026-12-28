@@ -635,11 +635,16 @@ def write_log(path, manager):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# There is no nginx here, so nothing asks for it; /login and the password dialog do.
+PASSWORD = "demo-harbor-tuesday"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8099)
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on; 0.0.0.0 for the LAN (no sign-in!)")
     parser.add_argument("--empty", action="store_true", help="start with no servers")
+    parser.add_argument("--default", action="store_true", help="on the default password, as a fresh volume")
     parser.add_argument("--label", default="demo · example data", help="build label under the heading")
     parser.add_argument("--day-time", metavar="HH:MM", help="play the invented day as if it were HH:MM now (screenshots)")
     args = parser.parse_args()
@@ -650,17 +655,17 @@ def main():
     tmp = tempfile.mkdtemp(prefix="awg-demo-")
     web_ui = REPO / "web-ui"
     app = create_flask_app(str(web_ui / "templates"), str(web_ui / "static"))
-    install_guards(app)
     # Settings as a deployment would have them: AWG_LOG_LEVEL pinned by its variable (the
-    # drawer shows it read-only), the rest stored; and the default admin/changeme
-    # credential with its banner, as start.sh leaves a fresh volume.
+    # drawer shows it read-only), the rest stored. The sign-in is admin with PASSWORD, or with
+    # --default the changeme of a fresh volume, which opens only the choice of another.
     Path(tmp, "web_config.json").write_text(
         json.dumps({"servers": [], "settings": {"log_level": "INFO"}}),
         encoding="utf-8",
     )
     settings = Settings({"AWG_LOG_LEVEL": "error"})
     access = Access(os.path.join(tmp, ".htpasswd"), environ={})
-    Path(access.path).write_text(f"admin:{Access.hash_password('changeme')}\n", encoding="utf-8")
+    install_guards(app, access)
+    Path(access.path).write_text(f"admin:{Access.hash_password('changeme' if args.default else PASSWORD)}\n", encoding="utf-8")
     # The monitor sign-in as start.sh stores it: ⚙ → Access switches it.
     Path(access.monitor_path).write_text(f"monitor:{Access.hash_password('demo-monitor')}\n", encoding="utf-8")
     manager = DemoManager(
@@ -677,12 +682,12 @@ def main():
     register_system_routes(app, manager, awg_log_file=log_file, nginx_port=str(args.port), build_label=args.label)
     register_server_routes(app, manager, to_bool=to_bool)
     signin = SignIn(access, Tickets(os.path.join(tmp, "web_tickets.json")), manager)
-    register_signin_routes(app, signin)
+    instead_of_the_panel = register_signin_routes(app, signin)
     register_settings_routes(app, manager, signin, build_label=args.label)
 
     @app.route("/")
     def index():
-        return render_page(manager, access, cache_bust=int(time.time()), build_label=args.label)
+        return instead_of_the_panel() or render_page(manager, access, cache_bust=int(time.time()), build_label=args.label)
 
     print(f"Demo panel on http://{args.host}:{args.port}/ (state in {tmp})", flush=True)
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # no line per request

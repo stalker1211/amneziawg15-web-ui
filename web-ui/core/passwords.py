@@ -1,0 +1,47 @@
+"""What a new password has to be (DEVELOPMENT.md §6; OWASP ASVS 5.0, 6.2): long, not a common one,
+and not made of the panel's own words. Nothing else: no digits, capitals or signs are asked for.
+
+The rules are for a new password, the monitor sign-in's too. A stored one goes on working, and
+one from a variable is only warned of at boot (app.py).
+"""
+
+import re
+from pathlib import Path
+
+MIN_LENGTH = 15
+# The words somebody who sees the panel tries first, and the runs of keys that fill them up.
+WORDS = (
+    ("amneziawg", "amnezia", "awg", "wireguard", "vpn", "webui", "panel", "server", "client", "dashboard")
+    + ("administrator", "admin", "monitor", "root", "user", "login", "password", "passwort", "changeme", "secret", "default")
+    + ("1234567890", "0123456789", "123456789", "12345678", "1234567", "123456", "12345", "1234", "123")
+    + ("qwertyuiop", "qwerty", "asdfgh", "abc")
+)
+LEFT_OVER = 8  # so many letters and digits must be left without those words
+
+# SecLists' two lists of a million, the entries that are long enough; its head says how it was made.
+COMMON = Path(__file__).with_name("common_passwords.txt")
+
+
+def _common(password):
+    folded = password.strip().casefold()
+    with open(COMMON, encoding="utf-8") as f:
+        return any(line.rstrip("\n") == folded for line in f)
+
+
+def _made_of_words(password, user):
+    letters = "".join(c for c in password.casefold() if c.isalnum())
+    words = {*WORDS, "".join(c for c in user.casefold() if c.isalnum())} - {""}
+    pattern = "|".join(sorted(map(re.escape, words), key=len, reverse=True))
+    rest, found = re.subn(pattern, "", letters)
+    return found > 0 and len(rest) < LEFT_OVER
+
+
+def weakness(password, user=""):
+    """Why `password` is not good enough for a new one, as the end of "The password ...", or None."""
+    if len(password) < MIN_LENGTH:
+        return f"must be at least {MIN_LENGTH} characters; a few words are fine"
+    if _common(password):
+        return "is on the list of common passwords"
+    if _made_of_words(password, user):
+        return "is made of words that are tried first, such as admin or amnezia"
+    return None

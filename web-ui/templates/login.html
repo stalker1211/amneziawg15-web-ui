@@ -12,6 +12,22 @@
         'changed': 'The panel\'s password has changed. Sign in again.',
     } %}
     <h1>AmneziaWG Web UI</h1>
+    {% if step == 'choose' %}
+    <h2>Choose a password</h2>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% if pinned %}
+    <p>The password is still changeme, and NGINX_PASSWORD sets it. Give the variable a new value and restart the container.</p>
+    {% else %}
+    <form method="post" action="/signin/password">
+        <input name="user" autocomplete="username" value="{{ user }}" readonly hidden>
+        <label for="password">New password</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" required>
+        <label for="repeat">Repeat it</label>
+        <input id="repeat" name="repeat" type="password" autocomplete="new-password" required>
+        <button>Save and open the panel</button>
+    </form>
+    {% endif %}
+    {% else %}
     <form method="post" action="/login">
         {% if note %}<p role="alert">{{ notes[note] }}</p>{% endif %}
         <label for="user">User name</label>
@@ -20,6 +36,7 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button>Sign in</button>
     </form>
+    {% endif %}
     {% if not encrypted %}<p>This connection is not encrypted.</p>{% endif %}
 </body>
 </html>

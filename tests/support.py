@@ -305,13 +305,13 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
         __name__, template_folder=os.path.join(WEB_UI_DIR, "templates"), static_folder=os.path.join(WEB_UI_DIR, "static")
     )
     app.config.update(TESTING=True)
-    install_guards(app)
+    install_guards(app, access)
 
     register_system_routes(app, manager, awg_log_file=awg_log_file, nginx_port="80", build_label="test")
     register_server_routes(app, manager, to_bool=to_bool)
     if access is not None:
         signin = SignIn(access, Tickets(os.path.join(manager.config_dir, "web_tickets.json")), manager)
-        register_signin_routes(app, signin)
+        app.instead_of_the_panel = register_signin_routes(app, signin)  # app.py's `/` asks it
         if manager.settings is not None:
             register_settings_routes(app, manager, signin, build_label="test")
     return app, manager

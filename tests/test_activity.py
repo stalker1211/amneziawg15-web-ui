@@ -436,7 +436,7 @@ class SettingsEventTests(unittest.TestCase):
         manager = build_manager(settings=Settings({}), activity_path=path)
         self.addCleanup(manager.activity.close)
         self.access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
-        Path(self.access.path).write_text(f"admin:{Access.hash_password('changeme')}\n", encoding="utf-8")
+        Path(self.access.path).write_text(f"admin:{Access.hash_password('my-own-harbor-pw')}\n", encoding="utf-8")
         self.app, self.manager = build_app(manager=manager, access=self.access)
         self.http = self.app.test_client()
 
@@ -449,8 +449,8 @@ class SettingsEventTests(unittest.TestCase):
 
     def test_settings_and_access(self):
         self.post({"settings": {"awg_log_level": "debug", "geoip": True}})
-        self.post({"access": {"current_password": "changeme", "password": "n3w-Secret-pw"}})
-        self.post({"access": {"current_password": "n3w-Secret-pw", "user": "root"}})
+        self.post({"access": {"current_password": "my-own-harbor-pw", "password": "n3w-Secret-of-mine"}})
+        self.post({"access": {"current_password": "n3w-Secret-of-mine", "user": "root"}})
         self.post({"settings": {"awg_log_level": "debug"}})  # unchanged: nothing
         events = self.events()
         self.assertEqual(
@@ -466,7 +466,7 @@ class SettingsEventTests(unittest.TestCase):
             self.assertEqual((event["kind"], event["server_id"], event["client_id"]), ("change", None, None))
         text = self.http.get("/api/activity").get_data(as_text=True)
         text += Path(self.manager.activity._path).read_text(encoding="utf-8")
-        for secret in ("changeme", "n3w-Secret-pw", "root", "$6$"):
+        for secret in ("my-own-harbor-pw", "n3w-Secret-of-mine", "root", "$6$"):
             self.assertNotIn(secret, text)
 
     def test_the_geoip_provider_is_named_not_shown(self):

@@ -98,15 +98,17 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
                 amnezia_manager.activity.record("change", "access.change", detail={"monitor": on})
 
         access_changed = bool(credential.get("user") is not None or credential.get("password") is not None)
+        ticket = line = None
         if access_changed:
             old_user = access.user()
-            with signin.confirming():
-                access.change(
+            with signin.confirming() as ticket:
+                line = access.change(
                     credential.get("current_password"), user=credential.get("user"), password=credential.get("password")
                 )
             logger.info("The panel's credential was changed in Settings")
             # Whether the name changed, never what to: the user name is half the credential.
             amnezia_manager.activity.record("change", "access.change", detail={"user_changed": access.user() != old_user})
+            signin.close_streams()  # let in by the old password, or by a ticket of its time
 
         stored = amnezia_manager.config.setdefault("settings", {})
         old_values = dict(settings.values)
@@ -131,7 +133,9 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
         # amneziawg-go reads its level once at start: running servers keep theirs until
         # restarted, which the drawer offers.
         restart_needed = len(running_servers()) if "awg_log_level" in changed else 0
-        return jsonify({**payload(), "changed": changed, "access_changed": access_changed, "restart_needed": restart_needed})
+        answer = jsonify({**payload(), "changed": changed, "access_changed": access_changed, "restart_needed": restart_needed})
+        # Every ticket ended with the old line; the tab that changed it goes on, with a new one.
+        return signin.give(answer, line) if ticket and line else answer
 
     @settings_bp.route("/api/settings/restart-servers", methods=["POST"])
     def restart_servers():

@@ -472,7 +472,7 @@ class RouteTests(_Api):
         manager = build_manager(settings=Settings({}), activity_path=path)
         self.addCleanup(manager.activity.close)
         access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
-        Path(access.path).write_text(f"admin:{Access.hash_password('changeme')}\n", encoding="utf-8")
+        Path(access.path).write_text(f"admin:{Access.hash_password('my-own-harbor-pw')}\n", encoding="utf-8")
         self.app, self.manager = build_app(manager=manager, access=access)
         self.http = self.app.test_client()
 

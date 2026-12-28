@@ -74,13 +74,13 @@ logger.debug("template files: %s", os.listdir(TEMPLATE_DIR) if os.path.exists(TE
 logger.debug("static files: %s", os.listdir(STATIC_DIR) if os.path.exists(STATIC_DIR) else [])
 
 app = create_flask_app(TEMPLATE_DIR, STATIC_DIR)
-# The anti-CSRF JSON check (see core/guards.py).
-install_guards(app)
 # Live updates for the page, served on GET /api/events (see core/events.py).
 events = EventBroadcaster()
 
 settings = Settings()
 access = Access(HTPASSWD_FILE)
+# The anti-CSRF JSON check, and no API on the default password (see core/guards.py).
+install_guards(app, access)
 
 # The built-in new-server values: the form's first server (page_config), and what an
 # API call that leaves a field out gets. Later servers start from the newest one.
@@ -101,12 +101,14 @@ amnezia_manager = AmneziaManager(
 logging.getLogger().setLevel(settings.values["log_level"])
 logger.info("settings: %s", ", ".join(f"{k}={v} ({settings.sources[k]})" for k, v in settings.loggable().items()))
 if access.is_default():
-    logger.warning("The panel is on the default password (%s/changeme): change it in Settings", access.user())
+    logger.warning("The panel is on the default password (%s/changeme): sign in and choose another", access.user())
+for name, weak in access.weak_variables():
+    logger.warning("%s goes on working, but Settings would refuse it as a new password: it %s", name, weak)
 
 register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT, build_label=BUILD_LABEL)
 register_server_routes(app, amnezia_manager, to_bool=to_bool)
 signin = SignIn(access, Tickets(TICKETS_FILE), amnezia_manager)
-register_signin_routes(app, signin)
+instead_of_the_panel = register_signin_routes(app, signin)
 register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 
 
@@ -115,7 +117,7 @@ register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 def index():
     """Render the main single-page web UI."""
     logger.debug("Serving index.html")
-    return render_page(amnezia_manager, access, cache_bust=cache_bust(), build_label=BUILD_LABEL)
+    return instead_of_the_panel() or render_page(amnezia_manager, access, cache_bust=cache_bust(), build_label=BUILD_LABEL)
 
 
 def cache_bust():

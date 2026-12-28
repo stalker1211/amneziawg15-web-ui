@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 
 from core.helpers import parse_daemon_log_level, to_bool
 from core.logging_setup import get_logger
+from core.passwords import weakness
 
 logger = get_logger(__name__)
 
@@ -302,8 +303,9 @@ class Access:
     """The Basic Auth credential: /etc/amnezia/.htpasswd, which nginx reads directly.
 
     scripts/start.sh writes it at boot: from NGINX_PASSWORD when set (and NGINX_USER
-    renames it), else it keeps the stored one, else admin/changeme. The drawer changes
-    it here, after checking the current password. Hashes are SHA-512 crypt ($6$) from
+    renames it), else it keeps the stored one, else admin/changeme, which opens nothing but the
+    choice of another (routes/signin.py). The drawer changes it here, after checking the
+    current password. Hashes are SHA-512 crypt ($6$) from
     `openssl passwd`, which reads the password on stdin, never argv.
 
     The monitor sign-in (.htpasswd-monitor beside it, GET /api/summary only) follows the
@@ -354,6 +356,16 @@ class Access:
             self._default_checked = (key, self.verify(self.DEFAULT_PASSWORD))
         return self._default_checked[1]
 
+    def weak_variables(self):
+        """(variable, why) for each password that a variable sets and Settings would refuse. They
+        go on working; the default one has a rule of its own."""
+        found = []
+        for variable in ("NGINX_PASSWORD", "MONITOR_PASSWORD"):
+            value = str(self.environ.get(variable) or "")
+            if value.strip() and value != self.DEFAULT_PASSWORD and (weak := weakness(value, self.user())):
+                found.append((variable, weak))
+        return found
+
     def payload(self):
         stored = self._entry()[0] is not None
         return {
@@ -378,7 +390,7 @@ class Access:
     def set_monitor(self, current_password, password):
         """Switch the monitor sign-in on with a new password, the main one required."""
         self._monitor_unpinned()
-        errors = self.check_new(None, password or "")
+        errors = self.check_new(None, password or "", self.user())
         if errors:
             raise ValueError(errors[0])
         self.confirm(current_password)
@@ -434,20 +446,28 @@ class Access:
         return hmac.compare_digest(user.encode("utf-8", "replace"), self.user().encode()) and right
 
     @staticmethod
-    def check_new(user, password):
+    def check_new(user, password, current_user=""):
         """Errors in a proposed user name or password: they go into a colon-separated file,
         where nginx takes a line that starts with # for a comment. Its crypt (musl's) takes no
-        password over MAX_PASSWORD_BYTES, so a longer one would let nobody in."""
+        password over MAX_PASSWORD_BYTES, so a longer one would let nobody in. What makes a
+        password good enough is core/passwords.py's."""
         errors = []
         if user is not None and (
             not isinstance(user, str) or not user or ":" in user or user[0] == "#" or any(c.isspace() for c in user)
         ):
             errors.append("The user name must be non-empty, without spaces or ':', and not start with '#'")
         if password is not None:
-            if not isinstance(password, str) or len(password) < 8 or "\n" in password or "\r" in password:
-                errors.append("The new password must be at least 8 characters, on one line")
+            weak = None
+            if not isinstance(password, str) or any(c in password for c in "\n\r\0"):
+                weak = "must be text on one line"
             elif len(password.encode("utf-8", "replace")) > Access.MAX_PASSWORD_BYTES:
-                errors.append(f"The new password must be at most {Access.MAX_PASSWORD_BYTES} bytes")
+                weak = f"must be at most {Access.MAX_PASSWORD_BYTES} bytes"
+            elif not Access._hashable(password):
+                weak = "holds a character that is none"
+            else:
+                weak = weakness(password, user if isinstance(user, str) and user else current_user)
+            if weak:
+                errors.append(f"The new password {weak}")
         return errors
 
     def change(self, current_password, user=None, password=None):
@@ -457,7 +477,7 @@ class Access:
             raise ValueError("The user name is set by NGINX_USER; remove the variable to change it here")
         if password is not None and self.pinned("NGINX_PASSWORD"):
             raise ValueError("The password is set by NGINX_PASSWORD; remove the variable to change it here")
-        errors = self.check_new(user, password)
+        errors = self.check_new(user, password, self.user())
         if errors:
             raise ValueError(errors[0])
         self.confirm(current_password)

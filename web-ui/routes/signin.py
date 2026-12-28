@@ -3,6 +3,7 @@ way out, and the list of sign-ins in ⚙ → Access.
 
 GET  /login                the page; with a good ticket, on to the panel
 POST /login                {user, password}, a plain form: a ticket in a cookie and a 303 to /
+POST /signin/password      {password, repeat}: another password for the default one, a plain form too
 GET  /signin/slow          the page nginx shows with a 429 (internal)
 GET  /signin/check         204 or 401: nginx's auth_request, on every request (internal)
 POST /api/logout           ends this browser's ticket
@@ -130,10 +131,10 @@ class SignIn:
     @contextmanager
     def confirming(self):
         """Around whatever checks the panel's password typed into a dialog: a wrong one is a
-        failed sign-in, and one too many ends the ticket it came with."""
+        failed sign-in, and one too many ends the ticket it came with, whose id it yields."""
         ticket = self.ticket()
         try:
-            yield
+            yield ticket
         except WrongPassword:
             self.manager.auth_log.count(client_address(), "")  # nobody typed a name
             ended = self.tickets.missed(ticket) if ticket else None
@@ -146,6 +147,7 @@ class SignIn:
 
 
 def register_signin_routes(app, signin):
+    """Returns what `/` asks first: a page to show in the panel's place, or None."""
     signin_bp = Blueprint("signin_routes", __name__)
     access, tickets = signin.access, signin.tickets
 
@@ -181,6 +183,39 @@ def register_signin_routes(app, signin):
         signin.record("auth.ok", address=client_address(), browser=signin.browser())
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    def choose(status=200, error=None):
+        return page(status, step="choose", user=access.user(), pinned=access.pinned("NGINX_PASSWORD"), error=error)
+
+    def instead_of_the_panel():
+        """What `/` shows while the password is the default one, else None: the choice of another.
+        Whoever came with the password alone signs in first, for the ticket the choice needs."""
+        if not access.is_default():
+            return None
+        return choose() if signin.ticket() else redirect("/login", 303)
+
+    @signin_bp.route("/signin/password", methods=["POST"])
+    def choose_password():
+        """Only with a ticket: a password that the browser cached comes along with a form from
+        any site. The old password is not asked for, since it is `changeme` and was just typed."""
+        if not signin.ticket():
+            return redirect("/login", 303)
+        if not access.is_default():
+            return redirect("/", 303)
+        password = request.form.get("password", "")
+        if password != request.form.get("repeat", ""):
+            return choose(400, "The password and its repeat differ.")
+        try:
+            line = access.change(access.DEFAULT_PASSWORD, password=password)
+        except ValueError as error:
+            return choose(400, f"{error}.")
+        except OSError as error:
+            logger.error("The new password could not be written: %s", error)
+            return choose(500, f"It could not be saved: {error.strerror or type(error).__name__}.")
+        logger.info("The default password was changed on the sign-in page")
+        signin.manager.activity.record("change", "access.change", detail={"user_changed": False})
+        signin.close_streams()
+        return signin.give(redirect("/", 303), line)
 
     @signin_bp.route("/signin/slow")
     def slow():
@@ -228,3 +263,4 @@ def register_signin_routes(app, signin):
         return jsonify({**signins(), "ended": len(ended)})
 
     app.register_blueprint(signin_bp)
+    return instead_of_the_panel
