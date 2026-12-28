@@ -22,7 +22,7 @@ class NoSessionTests(unittest.TestCase):
     """Only signing in sets a cookie, and it is a ticket: no session of Flask's, no key to keep."""
 
     def setUp(self):
-        self.app, _ = build_app()
+        self.app, self.manager = build_app()
 
     def test_no_other_response_sets_a_cookie(self):
         client = self.app.test_client()
@@ -33,6 +33,19 @@ class NoSessionTests(unittest.TestCase):
 
     def test_the_app_has_no_secret_key(self):
         self.assertIsNone(self.app.secret_key)
+
+    def test_no_api_answer_is_kept_by_the_browser(self):
+        # Some hold private keys: a sign-out on a shared computer is to leave none in its cache.
+        client = self.app.test_client()
+        server = self.manager.create_wireguard_server({"name": "Office", "auto_start": False})
+        for path in (
+            "/api/servers",
+            f"/api/servers/{server['id']}/config",
+            f"/api/servers/{server['id']}/config/download",  # it said no-cache, which a browser stores
+            "/api/servers/nowhere/config",  # an error too
+        ):
+            self.assertEqual(client.get(path).headers.get("Cache-Control"), "no-store", path)
+        self.assertEqual(client.post("/api/validate", data="x").headers.get("Cache-Control"), "no-store")  # a refusal
 
     def test_the_event_stream_is_under_api(self):
         # So nginx's /api/ location, the gate and all, covers it.

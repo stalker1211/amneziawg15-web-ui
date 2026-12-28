@@ -128,7 +128,7 @@ class EventsRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.mimetype, "text/event-stream")
             self.assertEqual(response.headers["X-Accel-Buffering"], "no")  # nginx passes it through
-            self.assertEqual(response.headers["Cache-Control"], "no-cache")
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
             body = iter(response.response)
             self.assertTrue(cast(bytes, next(body)).startswith(b"retry: "))
             manager.events.publish("server_status", {"server_id": "a1", "status": "stopped"})

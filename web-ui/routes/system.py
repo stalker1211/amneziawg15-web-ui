@@ -191,8 +191,9 @@ def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, bu
         return Response(
             amnezia_manager.events.stream(),
             mimetype="text/event-stream",
-            # nginx buffers a proxied response; this one must pass through as written.
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            # nginx buffers a proxied response; this one must pass through as written. Kept
+            # nowhere, as no answer of the API is (core/guards.py).
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @system_bp.route("/api/activity")

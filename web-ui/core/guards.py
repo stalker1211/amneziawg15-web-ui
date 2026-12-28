@@ -1,4 +1,5 @@
-"""Request guards: anti-CSRF for the API, and no API on the default password.
+"""Request guards: anti-CSRF for the API, no API on the default password, and no answer of the
+API kept by the browser.
 
 Kept out of app.py, which builds the whole app at import time (a real
 AmneziaManager, /etc/amnezia), so the tests can install these exact functions on
@@ -53,3 +54,13 @@ def install_guards(app, access=None):
             ), 415
 
         return None
+
+    @app.after_request
+    def kept_nowhere(response):
+        """No answer of the API is kept by the browser: some hold private keys, and a sign-out on
+        a shared computer is to leave none of them on its disk (a download's `no-cache` let the
+        browser store it). Here, not in nginx: a location with an add_header of its own loses the
+        server's (the CSP and the rest)."""
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response

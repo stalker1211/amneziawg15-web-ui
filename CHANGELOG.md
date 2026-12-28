@@ -32,6 +32,7 @@ re-import its config.
 - **Ending a sign-in, or changing the password, also stops a request already on its way**: it is refused when it
   arrives.
 - Over https the cookie is marked for https alone. Over http the page says that the connection is not encrypted.
+- **No answer of the API is kept in the browser's cache**: some hold private keys, and signing out leaves none behind.
 - Two headers are tighter: `Cross-Origin-Opener-Policy`, and `base-uri 'none'` and `form-action` in the
   Content-Security-Policy.
 
