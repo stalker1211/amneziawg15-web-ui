@@ -77,7 +77,7 @@
             <form class="lg-form" method="post" action="/login">
                 {%- if note_name == 'wrong' %}{{ note('callout-red', '✗', 'Wrong user name or password.') }}
                 {%- elif note_name == 'slow' %}{{ note('callout-amber', '⚠\uFE0E', 'Too many tries. Wait a minute, then try again.') }}
-                {%- elif note_name == 'changed' %}{{ note('callout-amber', '⚠\uFE0E', "The panel's password has changed. Sign in again.") }}{% endif %}
+                {%- elif note_name == 'ended' %}{{ note('callout-amber', '⚠\uFE0E', 'Your sign-in has ended. Sign in again.') }}{% endif %}
                 <span class="field-box"><label class="label" for="user">User name</label><input id="user" name="user" class="field" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{ user or '' }}" required></span>
                 {{- password('password', 'Password', 'current-password') }}
                 <button class="btn btn-primary w-full">Sign in</button>

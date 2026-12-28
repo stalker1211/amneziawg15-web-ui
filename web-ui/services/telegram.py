@@ -112,14 +112,7 @@ def _failed_sign_in(detail):
 
 
 def _signed(detail, what):
-    where = f": {detail['browser']}, from {detail.get('address')}" if detail.get("browser") else ""
-    return f"{what}{where}"
-
-
-def _ended(detail):
-    count = detail.get("count") or 0
-    what = f"{count} sign-ins ended" if count > 1 else "Sign-in ended"
-    return _signed(detail, f"{what} after too many wrong passwords" if detail.get("reason") else what)
+    return f"{what}: {detail.get('browser')}, from {detail.get('address')}"
 
 
 def _check(server, detail, works):
@@ -173,7 +166,7 @@ WORDS = {
     "check.ok": lambda s, c, d: _check(s, d, True),
     "auth.ok": lambda s, c, d: _signed(d, "Signed in"),
     "auth.out": lambda s, c, d: _signed(d, "Signed out"),
-    "auth.end": lambda s, c, d: _ended(d),
+    "auth.end": lambda s, c, d: _signed(d, "Sign-in ended"),
     "auth.fail": lambda s, c, d: _failed_sign_in(d),
 }  # fmt: skip
 

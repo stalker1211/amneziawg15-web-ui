@@ -681,7 +681,7 @@ def main():
 
     register_system_routes(app, manager, awg_log_file=log_file, nginx_port=str(args.port), build_label=args.label)
     register_server_routes(app, manager, to_bool=to_bool)
-    signin = SignIn(access, Tickets(os.path.join(tmp, "web_tickets.json")), manager)
+    signin = SignIn(access, Tickets(os.path.join(tmp, "web_tickets.json"), access.fingerprint), manager)
     instead_of_the_panel = register_signin_routes(app, signin)
     register_settings_routes(app, manager, signin, build_label=args.label)
 

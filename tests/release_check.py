@@ -466,7 +466,7 @@ def sign_ins_over_boots(tun):
     check("a restart keeps it, and a new container, NGINX_PASSWORD set", kept and panel(ticket))
     boot("-e", f"NGINX_PASSWORD={PASSWORD}")
     page = form("/login", None, ticket, base)[1]
-    check("a new NGINX_PASSWORD ends it, and the page says why", not panel(ticket) and "password has changed" in page)
+    check("a new NGINX_PASSWORD ends it, and the page says so", not panel(ticket) and "sign-in has ended" in page)
     ticket = sign_in(PASSWORD, base)
     boot()
     check("the variable removed, the password stays, and who signed in with it", panel(ticket))

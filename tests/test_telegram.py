@@ -157,9 +157,7 @@ class WordsTests(unittest.TestCase):
             (an_event("server.networking", changes=[{"field": "NAT", "old": True, "new": False}, {"field": "HeaderProtectionKey"}]),
              "• Networking of home changed: NAT on → off, HeaderProtectionKey"),
             (an_event("auth.ok", browser="Safari on iPhone", address="192.0.2.4"), "• Signed in: Safari on iPhone, from 192.0.2.4"),
-            (an_event("auth.end", count=1, browser="Chrome on Windows", address="192.0.2.4", reason="wrong passwords"),
-             "• Sign-in ended after too many wrong passwords: Chrome on Windows, from 192.0.2.4"),
-            (an_event("auth.end", count=3), "• 3 sign-ins ended"),
+            (an_event("auth.end", browser="Chrome on Windows", address="192.0.2.4"), "• Sign-in ended: Chrome on Windows, from 192.0.2.4"),
             (an_event("access.change", monitor=True), "• Monitor sign-in switched on, with a new password"),
             (an_event("something.new"), "• something.new"),  # no words yet: its name
             (an_event("client.rename", changes=None, client="a\nb"), "• home: client a b renamed"),

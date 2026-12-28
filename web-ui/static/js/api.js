@@ -26,8 +26,8 @@ class ApiClient {
     }
 
     // The sign-in has ended: signed out, its time over, or the password changed, perhaps in another
-    // browser. The page that asks again says which, where it knows. In place of this one, so Back
-    // does not lead to a panel that answers nothing.
+    // browser. The page that asks again takes the place of this one, so Back does not lead to a
+    // panel that answers nothing.
     signInAgain() {
         if (this.signingIn) return;
         this.signingIn = true;

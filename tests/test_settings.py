@@ -93,7 +93,7 @@ class ResolveTests(unittest.TestCase):
     def test_trusted_proxies_are_normalized_and_checked(self):
         settings = Settings({})
         settings.resolve({})
-        self.assertEqual(settings.values["trusted_proxies"], "172.17.0.0/16")  # the default: Docker's bridge
+        self.assertEqual(settings.values["trusted_proxies"], "")  # the default: nobody names a visitor's address
         values, errors = settings.check({"trusted_proxies": " 192.168.1.10/32,10.1.2.3/8  fd00::1 192.168.1.10 "})
         self.assertEqual(errors, [])
         self.assertEqual(values["trusted_proxies"], "192.168.1.10, 10.0.0.0/8, fd00::1")
@@ -168,47 +168,21 @@ class RetiredVariableTests(unittest.TestCase):
 
 
 class PasswordRuleTests(unittest.TestCase):
-    """core/passwords.py: length, the common ones, the panel's own words, and nothing else."""
+    """core/passwords.py: length, the ones tried first, and nothing else."""
 
     def test_what_is_refused_and_why(self):
         for password, why in (
-            ("changeme", "common"), ("7 chars", "at least 8"), ("", "at least 8"),
-            ("password1", "common"), ("Iloveyou2", "common"), ("barsik123", "tried first"),
-            ("123456789987654321", "common"), ("1Q2W3E4R5T6Y7U8I", "common"), ("Mailcreated5240", "common"),
-            ("AmneziaWG-admin-2026!", "tried first"), ("admin1234567890", "common"), ("admin-1234567-qwerty", "tried first"), ("password-password-1", "tried first"),
-            ("Dmitry-Panel-VPN-1", "tried first"), (" " * 8, "more than spaces"), ("\t \u3000" * 5, "more than spaces"),
+            ("7 chars", "at least 8"), ("", "at least 8"), (" " * 8, "more than spaces"), ("\t \u3000" * 5, "more than spaces"),
+            ("changeme", "anybody tries"), ("Password1", "anybody tries"), (" iloveyou ", "anybody tries"), ("AmneziaWG", "anybody tries"),
         ):  # fmt: skip
-            self.assertRegex(weakness(password, "dmitry") or "", why, password)
-
-    def test_the_words_found_are_named_but_never_in_the_log(self):
-        for password, words in (
-            ("Kx7-abcQ9w", "beside abc, which is tried first"),
-            ("Dmitry-Panel-1", "beside dmitry and panel, which are tried first"),
-            ("vpn-Admin-vpn-123", "beside vpn, admin and 123, which are tried first"),
-        ):
-            self.assertIn(words, weakness(password, "Dmitry"), password)
-        # Of a variable's, which goes on working.
-        self.assertNotIn("wireguard", weakness("wireguard-77", logged=True))
-        self.assertIn("tried first", weakness("wireguard-77", logged=True))
-
-    def test_a_short_user_name_is_no_such_word(self):
-        # `al` stood in "walnut-7" by chance, and the reason named admin, amnezia and 123.
-        for user in ("al", "d", "bob", "-", ""):
-            self.assertIsNone(weakness("walnut-7-bob", user), user)
-            self.assertIsNone(weakness("walnut-7", user), user)
-        self.assertIn("beside anna, which", weakness("anna-1987", "Anna"))
+            self.assertRegex(weakness(password) or "", why, password)
 
     def test_nothing_else_is_asked_for(self):
-        for password in ("plumbarn", "k7#Qz-p!", "plum harbor tuesday", "correct horse battery staple", "aaaabbbbccccddde", "ключ от старой дачи",
-                         "🍎🍏🍐🍊🍋🍌🍉🍇🍓🫐🍈🍒🍑🥭🍍", "9f8e7d6c5b4a392817065", "my admin likes long evenings", "x" * 256):  # fmt: skip
-            self.assertIsNone(weakness(password, "dmitry"), password)
+        for password in ("plumbarn", "k7#Qz-p!", "Kx7-abcQ9w", "plum harbor tuesday", "ключ от старой дачи", "x" * 256):
+            self.assertIsNone(weakness(password), password)
 
-    def test_the_list_is_long_enough_and_lower_case(self):
-        # ASVS 6.2.4: at least 3000 that would pass the length.
-        lines = [line for line in COMMON.read_text(encoding="utf-8").splitlines() if not line.startswith("# ") and line != "#"]
-        self.assertGreater(len(lines), 3000)
-        self.assertEqual([line for line in lines if len(line) < 8 or line != line.casefold()], [])
-        self.assertIn("MIT License", COMMON.read_text(encoding="utf-8")[:1000])
+    def test_the_list_holds_what_would_pass_otherwise(self):
+        self.assertEqual([p for p in COMMON if len(p) < 8 or p != p.casefold()], [])
 
 
 @unittest.skipUnless(HAVE_OPENSSL, "needs openssl")
@@ -282,14 +256,12 @@ class AccessTests(unittest.TestCase):
         os.unlink(self.access.path)
         self.assertIsNone(self.access.fingerprint())
 
-    def test_a_weak_variable_is_named_and_never_shown(self):
-        environ = {"NGINX_PASSWORD": "short", "MONITOR_PASSWORD": "admin-amnezia-1234"}
-        weak = Access(self.access.path, environ=environ).weak_variables()
-        self.assertEqual([name for name, _why in weak], ["NGINX_PASSWORD", "MONITOR_PASSWORD"])
-        self.assertNotIn("short", str(weak))
-        self.assertNotIn("1234", str(weak))
-        for fine in ({}, {"NGINX_PASSWORD": "plum-harbor-tuesday"}, {"NGINX_PASSWORD": "changeme"}, {"NGINX_PASSWORD": " "}):
-            self.assertEqual(Access(self.access.path, environ=fine).weak_variables(), [], fine)
+    def test_a_hash_of_another_kind_matches_nothing(self):
+        # openssl refuses `rounds=` for a salt, and the panel did not start.
+        for other in ("$6$rounds=10000$abcdefgh$" + "x" * 86, "$5$abcdefgh$" + "x" * 43, "$apr1$abc$def", "plain"):
+            Path(self.access.path).write_text(f"admin:{other}\n", encoding="utf-8")
+            self.assertFalse(self.access.is_default(), other)
+            self.assertFalse(self.access.verify("changeme"), other)
 
     def test_an_env_pinned_credential_is_read_only(self):
         pinned = Access(self.access.path, environ={"NGINX_PASSWORD": "x", "NGINX_USER": "ops"})

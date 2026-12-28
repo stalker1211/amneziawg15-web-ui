@@ -104,15 +104,15 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
             raise ValueError("Change the user name or the password in a request of its own")
         ticket = line = None
         if access_changed:
-            old_user = access.user()
-            with signin.confirming() as ticket:
+            old_user, ticket = access.user(), signin.ticket()
+            with signin.confirming():
                 line = access.change(
                     credential.get("current_password"), user=credential.get("user"), password=credential.get("password")
                 )
             logger.info("The panel's credential was changed in Settings")
             # Whether the name changed, never what to: the user name is half the credential.
             amnezia_manager.activity.record("change", "access.change", detail={"user_changed": access.user() != old_user})
-            signin.line_changed(line)
+            signin.close_streams()  # let in by a sign-in or a password of before
 
         stored = amnezia_manager.config.setdefault("settings", {})
         old_values = dict(settings.values)
@@ -137,8 +137,8 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
         # amneziawg-go reads its level once at start: running servers keep theirs until
         # restarted, which the drawer offers.
         restart_needed = len(running_servers()) if "awg_log_level" in changed else 0
-        # Every ticket ended with the old line; the tab that changed it goes on, with a new one. One
-        # that came with the password has only the old one to send, and has to sign in.
+        # Every ticket ended with the old password or name; the tab that changed it goes on, with a new
+        # one. One that came with the password has only the old one to send, and has to sign in.
         renewed = bool(ticket and line)
         flags = {"changed": changed, "access_changed": access_changed, "signed_in": renewed, "restart_needed": restart_needed}
         answer = jsonify({**payload(), **flags})

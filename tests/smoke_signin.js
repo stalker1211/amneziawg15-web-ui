@@ -106,9 +106,9 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
             await sleep(6500);
         }
     };
-    const refused = [await choose('short'), await choose('123456789987654321'), await choose('amneziawg-admin-1'), await choose(FIRST, `${FIRST}x`)];
-    check('a short, a common, a made-up one and a wrong repeat are refused, each with why',
-        [/8 characters/, /common/, /tried first/, /differ/].every((why, i) => why.test(refused[i])), refused);
+    const refused = [await choose('short'), await choose('password123'), await choose(FIRST, `${FIRST}x`)];
+    check('a short one, one tried first and a wrong repeat are refused, each with why',
+        [/8 characters/, /anybody tries/, /differ/].every((why, i) => why.test(refused[i])), refused);
     await choose(FIRST);
     await live(page);
     check('a good one opens the panel', path(page) === '/' && await page.title() === 'AmneziaWG Web UI');
@@ -133,7 +133,7 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     const fill = async (values) => { for (const [id, value] of Object.entries(values)) await page.type(`#${id}`, value); };
     const settings = async () => {
         if (!await page.$('#settings-access')) await page.click('#settingsBtn');
-        await page.waitForSelector('#s-signins');
+        await page.waitForSelector('#s-sign-out');
         await sleep(300);
     };
     await settings();
@@ -154,7 +154,7 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await live(page);
     check('the tab that changed the password goes on', page.loads.length === 0 && await page.evaluate(async () => (await fetch('/api/servers')).status) === 200, page.loads);
     check('the other browser is led to the sign-in page', await arrives(other, '/login'), other.url());
-    check('which says why', /password has changed/.test(await note(other)), await note(other));
+    check('which says that the sign-in ended', /sign-in has ended/.test(await note(other)), await note(other));
     const landed = other.loads.length;
     await sleep(2500);
     check('once, not in a loop', other.loads.length === landed && landed === 1, other.loads);
@@ -162,11 +162,15 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     // --- the list ------------------------------------------------------------------------------
     await signIn(other, SECOND);
     await live(other);
-    await page.waitForFunction(() => /Safari on iPhone/.test(document.getElementById('s-signins')?.textContent || ''), { timeout: 10000 }).catch(() => {});
+    const folded = () => page.$eval('#s-signins', (e) => /** @type {HTMLElement} */ (e).hidden);
+    const counted = await page.waitForFunction(() => /This browser and 1 other/.test(document.getElementById('settings-access').textContent), { timeout: 10000 }).then(() => true, () => false);
+    check('the open drawer counts the other browser, folded', counted && await folded());
+    await page.click('#s-signins-fold');
     const rows = await page.$$eval('#s-signins .row-name', (all) => all.map((e) => e.textContent));
-    check('the open drawer lists both browsers, this one first', rows.length === 2 && /Chrome/.test(rows[0]) && rows[1] === 'Safari on iPhone', rows);
+    check('a click unfolds it, the focus stays', !await folded() && rows.join() === 'Safari on iPhone' && await page.evaluate(() => document.activeElement.id) === 's-signins-fold', rows);
     await page.click('[data-action="end-signin"]');
     await page.waitForSelector('#end-current');
+    check('ending one waits for a password', await page.$eval('#endSave', (e) => /** @type {HTMLButtonElement} */ (e).disabled));
     await fill({ 'end-current': 'not-the-password' });
     await page.click('#endSave');
     await page.waitForFunction(() => document.getElementById('endChecks').textContent, { timeout: 5000 });
@@ -174,8 +178,8 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await page.$eval('#end-current', (e) => { /** @type {HTMLInputElement} */ (e).value = ''; });
     await fill({ 'end-current': SECOND });
     await page.click('#endSave');
-    check('ending one asks for the password, and that browser is out', /password is wrong/.test(said) && await arrives(other, '/login') && !await note(other), said);
-    check('and gone from the list', await page.waitForFunction(() => document.querySelectorAll('#s-signins .row-name').length === 1, { timeout: 5000 }).then(() => true, () => false));
+    check('a wrong one is said, the right one ends it, and that browser is told', /password is wrong/.test(said) && await arrives(other, '/login') && /sign-in has ended/.test(await note(other)), said);
+    check('and gone from the list', await page.waitForFunction(() => /This browser only/.test(document.getElementById('settings-access').textContent), { timeout: 5000 }).then(() => true, () => false));
 
     // --- the monitor sign-in -------------------------------------------------------------------
     await page.waitForFunction(() => !document.getElementById('dialog')?.innerHTML || document.getElementById('dialogRoot').hidden, { timeout: 5000 });

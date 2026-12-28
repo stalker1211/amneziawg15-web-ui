@@ -156,8 +156,9 @@ FIELDS = {
     "ip_check": ("IP_CHECK", _ip_check, "6h"),
     "awg_log_level": ("AWG_LOG_LEVEL", _daemon_level, "error"),
     "log_level": ("LOG_LEVEL", _panel_level, "INFO"),
-    # Docker's default bridge: the panel's behaviour before this was a setting (2.7.2).
-    "trusted_proxies": ("TRUSTED_PROXIES", _proxies, "172.17.0.0/16"),
+    # Nobody: who is trusted here names the address that the limits on guessing count. Until 2.14.9
+    # it was Docker's bridge, whose gateway stands for every visitor over IPv6 too.
+    "trusted_proxies": ("TRUSTED_PROXIES", _proxies, ""),
     # Nothing is sent without both a token and a chat, whatever the level.
     "telegram_token": ("TELEGRAM_TOKEN", _telegram_token, ""),
     "telegram_chat": ("TELEGRAM_CHAT", _telegram_chat, ""),
@@ -304,9 +305,9 @@ class Access:
     and routes/signin.py for the page.
 
     scripts/start.sh writes it at boot: from NGINX_PASSWORD when set (and NGINX_USER
-    renames it), else it keeps the stored one, else admin/changeme, which opens nothing: it marks
-    that the page has to ask for the first one (routes/signin.py). The drawer changes it here, after checking the
-    current password. Hashes are SHA-512 crypt ($6$) from
+    renames it), else it keeps the stored one, else admin/changeme, which opens nothing: it
+    marks that the page has to ask for the first one (routes/signin.py). The drawer changes it
+    here, after checking the current password. Hashes are SHA-512 crypt ($6$) from
     `openssl passwd`, which reads the password on stdin, never argv.
 
     The monitor sign-in (.htpasswd-monitor beside it, GET /api/summary only) follows the
@@ -337,8 +338,8 @@ class Access:
         return self._entry()[0] or self.DEFAULT_USER
 
     def fingerprint(self):
-        """The stored line, user and hash, by its SHA-256, or None when there is none: a ticket is
-        good while this is what it was issued under (core/tickets.py)."""
+        """The stored line, user and hash, by its SHA-256, or None when there is none: the tickets
+        are good while it stays the same (core/tickets.py)."""
         user, password_hash = self._entry()
         return hashlib.sha256(f"{user}:{password_hash}".encode()).hexdigest() if user and password_hash else None
 
@@ -356,16 +357,6 @@ class Access:
         if self._default_checked[0] != key:
             self._default_checked = (key, self.verify(self.DEFAULT_PASSWORD))
         return self._default_checked[1]
-
-    def weak_variables(self):
-        """(variable, why) for each password that a variable sets and Settings would refuse. They
-        go on working; the default one has a rule of its own."""
-        found = []
-        for variable in ("NGINX_PASSWORD", "MONITOR_PASSWORD"):
-            value = str(self.environ.get(variable) or "")
-            if value.strip() and value != self.DEFAULT_PASSWORD and (weak := weakness(value, self.user(), logged=True)):
-                found.append((variable, weak))
-        return found
 
     def payload(self):
         stored = self._entry()[0] is not None
@@ -390,7 +381,7 @@ class Access:
     def set_monitor(self, current_password, password):
         """Switch the monitor sign-in on with a new password, the main one required."""
         self._monitor_unpinned()
-        errors = self.check_new(None, password or "", self.user())
+        errors = self.check_new(None, password or "")
         if errors:
             raise ValueError(errors[0])
         self.confirm(current_password)
@@ -418,8 +409,8 @@ class Access:
     def verify(self, password, path=None):
         """Whether `password` is the stored one: the main sign-in's, or the one in `path`."""
         _user, stored = self._entry(path)
-        parts = stored.split("$")
-        if len(parts) < 4 or parts[1] != "6" or not self._hashable(password):
+        parts = stored.split("$")  # "", "6", the salt, the hash; one with `rounds=` has a part more
+        if len(parts) != 4 or parts[1] != "6" or not self._hashable(password):
             return False
         return hmac.compare_digest(self.hash_password(password, salt=parts[2]), stored)
 
@@ -446,7 +437,7 @@ class Access:
         return hmac.compare_digest(user.encode("utf-8", "replace"), self.user().encode()) and right
 
     @staticmethod
-    def check_new(user, password, current_user=""):
+    def check_new(user, password):
         """Errors in a proposed user name or password: they go into a colon-separated file,
         where nginx takes a line that starts with # for a comment. Its crypt (musl's) takes no
         password over MAX_PASSWORD_BYTES, so a longer one would let nobody in. What makes a
@@ -465,7 +456,7 @@ class Access:
             elif not Access._hashable(password):
                 weak = "holds a character that is none"
             else:
-                weak = weakness(password, user if isinstance(user, str) and user else current_user)
+                weak = weakness(password)
             if weak:
                 errors.append(f"The new password {weak}")
         return errors
@@ -477,7 +468,7 @@ class Access:
             raise ValueError("The user name is set by NGINX_USER; remove the variable to change it here")
         if password is not None and self.pinned("NGINX_PASSWORD"):
             raise ValueError("The password is set by NGINX_PASSWORD; remove the variable to change it here")
-        errors = self.check_new(user, password, self.user())
+        errors = self.check_new(user, password)
         if errors:
             raise ValueError(errors[0])
         self.confirm(current_password)

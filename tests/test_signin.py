@@ -8,13 +8,15 @@ import json
 import os
 import re
 import shutil
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from core.settings import Access, Settings, WrongPassword
 from core.tickets import END
-from routes.signin import OPEN, browser_name
+from routes.signin import TRIES, browser_name
 
 from tests.support import build_app, build_manager
 
@@ -50,13 +52,12 @@ class BrowserNameTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class SignInCase(unittest.TestCase):
-    RECHECK = False  # Flask asks for a ticket or the password itself, as behind nginx (install_recheck)
-
     def setUp(self):
         manager = build_manager(settings=Settings({}))
         self.access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
         self.write(PASSWORD)
-        self.app, self.manager = build_app(manager=manager, access=self.access, recheck=self.RECHECK)
+        self.app, self.manager = build_app(manager=manager, access=self.access)
+        self.cookie = self.app.signin.cookie
         self.file = Path(manager.config_dir, "web_tickets.json")
 
     def write(self, password, user="admin"):
@@ -133,9 +134,9 @@ class SignInTests(SignInCase):
 
     def test_the_cookie(self):
         for headers, name, secure in (
-            ({}, "awg_ticket", False),
-            ({"x_forwarded_proto": "http"}, "awg_ticket", False),
-            ({"x_forwarded_proto": "https"}, "__Host-awg_ticket", True),
+            ({}, self.cookie, False),
+            ({"x_forwarded_proto": "http"}, self.cookie, False),
+            ({"x_forwarded_proto": "https"}, f"__Host-{self.cookie}", True),
         ):
             (cookie,) = self.sign_in(self.browser(**headers)).headers.getlist("Set-Cookie")
             self.assertRegex(cookie, rf"^{name}=[A-Za-z0-9_-]{{43}};")
@@ -216,7 +217,7 @@ class SignInTests(SignInCase):
     def test_the_token_is_nowhere_but_in_the_cookie(self):
         client = self.browser()
         response = self.sign_in(client)
-        token = re.match(r"awg_ticket=([^;]+)", response.headers["Set-Cookie"]).group(1)
+        token = re.match(rf"{self.cookie}=([^;]+)", response.headers["Set-Cookie"]).group(1)
         self.assertNotIn(token, response.get_data(as_text=True))
         for path in ("/api/signins", "/api/activity", "/api/settings"):
             self.assertNotIn(token, client.get(path).get_data(as_text=True), path)
@@ -226,34 +227,34 @@ class SignInTests(SignInCase):
 
     def test_signing_in_again_ends_the_ticket_sent_along(self):
         client = self.signed_in()
-        old = client.get_cookie("awg_ticket").value
+        old = client.get_cookie(self.cookie).value
         self.sign_in(client)
         self.assertEqual(self.checked(client), 204)
         thief = self.browser()
-        thief.set_cookie("awg_ticket", old)
+        thief.set_cookie(self.cookie, old)
         self.assertEqual(self.checked(thief), 401)
 
     def test_either_cookie_will_do_and_both_end_together(self):
         # Over https the browser also sends what it got over http.
         both = self.signed_in()
-        plain = both.get_cookie("awg_ticket").value
-        both.set_cookie("__Host-awg_ticket", "forged")
+        plain = both.get_cookie(self.cookie).value
+        both.set_cookie(f"__Host-{self.cookie}", "forged")
         self.assertEqual(self.checked(both), 204)
         response = both.post("/api/logout", json={})
         gone = " ".join(response.headers.getlist("Set-Cookie"))
-        self.assertIn("__Host-awg_ticket=; ", gone)
-        self.assertIn(" awg_ticket=; ", gone)
+        self.assertIn(f"__Host-{self.cookie}=; ", gone)
+        self.assertIn(f" {self.cookie}=; ", gone)
         thief = self.browser()
-        thief.set_cookie("awg_ticket", plain)
+        thief.set_cookie(self.cookie, plain)
         self.assertEqual(self.checked(thief), 401)
 
-    def test_a_reset_at_boot_ends_the_tickets_and_the_page_says_why(self):
+    def test_a_reset_at_boot_ends_the_tickets_and_the_page_says_so(self):
         # NGINX_PASSWORD, README's way back in, never passes through Access.change.
         client = self.signed_in()
         self.write(PASSWORD + "-2")
         self.assertEqual(self.checked(client), 401)
-        line = "password has changed. Sign in again."
-        self.assertIn(line, client.get("/login").get_data(as_text=True).replace("&#39;", "'"))
+        line = "Your sign-in has ended. Sign in again."
+        self.assertIn(line, client.get("/login").get_data(as_text=True))
         self.assertNotIn(line, self.browser().get("/login").get_data(as_text=True))
 
 
@@ -268,14 +269,14 @@ class ChangedPasswordTests(SignInCase):
             with self.subTest(change):
                 self.write(PASSWORD)
                 mine, other = self.signed_in(), self.signed_in()
-                old, closed = mine.get_cookie("awg_ticket").value, self.manager.events.closed
+                old, closed = mine.get_cookie(self.cookie).value, self.manager.events.closed
                 response = self.change(mine, **change)
                 self.assertEqual((response.status_code, response.get_json()["signed_in"]), (200, True))
-                self.assertNotEqual(mine.get_cookie("awg_ticket").value, old)
+                self.assertNotEqual(mine.get_cookie(self.cookie).value, old)
                 self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
                 self.assertEqual(self.manager.events.closed, closed + 1)
                 thief = self.browser()
-                thief.set_cookie("awg_ticket", old)
+                thief.set_cookie(self.cookie, old)
                 self.assertEqual(self.checked(thief), 401)
 
     def test_a_name_changed_back_brings_no_sign_in_back(self):
@@ -284,7 +285,7 @@ class ChangedPasswordTests(SignInCase):
         # `other` asks nothing meanwhile, and the hash is kept: the old line comes back exactly.
         self.assertEqual(self.change(mine, user="admin").status_code, 200)
         self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
-        self.assertIn("has changed", other.get("/login").get_data(as_text=True))  # the page says why
+        self.assertIn("has ended", other.get("/login").get_data(as_text=True))
 
     def test_without_a_ticket_none_is_given(self):
         # A script, or a browser that still sends the password.
@@ -297,7 +298,7 @@ class ChangedPasswordTests(SignInCase):
         for refused in (
             {"current_password": "wrong", "password": self.NEW},
             {"password": "short"},
-            {"password": "123456789987654321"},
+            {"password": "Password123"},
         ):
             response = self.change(mine, **refused)
             self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (400, None))
@@ -406,8 +407,8 @@ class FirstPasswordTests(SignInCase):
     def test_a_weak_one_is_refused_with_the_reason(self):
         client = self.browser()
         for password, repeat, why in (
-            ("changeme", None, "common"), ("short", None, "at least 8"), ("123456789987654321", None, "common"),
-            ("amnezia-admin-1234", None, "tried first"), (self.NEW, "another-harbor-monday", "differ"), ("", None, "at least 8"),
+            ("changeme", None, "anybody tries"), ("short", None, "at least 8"), ("Amnezia123", None, "anybody tries"),
+            (self.NEW, "another-harbor-monday", "differ"), ("", None, "at least 8"),
         ):  # fmt: skip
             response = self.choose(client, password, repeat)
             text = response.get_data(as_text=True)
@@ -457,11 +458,11 @@ class FirstPasswordTests(SignInCase):
 class SignOutTests(SignInCase):
     def test_signing_out_ends_the_ticket_and_the_streams(self):
         client, other = self.signed_in(), self.signed_in()
-        token = client.get_cookie("awg_ticket").value
+        token = client.get_cookie(self.cookie).value
         response = client.post("/api/logout", json={})
         self.assertEqual(response.get_json(), {"signed_out": True})
-        self.assertIsNone(client.get_cookie("awg_ticket"))
-        client.set_cookie("awg_ticket", token)
+        self.assertIsNone(client.get_cookie(self.cookie))
+        client.set_cookie(self.cookie, token)
         self.assertEqual((self.checked(client), self.checked(other)), (401, 204))
         self.assertEqual(self.manager.events.closed, 1)
         self.assertEqual(self.events()[-1], ("auth.out", {"address": "192.0.2.7", "browser": "Chrome on Windows"}))
@@ -495,165 +496,85 @@ class SignInsTests(SignInCase):
         mine, other, third = (self.signed_in() for _ in range(3))
         ids = {s["id"] for s in mine.get("/api/signins").get_json()["signins"]}
         other_id = next(s["id"] for s in other.get("/api/signins").get_json()["signins"] if s["this"])
-        for wrong in ({"password": "wrong", "id": other_id}, {"id": other_id}, {"password": PASSWORD},
-                      {"password": PASSWORD, "id": other_id, "others": True}, {"password": PASSWORD, "id": 5}):  # fmt: skip
+        for wrong in ({"password": "wrong", "id": other_id}, {"id": other_id}):
             self.assertEqual(self.end(mine, **wrong)[0], 400, wrong)
-        self.assertEqual(self.checked(other), 204)
+        for nobody in ({}, {"id": 5}, {"id": "x"}):
+            self.assertEqual(self.end(mine, password=PASSWORD, **nobody)[1]["ended"], False, nobody)
+        self.assertEqual((self.checked(other), self.manager.events.closed), (204, 0))
         status, answer = self.end(mine, password=PASSWORD, id=other_id)
-        self.assertEqual((status, answer["ended"], {s["id"] for s in answer["signins"]}), (200, 1, ids - {other_id}))
+        self.assertEqual((status, answer["ended"], {s["id"] for s in answer["signins"]}), (200, True, ids - {other_id}))
         self.assertEqual([self.checked(c) for c in (mine, other, third)], [204, 401, 204])
-        self.assertEqual(self.events()[-1], ("auth.end", {"count": 1, "browser": "Chrome on Windows", "address": "192.0.2.7"}))
-        self.assertEqual(self.manager.events.closed, 1)
-        self.assertEqual(self.end(mine, password=PASSWORD, id=other_id)[1]["ended"], 0)  # gone already
+        self.assertEqual(self.events()[-1], ("auth.end", {"browser": "Chrome on Windows", "address": "192.0.2.7"}))
         self.assertEqual(self.manager.events.closed, 1)
 
-    def test_all_the_others_are_ended_at_once(self):
-        mine, *others = (self.signed_in() for _ in range(4))
-        self.assertEqual(self.end(mine, password=PASSWORD, others=True)[1]["ended"], 3)
-        self.assertEqual([self.checked(c) for c in (mine, *others)], [204, 401, 401, 401])
-        self.assertEqual(self.events()[-1], ("auth.end", {"count": 3}))
-
-    def test_guessing_the_password_with_a_ticket_ends_it(self):
-        # Behind the gate nginx no longer counts the tries: a stolen ticket could go on for ever.
+    def test_the_password_is_tried_ten_times_a_minute_with_one_ticket(self):
+        # nginx does not count those, and sent at once they were all looked at (196 of 200).
         mine, thief = self.signed_in(), self.signed_in()
-        monitor = {"monitor": {"current_password": "guess", "password": "wall-screen-of-mine"}}
-        for n in range(10):
-            self.assertEqual(self.checked(thief), 204, n)
-            if n % 2:
-                self.assertEqual(thief.post("/api/settings", json=monitor).status_code, 400)
-            else:
-                self.assertEqual(self.end(thief, password="guess", others=True)[0], 400)
-        self.assertEqual((self.checked(thief), self.checked(mine)), (401, 204))
-        event, detail = self.events()[-1]
-        self.assertEqual((event, detail["reason"]), ("auth.end", "wrong passwords"))
+        token, answers = thief.get_cookie(self.cookie).value, []
+
+        def guess():
+            client = self.browser()
+            client.set_cookie(self.cookie, token)
+            answers.append(self.end(client, password="guess", id="x"))
+
+        def at_once(count):
+            threads = [threading.Thread(target=guess) for _ in range(count)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+        with mock.patch.object(Access, "confirm", side_effect=WrongPassword) as looked:
+            at_once(40)
+            self.assertEqual(looked.call_count, TRIES)
+            self.assertEqual({status for status, _ in answers}, {400})
+            self.assertEqual(sum("Too many tries" in answer["error"] for _, answer in answers), 40 - TRIES)
+            with mock.patch("routes.signin.time.monotonic", return_value=time.monotonic() + 61):
+                at_once(1)
+            self.assertEqual(looked.call_count, TRIES + 1)
+        # The owner's own ticket has its own ten, and each wrong one is a failed sign-in.
+        self.assertEqual(self.end(mine, password=PASSWORD, id="x")[0], 200)
         clock = self.manager.auth_log._clock
         self.manager.auth_log._clock = lambda: clock() + 60
         self.manager.record_auth_failures()
-        self.assertEqual(self.events()[-1], ("auth.fail", {"address": "192.0.2.7", "user": None, "count": 10}))
+        self.assertEqual(self.events()[-1], ("auth.fail", {"address": "192.0.2.7", "user": None, "count": TRIES + 1}))
 
     def test_the_file_and_the_events_hold_no_password(self):
         client = self.signed_in()
-        self.end(client, password="wrong-Passw0rd", others=True)
+        self.end(client, password="wrong-Passw0rd", id="x")
         text = self.file.read_text(encoding="utf-8") + json.dumps(self.events())
         for secret in (PASSWORD, "wrong-Passw0rd", "$6$"):
             self.assertNotIn(secret, text)
 
 
-class RecheckTests(SignInCase):
-    """Flask asks again what nginx asked (install_recheck). nginx asks as the headers arrive and
-    hands a request on once its body is in, which may be long after: each request here is one that
-    nginx let in, its sign-in ended since."""
+class OpenPageTests(SignInCase):
+    """/login is open to anyone, so nothing but its own two requests may look at a password there."""
 
-    RECHECK = True
-    NEW = "another-harbor-friday"
+    def test_no_other_request_there_looks_at_a_password(self):
+        # PUT /login told a right password from a wrong one, with no limit and no failed sign-in.
+        self.browser().get("/login")  # whether it is `changeme` is hashed once a file
+        for password in (PASSWORD, "wrong-password"):
+            client = self.browser(authorization="Basic " + base64.b64encode(f"admin:{password}".encode()).decode())
+            with mock.patch.object(Access, "hash_password") as hashed:
+                answers = [
+                    client.open("/login", method=method).status_code for method in ("GET", "HEAD", "PUT", "DELETE", "PATCH")
+                ]
+            hashed.assert_not_called()
+            self.assertEqual(answers, [200, 200, 405, 405, 405])
 
-    def with_password(self, password=PASSWORD, user="admin"):
-        return self.browser(authorization="Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
-
-    def refused(self, client):
-        """Every kind of request, refused: nothing done, no stream, a page sent to sign in."""
-        server = self.manager.config["servers"][0]
-        response = client.post(f"/api/servers/{server['id']}/clients", json={"name": "late"})
-        self.assertEqual((response.status_code, response.get_json()), (401, {"error": "Sign in first"}))
-        self.assertEqual(server["clients"], [])
-        self.assertEqual(client.get("/api/events").status_code, 401)
-        response = client.get("/")
-        self.assertEqual((response.status_code, response.headers["Location"]), (303, "/login"))
-
-    def test_a_good_ticket_or_the_password_goes_through(self):
-        self.assertEqual(self.signed_in().get("/api/servers").status_code, 200)
-        self.assertEqual(self.with_password().get("/api/servers").status_code, 200)
-
-    def test_a_request_whose_sign_in_ended_on_its_way_is_refused(self):
-        def signed_out(client):
-            client.post("/api/logout", json={})
-
-        def ended_from_another_browser(_client):
-            self.signed_in().post("/api/signins/end", json={"password": PASSWORD, "others": True})
-
-        def password_changed(_client):
-            self.signed_in().post("/api/settings", json={"access": {"current_password": PASSWORD, "password": self.NEW}})
-
-        self.manager.create_wireguard_server({"name": "Office", "auto_start": False})
-        for end in (signed_out, ended_from_another_browser, password_changed):
-            with self.subTest(end.__name__):
-                self.write(PASSWORD)
-                client = self.signed_in()
-                token = client.get_cookie("awg_ticket").value
-                end(client)
-                late = self.browser()
-                late.set_cookie("awg_ticket", token)
-                self.refused(late)
-
-    def test_a_password_changed_on_its_way_is_refused(self):
-        self.manager.create_wireguard_server({"name": "Office", "auto_start": False})
-        self.signed_in().post("/api/settings", json={"access": {"current_password": PASSWORD, "password": self.NEW}})
-        self.refused(self.with_password())
-        self.assertEqual(self.with_password(self.NEW).get("/api/servers").status_code, 200)
-        # As the page has it, not as nginx's crypt, which stops at a NUL; and the name exactly.
-        self.assertEqual(self.with_password(self.NEW + "\0more").get("/api/servers").status_code, 401)
-        self.assertEqual(self.with_password(self.NEW, user="Admin").get("/api/servers").status_code, 401)
-
-    def test_a_script_s_password_is_hashed_once_a_line(self):
-        def hashes(*clients):
-            with mock.patch.object(Access, "hash_password", wraps=Access.hash_password) as hashed:
-                statuses = [client.get("/api/servers").status_code for client in clients]
-            return statuses, hashed.call_count
-
-        self.signed_in().get("/api/servers")  # the default password's guard hashes once a file
-        script = self.with_password()
-        self.assertEqual(hashes(script), ([200], 1))
-        self.assertEqual(hashes(script, script, script), ([200] * 3, 0))
-        # A new line forgets it: the old password is refused, the new one hashed once, then kept.
-        self.signed_in().post("/api/settings", json={"access": {"current_password": PASSWORD, "password": self.NEW}})
-        self.assertEqual(script.get("/api/servers").status_code, 401)
-        new = self.with_password(self.NEW)
-        self.assertEqual(hashes(new, new, new), ([200] * 3, 1))
-        # A wrong one is never kept: each is hashed.
-        wrong = self.with_password("not-the-password")
-        self.assertEqual(hashes(wrong, wrong), ([401] * 2, 2))
-
-    def test_the_password_is_read_as_nginx_reads_it(self):
-        def status(header):
-            return self.browser(authorization=header).get("/api/servers").status_code
-
-        def encoded(text):
-            return base64.b64encode(text).decode()
-
-        right = encoded(f"admin:{PASSWORD}".encode())
-        self.assertTrue(right.endswith("="))
-        # nginx stops at the first "=" and wants none; the scheme in any case, spaces after it.
-        for header in (f"Basic {right}", f"Basic {right.rstrip('=')}", f"bAsIc   {right}"):
-            self.assertEqual(status(header), 200, header)
-        for header in ("", "Basic", "Basic ", "Basic =", "Basic A", "Basic %%%%", "Basic Я", f"Bearer {right}", right,
-                       f"Basic {encoded(b'admin')}", f"Basic {encoded(b':' + PASSWORD.encode())}", f"Basic {encoded(b'admin:' + bytes([255]))}"):  # fmt: skip
-            self.assertEqual(status(header), 401, header)
-
-    def test_the_log_says_why(self):
-        ended = self.browser()
-        ended.set_cookie("awg_ticket", "A" * 43)
-        # A second line, or a hash of another kind, is nginx's alone: the panel has one sign-in.
-        with open(self.access.path, "a", encoding="utf-8") as f:
-            f.write(f"backup:{Access.hash_password(self.NEW)}\n")
-        for client, why in ((ended, "its sign-in has ended"), (self.with_password(self.NEW, "backup"), "first line")):
-            with self.assertLogs("routes.signin", "INFO") as logs:
-                self.assertEqual(client.get("/api/servers").status_code, 401)
-            self.assertIn(why, logs.output[0])
-            self.assertNotIn(self.NEW, logs.output[0])
-
-    def test_a_ticket_sent_is_all_that_counts(self):
-        client = self.with_password()
-        client.set_cookie("awg_ticket", "A" * 43)
-        self.assertEqual(client.get("/api/servers").status_code, 401)
-
-    def test_what_nginx_leaves_open_stays_open(self):
-        self.assertLessEqual(OPEN, {rule.endpoint for rule in self.app.url_map.iter_rules()})
-        stranger = self.browser()
-        self.assertEqual(stranger.get("/login").status_code, 200)
-        self.assertEqual(stranger.get("/signin/check").status_code, 401)  # its own answer, not a 303
-        self.assertEqual(stranger.get("/signin/slow").status_code, 200)
-        self.assertEqual(stranger.get("/api/summary").status_code, 200)  # the monitor's, asked by nginx
-        self.assertEqual(self.sign_in(stranger).status_code, 303)
+    def test_two_panels_on_one_host_keep_their_own_sign_ins(self):
+        # A cookie ignores the port: with one name for both, each sign-in threw the other panel out.
+        manager = build_manager(settings=Settings({}))
+        other_access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
+        Path(other_access.path).write_text(Path(self.access.path).read_text(encoding="utf-8"), encoding="utf-8")
+        other, _ = build_app(manager=manager, access=other_access)
+        here, there = self.signed_in(), other.test_client()
+        there.set_cookie(self.cookie, here.get_cookie(self.cookie).value)
+        self.assertNotIn("has ended", there.get("/login").get_data(as_text=True))  # another panel's
+        self.assertEqual(self.sign_in(there).status_code, 303)
+        for cookie in (self.cookie, other.signin.cookie):
+            here.set_cookie(cookie, there.get_cookie(cookie).value)
+        self.assertEqual((self.checked(here), self.checked(there)), (204, 204))
 
 
 if __name__ == "__main__":

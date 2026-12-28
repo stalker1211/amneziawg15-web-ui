@@ -49,7 +49,7 @@ Open `http://<host>:8080`, choose a password (the panel does nothing else until 
 - Activity log, also in `docker logs`
 - Alerts to a Telegram chat, or every change and session too
 - Docker health check on drift
-- A sign-in page that password managers fill, a list of who is signed in, and a way to sign any of them out
+- A sign-in page that password managers fill, and a list of who is signed in, each of whom you can sign out
 - A read-only sign-in for dashboards: one JSON summary, no keys
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
 - Panel settings (sign-in, log levels, GeoIP and its provider, IP checks) in **⚙**; any can be pinned by a variable
@@ -155,7 +155,7 @@ replace or remove them. Switched off, the bot is kept for the next time, and
 
 **Send** picks what goes: *Alerts* (health problems, a new public or egress IP, Old config,
 Maybe blocked, country warnings, failed sign-ins, and their end), *Alerts and changes*, or *Everything*,
-clients online and offline and a lost exit or DNS too. The names of your servers and clients, their IP addresses
+clients online and offline, sign-ins with their address, and a lost exit or DNS too. The names of your servers and clients, their IP addresses
 and what was changed go to Telegram; S and H parameters go by name only. A panel that is down sends nothing, so watch the container by other
 means too. The token is stored in `web_config.json` beside the servers' private keys and is
 never shown again.
@@ -255,7 +255,7 @@ An invalid value is logged and ignored.
 | `TELEGRAM_TOKEN` | *(none)* | The bot that sends Activity events to a chat, from @BotFather; see [Telegram](#-telegram). Never shown in ⚙, a log or the API |
 | `TELEGRAM_CHAT` | *(none)* | The chat: a number, negative for a group, or a channel's `@name` |
 | `TELEGRAM_EVENTS` | `alerts` | What is sent: `off`, `alerts`, `changes` (alerts too), `all` (sessions and a lost exit or DNS too) |
-| `TRUSTED_PROXIES` | `172.17.0.0/16` | Reverse proxies whose `X-Forwarded-For` names the client (IPs or CIDRs, comma-separated; empty trusts none) |
+| `TRUSTED_PROXIES` | *(none)* | Reverse proxies whose `X-Forwarded-For` names the client (IPs or CIDRs, comma-separated) |
 
 **Deployment.**
 
@@ -466,7 +466,7 @@ at once (100, then 5 a second from an address).
 | POST | `/api/servers/<id>/clients/<cid>/issued` | record that the current config was handed to the device (clears `config_outdated`) |
 | POST | `/api/logout` | signs this browser out |
 | GET | `/api/signins` | who is signed in on the page: browser, address, since when, last used |
-| POST | `/api/signins/end` | `{"password", "id"}` ends one of them, `{"password", "others": true}` all but the one that asks |
+| POST | `/api/signins/end` | `{"password", "id"}` ends one of them |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
 | POST | `/api/settings` | one of three: `{"settings": {...}}`; `{"access": {"current_password", "user", "password"}}`, the user name, the password or both; `{"monitor": {...}}`: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off. Nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
@@ -567,21 +567,22 @@ People sign in on a page; scripts send the password with each request. There is 
 > it on a network you trust, and put a reverse proxy with HTTPS in front for any other.
 
 A new panel asks for a password as its page is first opened, and does nothing else until it has one. Whoever opens
-it first chooses it, so do that right after the install, or set `NGINX_PASSWORD`. A new password has 8 characters or more (longer is better, and a few words are fine) and is none of
-the common ones, nor little more than words like `admin` or `amnezia`; one that was set before goes on working. Change it in **⚙ → Access →
-Change password**: that signs every other browser out. It is stored hashed (SHA-512 crypt) in
-`/etc/amnezia/.htpasswd` and survives image updates; only that file's first line counts. `NGINX_PASSWORD` pins it
-instead (its fields turn read-only), which is also the way back in: set it, restart, sign in, remove it. So is deleting
-that file and restarting: the page then asks for a new one.
+it first chooses it, so do that right after the install, or set `NGINX_PASSWORD`. It has 8 characters or more
+(longer is better, and a few words are fine) and is none of those that anybody tries first. Change it in
+**⚙ → Access → Change password**: that signs every other browser out.
 
-**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** lists the browsers
-signed in, with **Sign out** for this one and **End** for any other, or all of them at once; ending asks for your
-password. Each sign-in, sign-out and failed sign-in is an Activity event.
+It is stored hashed in `/etc/amnezia/.htpasswd` and survives image updates; the page knows only that file's first line.
+`NGINX_PASSWORD` pins it instead (its fields turn read-only), which is also **the way back in**: set it, restart, sign
+in, remove it. So is deleting that file and restarting: the page then asks for a new one.
+
+**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** says who is signed in,
+with **Sign out** for this browser and an **×** for any other, which asks for your password. Each sign-in, sign-out
+and failed sign-in is an Activity event.
 
 **Guessing is slowed**: from one address 5 tries on the page at once and then 10 a minute, and 5 a second for
-requests with a password after the first 100. Nothing is ever locked, or a stranger could lock you out. In Docker's
-bridge mode everybody has the same address to the container, so somebody guessing there slows your own sign-in too,
-though not a browser that is signed in: behind a proxy, list it under **Trusted proxies**.
+requests with a password after the first 100. Where every visitor has the same address to the container, as behind a
+proxy that is not listed under **Trusted proxies**, somebody guessing keeps you from signing in too, though not a browser
+that is signed in. A panel that the internet reaches belongs behind a proxy or a firewall of your own.
 
 **HTTPS** is the proxy's part. With Caddy:
 
@@ -595,12 +596,13 @@ awg.example.com {
 ```
 
 Caddy says by itself that the visitor came over https (`X-Forwarded-Proto`), which marks the cookie as secure;
-another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**.
+another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**: none is trusted
+until you do, and every visitor has the proxy's address.
 
 **A dashboard does not need that password**, which creates clients and downloads their
 configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
 it on asks for its password, which must differ from yours, and for yours, to confirm;
-user `monitor` then reads `GET /api/summary` and gets `401` on everything else.
+user `monitor` then reads `GET /api/summary` and nothing else.
 Switching it off removes the password, and the summary answers `403`. It is stored hashed in
 `/etc/amnezia/.htpasswd-monitor`, so a backup carries it. `MONITOR_PASSWORD` can set it
 instead (in a compose file a `$` is written `$$`) and pins it, as `NGINX_PASSWORD` does
@@ -612,7 +614,7 @@ curl -u monitor:pass http://localhost:8080/api/summary
 
 > [!NOTE]
 > The built-in nginx cannot filter by client IP: in Docker's bridge mode the
-> container does not see the real address. Do it in a reverse proxy in front.
+> container may not see the real address. Do it in a reverse proxy in front.
 
 # Support
 

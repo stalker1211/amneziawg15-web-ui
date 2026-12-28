@@ -1,9 +1,8 @@
 """Tests for the auth model: nginx is the only gate, on every proxied path.
 
 Flask listens on 127.0.0.1 only (pinned in test_http_api), so anything reaching it passed nginx,
-which lets a request in with a ticket (routes/signin.py) or the password, and Flask asks again as
-the request reaches it (install_recheck, tried in test_signin). Both sides are checked here:
-nginx's text asks for one or the other on every location that proxies to Flask, but for the
+which lets a request in with a ticket (routes/signin.py) or the password. Both sides are checked
+here: nginx's text asks for one or the other on every location that proxies to Flask, but for the
 sign-in page and the localhost-only /status, and Flask sets no cookie but the ticket. What nginx
 makes of that text is tried on a container, by tests/gate_check.py.
 """
@@ -15,7 +14,6 @@ from pathlib import Path
 from tests.support import build_app
 
 NGINX_CONF = Path(__file__).resolve().parent.parent / "config" / "nginx.conf"
-APP_PY = Path(__file__).resolve().parent.parent / "web-ui" / "app.py"
 
 
 class NoSessionTests(unittest.TestCase):
@@ -104,29 +102,44 @@ class NginxAuthConfigTests(unittest.TestCase):
         maps = {m.group(1): m.group(2) for m in re.finditer(r"map \S+(?:\s\S+)? (\$awg_\w+) \{([^}]*)\}", text)}
         cookie = re.search(r'"~([^"]+)" 1;', maps["$awg_ticket_sent"]).group(1)
         for sent in (
-            "awg_ticket=x",
-            "__Host-awg_ticket=x",
-            "a=1; awg_ticket=x",
-            "a=1;awg_ticket=",
-            "a=1; __Host-awg_ticket=x; b=2",
+            "awg_ticket_1a2b3c=x",
+            "a=1; awg_ticket_1a2b3c=x",
+            "a=1;awg_ticket_1a2b3c=",
+            "a=1; __Host-awg_ticket_1a2b3c=x; b=2",
         ):
             self.assertRegex(sent, cookie)
-        for other in ("", "a=awg_ticket", "xawg_ticket=1", "a=1; my_awg_ticket=1", "awg_tickets=1"):
+        for other in ("", "a=awg_ticket_1a2b3c", "xawg_ticket_1a2b3c=1", "a=1; my_awg_ticket_1a2b3c=1", "awg_tickets=1"):
             self.assertNotRegex(other, cookie)
         self.assertEqual(maps["$awg_realm"].split(), ["default", '"Restricted', 'Content";', '"~^1:"', "off;", '"0:"', "off;"])
 
     def test_every_guess_is_counted(self):
+        # By the visitor's address, and an empty key is not counted: a map that lost its address
+        # switches the limit off without a word.
         text = _nginx_text()
-        for zone, rate, path, burst in (
-            ("awg_basic", "5r/s", "/", 100), ("awg_basic", "5r/s", "/api/", 100),
-            ("awg_summary", "5r/s", "= /api/summary", 100), ("awg_login", "10r/m", "= /login", 5),
-        ):  # fmt: skip
-            self.assertRegex(text, rf"limit_req_zone \$awg_\w+ zone={zone}:1m rate={rate};")
-            self.assertIn(f"limit_req zone={zone} burst={burst} nodelay;", self.locations[path])
-        # At the summary a password is looked at whatever cookie is sent, so a forged ticket must
-        # not switch the count off there (it did: 200 guesses of 200 were looked at).
-        self.assertIn("limit_req_zone $awg_summary_guess zone=awg_summary", text)
-        self.assertRegex(text, r"map \$http_authorization \$awg_summary_guess")
+        address = "$binary_remote_addr;"
+        for source, key, counted in (
+            ("$http_authorization", "$awg_guess", ["default", address, '""', '"";']),
+            ("$request_method", "$awg_login_try", ["default", '"";', "POST", address]),
+        ):
+            found = re.search(rf"map {re.escape(source)} {re.escape(key)} \{{([^}}]*)\}}", text)
+            self.assertEqual(found.group(1).split(), counted, key)
+        self.assertIn("limit_req_zone $awg_guess zone=awg_basic:1m rate=5r/s;", text)
+        self.assertIn("limit_req_zone $awg_login_try zone=awg_login:1m rate=10r/m;", text)
+        self.assertIn("limit_req_status 429;", text)
+        for path, limit in (("/", "awg_basic burst=100"), ("/api/", "awg_basic burst=100"),
+                            ("= /api/summary", "awg_basic burst=100"), ("= /login", "awg_login burst=5")):  # fmt: skip
+            self.assertIn(f"limit_req zone={limit} nodelay;", self.locations[path])
+
+    def test_an_open_page_hands_flask_its_own_path(self):
+        # As written by the visitor, /api/x/../../login is open here and a gated route there.
+        for path, location in (("/login", "= /login"), ("/api/summary", "= /api/summary"), ("/status", "/status")):
+            self.assertIn(f"proxy_pass http://127.0.0.1:5000{path};", self.locations[location])
+
+    def test_a_location_with_headers_of_its_own_says_so(self):
+        # One proxy_set_header drops the server's, X-Real-IP among them, and every visitor is 127.0.0.1.
+        for name in ("Host", "X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto"):
+            self.assertRegex(_nginx_text(), rf"\n    proxy_set_header {name} ")
+        self.assertEqual([path for path, body in self.locations.items() if "proxy_set_header" in body], ["= /signin/check"])
 
     def test_a_refusal_writes_no_line(self):
         # Logged, a flood of refusals filled error.log, which nothing rotates, and the container's
@@ -142,13 +155,6 @@ class NginxAuthConfigTests(unittest.TestCase):
 
     def test_a_redirect_names_no_host(self):
         self.assertIn("absolute_redirect off;", _nginx_text())
-
-    def test_flask_asks_again_once_the_body_is_in(self):
-        # nginx asks as the headers arrive and hands a request on once its body is in, which may
-        # be long after; Flask then asks again (routes/signin.py). A body handed on as it came
-        # would reach that question before it was all there.
-        self.assertIn("install_recheck(app, signin)", APP_PY.read_text(encoding="utf-8"))
-        self.assertNotRegex(_nginx_text(), r"proxy_request_buffering\s+off")
 
     def test_the_monitor_sign_in_opens_the_summary_and_nothing_else(self):
         # Its own file on its own exact location; the main sign-in everywhere else.

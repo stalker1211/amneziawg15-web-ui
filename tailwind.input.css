@@ -170,11 +170,10 @@
     .card-bad::after { box-shadow: inset 3px 0 0 #ef4444; }
 
     /* The Attention box's rows (AmneziaApp.renderAttention), lan-dash's callout items: the
-       mark, the words, the button; a line between two. The default-password row is static
-       (#passwordBanner); the others are drawn into #attentionRows after it. */
+       mark, the words, the button; a line between two. */
     .attn-row { @apply grid grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-2.5; }
     #attentionRows > .attn-row { @apply border-t border-amber-300 pt-1.5 dark:border-[#78350f]; }
-    #passwordBanner[hidden] + #attentionRows > .attn-row:first-child { @apply border-t-0 pt-0; }
+    #attentionRows > .attn-row:first-child { @apply border-t-0 pt-0; }
 
     /* An address by its value (ServerUi.addrClass): violet for one on the Internet, teal
        for a private, CGNAT, loopback or link-local one. Teal only inside cards, drawers

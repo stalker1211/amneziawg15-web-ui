@@ -32,7 +32,7 @@ async function signIn(page, base, user, password) {
     ticket ??= (async () => {
         if (new URL((await fetch(base)).url).pathname !== '/login') return null;
         const answer = await fetch(new URL('/login', base), { method: 'POST', redirect: 'manual', body: new URLSearchParams({ user, password }) });
-        const [, name, value] = /^((?:__Host-)?awg_ticket)=([^;]+)/.exec(answer.headers.get('set-cookie') || '') || [];
+        const [, name, value] = /^((?:__Host-)?awg_ticket_\w+)=([^;]+)/.exec(answer.headers.get('set-cookie') || '') || [];
         if (!value) throw new Error(`signing in as ${user} was refused: ${answer.status}`);
         return { name, value, url: base, httpOnly: true, sameSite: 'Lax' };
     })();

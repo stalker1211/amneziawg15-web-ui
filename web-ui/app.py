@@ -14,7 +14,7 @@ from core.settings import Access, Settings, retired_variables
 from core.tickets import Tickets
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
-from routes.signin import SignIn, install_recheck, register_signin_routes
+from routes.signin import SignIn, register_signin_routes
 from routes.system import register_system_routes, render_page
 from services.amnezia_manager import AmneziaManager
 
@@ -105,18 +105,11 @@ if access.is_default():
         logger.warning("NGINX_PASSWORD is still changeme, which opens nothing: give it another value and restart")
     else:
         logger.warning("The panel has no password yet: open its page and choose one, before anybody else does")
-for name, weak in access.weak_variables():
-    logger.warning("%s goes on working, but Settings would refuse it as a new password: it %s", name, weak)
 
 register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT, build_label=BUILD_LABEL)
 register_server_routes(app, amnezia_manager, to_bool=to_bool)
-signin = SignIn(access, Tickets(TICKETS_FILE), amnezia_manager)
-# A line of .htpasswd that changed while the panel was down (NGINX_USER, NGINX_PASSWORD) ends the
-# sign-ins of the old one for good, as a change in Settings does.
-signin.tickets.end_other_lines(access.fingerprint())
+signin = SignIn(access, Tickets(TICKETS_FILE, access.fingerprint), amnezia_manager)
 instead_of_the_panel = register_signin_routes(app, signin)
-# nginx asked as the request arrived; this asks again as it reaches Flask, its body in.
-install_recheck(app, signin)
 register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 
 

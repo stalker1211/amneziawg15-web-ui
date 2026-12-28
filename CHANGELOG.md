@@ -9,11 +9,12 @@ re-import its config.
 - **A panel still on `changeme` opens nothing until you choose a password.** Its page asks for one, with no sign-in
   before it; until then the API answers `403`. The VPN runs on. If `NGINX_PASSWORD` sets `changeme`, give the variable
   a new value: the page only says so. Any other password goes on working.
+- **No proxy is trusted until you name it.** With one in front, add its address in ⚙ → Access → Trusted proxies
+  (`TRUSTED_PROXIES`), or the logs and the limits on guessing see only the proxy's. Until now Docker's default bridge
+  (`172.17.0.0/16`) was trusted, and with it whoever came through its gateway.
 - **Scripts go on working** when they send the password themselves (`curl -u`). A tool that waits to be asked for it
-  has to be told to send it: `wget --auth-no-challenge`. One that changes the user name or the password sends that
-  alone: `POST /api/settings` takes no settings beside it.
-- **There is one sign-in**, the first line of `/etc/amnezia/.htpasswd`, hashed as the panel does it (SHA-512 crypt).
-  A user added there by hand, or a hash of another kind, no longer gets in, a script's either.
+  has to be told to send it: `wget --auth-no-challenge`. More than 100 requests at once, then 5 a second, get a `429`.
+  One that changes the user name or the password sends that alone: `POST /api/settings` takes no settings beside it.
 - A browser that is signed in the old way stays in until it is closed, *Sign out* or not.
 
 ### Signing in
@@ -22,32 +23,29 @@ re-import its config.
 - **A new panel asks for a password as it is first opened**, in place of `admin` / `changeme`. You then sign in as
   `admin`, or as `NGINX_USER` says.
 - **A sign-in lasts 30 days**, or 14 without use, and over restarts and updates. A changed password or user name ends
-  every other one for good, `NGINX_PASSWORD` and `NGINX_USER` included.
+  every other one.
 - **Who is signed in** is in ⚙ → Access: the browser, its address, since when and last used, with *Sign out* for
-  this one and *End* for any other, or all of them at once.
+  this one and an × for any other.
 - A sign-in, a sign-out and an ended sign-in are in Activity, beside the failed ones, and in Telegram with
   *Everything*.
 
 ### Security
-- **Guessing a password is slowed**, on the page and in the API: 5 tries at once and 10 a minute from an address,
-  100 and 5 a second for scripts. Nothing is ever locked. Ten wrong passwords typed into the panel's own dialogs
-  sign that browser out.
-- **New passwords are checked**: 8 characters or more, as before, none of 80,000 common ones, and more than words like
-  `admin` or `amnezia`, which the reason names. The monitor's too. One set before goes on working; a weak one in a
-  variable is named in the log.
-- **Ending a sign-in, or changing the password, also stops a request already on its way**: it is refused when it
-  arrives.
+- **Guessing a password is slowed**: on the page 5 tries at once and 10 a minute from an address, 100 and 5 a second
+  for scripts, 10 a minute in the panel's own dialogs.
+- **A new password** has 8 characters or more, as before, and is none of those that anybody tries first.
 - Over https the cookie is marked for https alone. Over http the page says that the connection is not encrypted.
-- **No answer of the API is kept in the browser's cache**: some hold private keys, and signing out leaves none behind.
+- No answer of the API is kept in the browser's cache: some hold private keys.
 - Two headers are tighter: `Cross-Origin-Opener-Policy`, and `base-uri 'none'` and `form-action` in the
   Content-Security-Policy.
 
 ### Logs
-- nginx's request lines have `user=` only for a request with a password.
-- A request refused for coming too fast (`429`) writes nothing to nginx's error log, and its request line only at
-  *Debug*, so a flood of them fills neither. The request line of a body that is too long (`413`) is at *Debug* too.
+- nginx's request lines have `user=` only for a request with a password. Those of a `429` and a `413` are at *Debug*.
 - nginx's error log inside the container is emptied past 10 MB. Nothing did, and anybody could fill the disk with it.
 - With no password stored, as after `.htpasswd` was deleted, the log says that nobody can sign in, and the way out.
+
+### Fixes
+- With a second line in `.htpasswd`, `NGINX_PASSWORD` lets the panel's own user back in. It went to the other one.
+- A hash in `.htpasswd` with `rounds=` no longer keeps the panel from starting.
 
 ## Version 2.14.8 (2026-12-27)
 

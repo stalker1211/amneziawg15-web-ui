@@ -283,14 +283,13 @@ def build_manager(**overrides):
     return manager
 
 
-def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None, recheck=False):
+def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
     """The Flask app wired as app.py does it -- real guards and routes -- around a stubbed manager.
 
     app.py itself is not imported: it builds everything at import time against
     /etc/amnezia and a real AmneziaManager. The sign-in's routes are registered when `access`
     is given, the settings' when the manager has settings too (build_manager(settings=...)).
-    With `recheck` Flask asks for a ticket or the password itself, as app.py has it behind nginx;
-    without, a request is in as if nginx had let it in.
+    There is no nginx in front: every request is in, as if it had been let in.
     """
     from core.guards import install_guards
     from core.helpers import to_bool
@@ -298,7 +297,7 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None, re
     from flask import Flask
     from routes.servers import register_server_routes
     from routes.settings import register_settings_routes
-    from routes.signin import SignIn, install_recheck, register_signin_routes
+    from routes.signin import SignIn, register_signin_routes
     from routes.system import register_system_routes
 
     manager = manager or build_manager()
@@ -312,10 +311,9 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None, re
     register_system_routes(app, manager, awg_log_file=awg_log_file, nginx_port="80", build_label="test")
     register_server_routes(app, manager, to_bool=to_bool)
     if access is not None:
-        signin = SignIn(access, Tickets(os.path.join(manager.config_dir, "web_tickets.json")), manager)
+        tickets = Tickets(os.path.join(manager.config_dir, "web_tickets.json"), access.fingerprint)
+        app.signin = signin = SignIn(access, tickets, manager)
         app.instead_of_the_panel = register_signin_routes(app, signin)  # app.py's `/` asks it
-        if recheck:
-            install_recheck(app, signin)
         if manager.settings is not None:
             register_settings_routes(app, manager, signin, build_label="test")
     return app, manager

@@ -38,13 +38,16 @@ for_nginx() {
     chown root:nginx "$1"
     chmod 640 "$1"
 }
-# password_is <password> <file>: whether it is the one stored there, by hashing it with that salt.
+# user_in <file>, hash_in <file>: of its first line, which is the panel's (another may have been
+# added by hand). password_is <password> <file>: whether it is that one, hashed with its salt.
+user_in() { head -n 1 "$1" 2>/dev/null | cut -d: -f1; }
+hash_in() { head -n 1 "$1" 2>/dev/null | cut -d: -f2-; }
 password_is() {
-    salt=$(cut -d: -f2- "$2" 2>/dev/null | cut -d'$' -f3)
-    [ -n "$salt" ] && [ "$(printf '%s' "$1" | openssl passwd -6 -salt "$salt" -stdin)" = "$(cut -d: -f2- "$2")" ]
+    salt=$(hash_in "$2" | cut -d'$' -f3)
+    [ -n "$salt" ] && [ "$(printf '%s' "$1" | openssl passwd -6 -salt "$salt" -stdin)" = "$(hash_in "$2")" ]
 }
 
-stored_user=$(cut -d: -f1 "$HTPASSWD" 2>/dev/null)
+stored_user=$(user_in "$HTPASSWD")
 if [ -n "${NGINX_PASSWORD:-}" ]; then
     user="${NGINX_USER:-${stored_user:-admin}}"
     if [ "$user" = "$stored_user" ] && password_is "$NGINX_PASSWORD" "$HTPASSWD"; then
@@ -61,10 +64,10 @@ if [ -n "${NGINX_PASSWORD:-}" ]; then
     fi
 elif [ -s "$HTPASSWD" ]; then
     if [ -n "${NGINX_USER:-}" ] && [ "$NGINX_USER" != "$stored_user" ]; then
-        write_htpasswd "$HTPASSWD" "$NGINX_USER" "$(cut -d: -f2- "$HTPASSWD")"
+        write_htpasswd "$HTPASSWD" "$NGINX_USER" "$(hash_in "$HTPASSWD")"
     fi
     for_nginx "$HTPASSWD"
-    echo "Basic Auth: user '$(cut -d: -f1 "$HTPASSWD")', the stored password"
+    echo "Basic Auth: user '$(user_in "$HTPASSWD")', the stored password"
 else
     user="${NGINX_USER:-admin}"
     write_htpasswd "$HTPASSWD" "$user" "$(hash_password changeme)" \

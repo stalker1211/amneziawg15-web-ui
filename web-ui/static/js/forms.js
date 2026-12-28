@@ -1359,6 +1359,7 @@ class FormUi {
             this.showTempMessage(`Could not load the settings: ${error.message}`, 'error');
             return;
         }
+        this.signinsOpen = false;
         window.Ui.openDrawer({
             title: 'Panel settings',
             sub: 'Changes apply at once; a field set by an environment variable is read-only.',
@@ -1694,7 +1695,7 @@ class FormUi {
         const lines = {
             alerts: 'Health, IP changes, Old config, Maybe blocked, country warnings, failed sign-ins.',
             changes: 'The alerts, and what is changed in the panel.',
-            all: 'The alerts, the changes, clients online and offline, and a lost exit or DNS.',
+            all: 'The alerts, the changes, clients online and offline, sign-ins, and a lost exit or DNS.',
         };
         const level = state.events === 'off' ? 'alerts' : state.events;
         const pins = [state.tokenPinned && state.env.telegram_token, state.chatPinned && state.env.telegram_chat].filter(Boolean).join(', ');
@@ -1704,7 +1705,7 @@ class FormUi {
             state.on, state.eventsPinned || waiting, 'data-action="toggle-telegram"')];
         if (state.on) {
             rows.push(this.formRow('Send', this.rowLine(lines[level], { title: 'What is sent\nAlerts: health problems, a new public or egress IP, Old config, Maybe blocked, country warnings and failed sign-ins, and their end.\n'
-                + 'Everything adds clients online and offline, and a lost exit or DNS.\nThe names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only).\nA panel that is down sends nothing.' }),
+                + 'Everything adds clients online and offline, sign-ins with their address, and a lost exit or DNS.\nThe names of your servers and clients, their IPs and what was changed go to Telegram (S and H parameters by name only).\nA panel that is down sends nothing.' }),
             this.selectHtml('s-telegram_events', [['alerts', 'Alerts'], ['changes', 'Alerts and changes'], ['all', 'Everything']], level,
                 { disabled: state.eventsPinned || waiting, cls: 'w-auto', attrs: 'data-setting="telegram_events"' }), { forId: 's-telegram_events' }));
         }
@@ -1874,22 +1875,34 @@ class FormUi {
         return this.rowLine(this.pinnedShort(variables));
     }
 
-    // ⚙ → Access: who is signed in on the page, this browser first, each with its way out. A
-    // browser that came with the password has no ticket and is not among them.
+    // ⚙ → Access: who is signed in on the page. The other browsers fold out, a line each with its
+    // way out; a phone has no room for since when, which the × dialog says. One that came with the
+    // password has no ticket and is not among them.
     /** @this {AmneziaApp} */
     signinRows() {
+        if (!this.signins.length) return '';
         const safe = (v) => this.escapeHtml(v ?? '');
         const S = window.ServerUi;
-        const signins = [...(this.signins || [])].sort((a, b) => Number(b.this) - Number(a.this));
-        if (!signins.length) return '';
-        const others = signins.filter((s) => !s.this).length;
-        const rows = signins.map((s) => this.formRow(safe(s.browser), [
-            this.rowLine(`${s.this ? 'This browser · ' : ''}${S.addr(s.address, safe)} · since ${safe(S.stamp(s.issued))}${s.this ? '' : ` · used ${safe(S.ago(s.used))}`}`),
-        ], s.this ? '<button type="button" id="s-sign-out" class="btn btn-secondary" data-action="sign-out">Sign out</button>'
-            : `<button type="button" class="btn btn-secondary" data-action="end-signin" data-signin="${safe(s.id)}" aria-label="End the sign-in of ${safe(s.browser)}">End</button>`));
-        return `${this.formRow('Signed in', this.rowLine(`${signins.length} browser${signins.length === 1 ? '' : 's'}. A sign-in ends after 30 days, or 14 without use.`),
-            others > 1 ? '<button type="button" id="s-end-others" class="btn btn-secondary" data-action="end-other-signins">End the others</button>' : '')}
-            <div class="max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]" id="s-signins">${rows.join('')}</div>`;
+        const others = this.signins.filter((s) => !s.this), mine = others.length < this.signins.length;
+        const open = this.signinsOpen && others.length > 0;
+        const fold = `<button type="button" id="s-signins-fold" class="underline decoration-dotted underline-offset-2" data-action="toggle-signins" aria-expanded="${open}" aria-controls="s-signins">${others.length} ${mine ? 'other' : 'browser'}${others.length === 1 ? '' : 's'}</button>`;
+        const who = !others.length ? 'This browser only' : mine ? `This browser and ${fold}` : fold;
+        const quiet = `text-xs whitespace-nowrap ${this.toneClass('')}`;
+        const rows = others.map((s) => `
+            <span class="row-name truncate" title="${safe(s.browser)}">${safe(s.browser)}</span>
+            <span class="text-xs truncate" title="${safe(s.address)}">${S.addr(s.address, safe)}</span>
+            <span class="${quiet} hidden sm:block">since ${safe(S.stamp(s.issued))}</span>
+            <span class="${quiet}" title="Last used">${safe(S.ago(s.used))}</span>
+            <button type="button" id="s-end-${safe(s.id)}" class="icon-btn icon-btn-sm" data-action="end-signin" data-signin="${safe(s.id)}" aria-label="End the sign-in of ${safe(s.browser)}" title="End this sign-in">${window.Ui.icon('x', 'w-3.5 h-3.5')}</button>`);
+        return `${this.formRow('Signed in', this.rowLine(who, { title: 'Signed in\nA sign-in ends after 30 days, or 14 without use.' }),
+            mine ? '<button type="button" id="s-sign-out" class="btn btn-secondary" data-action="sign-out">Sign out</button>' : '')}
+            <div id="s-signins"${open ? '' : ' hidden'}><div class="grid grid-cols-[minmax(0,1fr)_fit-content(8rem)_auto_auto] sm:grid-cols-[minmax(0,1fr)_fit-content(9rem)_auto_auto_auto] items-center gap-x-3 max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]">${rows.join('')}</div></div>`;
+    }
+
+    /** @this {AmneziaApp} */
+    toggleSignins() {
+        this.signinsOpen = !this.signinsOpen;
+        this.paintSettings('access');
     }
 
     // Somebody signed in or out while the drawer is open.
@@ -1918,28 +1931,27 @@ class FormUi {
         this.api.signInAgain();
     }
 
-    // Over the drawer: ends one sign-in, or without an id all but this browser's. The server
-    // wants the password again, so whoever finds this browser open cannot shut the others out.
+    // Over the drawer: ends another browser's sign-in. The server wants the password again, so
+    // whoever finds this browser open cannot shut the others out.
     /** @this {AmneziaApp} */
-    openEndSigninDialog(id = '') {
-        const signin = id && this.signins.find((s) => s.id === id);
-        if (id && !signin) return;
-        const others = this.signins.filter((s) => !s.this).length;
+    openEndSigninDialog(id) {
+        const signin = this.signins.find((s) => s.id === id);
+        if (!signin) return;
         const { box, form, state } = this.formDialog(`
-            ${window.Ui.dialogHeader(signin ? 'End this sign-in?' : 'End the other sign-ins?', signin
-                ? `${this.escapeHtml(signin.browser)}, from ${this.escapeHtml(signin.address)}, has to sign in again.`
-                : `${others} browsers have to sign in again. This one stays signed in.`)}
+            ${window.Ui.dialogHeader('End this sign-in?', `${this.escapeHtml(signin.browser)}, from ${this.escapeHtml(signin.address)}, signed in since ${this.escapeHtml(window.ServerUi.stamp(signin.issued))}. It has to sign in again.`)}
             <form id="endForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${this.formField('end-current', 'Your password', '', { type: 'password', attrs: 'autocomplete="current-password" data-autofocus',
                     hint: 'If a sign-in is not yours, change the password too: that ends them all.' })}
                 <p id="endChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">
                     <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
-                    <button type="submit" id="endSave" class="btn btn-danger">${signin ? 'End sign-in' : `End ${others} sign-ins`}</button>
+                    <button type="submit" id="endSave" class="btn btn-danger" disabled>End sign-in</button>
                 </div>
             </form>`);
         const checks = box.querySelector('#endChecks');
         const save = /** @type {HTMLButtonElement} */ (box.querySelector('#endSave'));
+        const password = () => this.control('end-current').value;
+        form.addEventListener('input', () => { save.disabled = !password(); });
         form.addEventListener('submit', async (event) => {
             event.preventDefault();
             if (save.disabled) return;
@@ -1947,7 +1959,7 @@ class FormUi {
             let answer;
             state.saving = true;
             try {
-                answer = await this.postJson('/api/signins/end', { password: this.control('end-current').value, ...(signin ? { id } : { others: true }) });
+                answer = await this.postJson('/api/signins/end', { id, password: password() });
             } catch (error) {
                 state.saving = false;
                 save.disabled = false; // it may go through the next time
@@ -1958,7 +1970,7 @@ class FormUi {
             if (form.isConnected) window.Ui.closeDialog(); // not one opened since
             this.signins = answer.signins;
             this.paintSettings('access');
-            this.showTempMessage(answer.ended === 1 ? 'Sign-in ended' : `${answer.ended} sign-ins ended`, 'success');
+            this.showTempMessage('Sign-in ended', 'success');
         });
     }
 

@@ -408,7 +408,7 @@ class StartScriptTests(unittest.TestCase):
         return (volume / ".htpasswd").read_text(encoding="utf-8"), ran
 
     def test_the_line_stays_while_the_password_and_the_user_do(self):
-        # Each ticket holds its fingerprint: a new salt at every boot signed everyone out.
+        # The tickets belong to it: a new salt at every boot signed everyone out.
         volume = Path(tempfile.mkdtemp(prefix="awg-boot-"))
         first, _ = self._boot(volume, NGINX_PASSWORD="p$ss: wörd")
         self.assertRegex(first, r"^admin:\$6\$[^$]+\$\S+\n$")
@@ -423,6 +423,19 @@ class StartScriptTests(unittest.TestCase):
         changed, _ = self._boot(volume, NGINX_PASSWORD="another one")
         self.assertNotEqual(changed, renamed)
         self.assertNotIn("another one", changed)
+
+    def test_a_second_line_counts_for_nothing(self):
+        # Both names became the user, the first line had no hash, and NGINX_PASSWORD let nobody back in.
+        volume = Path(tempfile.mkdtemp(prefix="awg-boot-"))
+        first, _ = self._boot(volume, NGINX_PASSWORD="the first one")
+        two = f"{first}backup:$6$salt$hash\n"
+        for environ, starts in (({"NGINX_PASSWORD": "a new one"}, "admin:$6$"), ({"NGINX_USER": "ops"}, "ops:$6$")):
+            (volume / ".htpasswd").write_text(two, encoding="utf-8")
+            stored, _ = self._boot(volume, **environ)
+            self.assertRegex(stored, r"^[a-z]+:\$6\$[^$\n]+\$[^\n]+\n$")
+            self.assertTrue(stored.startswith(starts), stored)
+        (volume / ".htpasswd").write_text(two, encoding="utf-8")
+        self.assertEqual(self._boot(volume, NGINX_PASSWORD="the first one")[0], two)  # unchanged: every sign-in stays
 
     def test_the_monitor_with_the_main_password_is_warned_of(self):
         volume = Path(tempfile.mkdtemp(prefix="awg-boot-"))

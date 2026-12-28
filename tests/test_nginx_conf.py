@@ -17,7 +17,7 @@ import unittest
 from core import nginx_conf
 
 
-def values(log_level="INFO", trusted_proxies="172.17.0.0/16"):
+def values(log_level="INFO", trusted_proxies=""):
     return {"geoip": True, "awg_log_level": "error", "log_level": log_level, "trusted_proxies": trusted_proxies}
 
 

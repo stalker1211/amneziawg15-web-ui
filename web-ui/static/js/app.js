@@ -75,6 +75,7 @@ class AmneziaApp {
         /** @type {any} */
         this.settings = null;
         this.signins = []; // who is signed in (GET /api/signins), for ⚙ → Access
+        this.signinsOpen = false; // whether the other browsers are folded out there
         this.settingsWaiting = new Map();
         /** @type {Promise<any>} */
         this.settingsQueue = Promise.resolve();
@@ -277,7 +278,7 @@ class AmneziaApp {
             'change-password': () => this.openPasswordDialog(),
             'sign-out': (el) => this.signOut(el),
             'end-signin': (el) => this.openEndSigninDialog(el.dataset.signin),
-            'end-other-signins': () => this.openEndSigninDialog(),
+            'toggle-signins': () => this.toggleSignins(),
             'toggle-monitor': (el) => this.toggleMonitor(el),
             'open-activity': () => this.showActivity(),
             'server-activity': (el) => this.showActivity(el.dataset.server),

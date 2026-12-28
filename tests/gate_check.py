@@ -2,10 +2,9 @@
 """The gate (DEVELOPMENT.md §6), tried on a running container: nginx, the panel and the volume.
 
 Every route of the app, read from its URL map so that a new one is covered, is asked for without
-anything, with a wrong password, and with a ticket that is forged, signed out, 14 days unused, 30
-days old or an old password's: each is refused. A good ticket and the password get through, and
-a request whose body comes after its sign-out does not. Then the limits on guessing, what a
-restart keeps, and where a token must never be: a log, an event, a file.
+anything, with a wrong password, and with a ticket that is forged, signed out, 14 days unused or
+30 days old: each is refused. A good ticket and the password get through. Then the limits on
+guessing, what a restart keeps, and where a token must never be: a log, an event, a file.
 
 It signs in, writes tickets of other ages into web_tickets.json and restarts the container, so give
 it a throwaway one, with a password that is not `changeme`:
@@ -23,7 +22,6 @@ import hashlib
 import http.client
 import json
 import re
-import socket
 import subprocess
 import sys
 import tempfile
@@ -67,13 +65,14 @@ class Panel:
         self.host = urlsplit(base).netloc
         self.container = container
         self.user, self.password = user, password
+        self.cookie = "awg_ticket_000000"  # till a sign-in says this panel's name for it
 
     def ask(self, method, path, *, ticket=None, password=None, form=None, headers=None, wait=True):
         """(status, headers, body) of one request, its path sent as written. A 429 is
         waited out unless it is what the caller looks for."""
         sent = dict(headers or {})
         if ticket is not None:
-            sent["Cookie"] = f"awg_ticket={ticket}"
+            sent["Cookie"] = f"{self.cookie}={ticket}"
         if password is not None:
             sent["Authorization"] = "Basic " + base64.b64encode(f"{self.user}:{password}".encode()).decode()
         body = None
@@ -101,8 +100,10 @@ class Panel:
         status, got, _ = self.ask(
             "POST", "/login", form={"user": self.user, "password": password or self.password}, headers=headers
         )
-        match = re.match(r"((?:__Host-)?awg_ticket)=([^;]+)", got.get("Set-Cookie") or "")
-        return status, match and match.group(1), match and match.group(2)
+        match = re.match(r"((?:__Host-)?(awg_ticket_\w+))=([^;]+)", got.get("Set-Cookie") or "")
+        if match:
+            self.cookie = match.group(2)
+        return status, match and match.group(1), match and match.group(3)
 
     def sh(self, command, stdin=None):
         argv = ["docker", "exec", "-i", self.container, "sh", "-c", command]
@@ -118,29 +119,6 @@ class Panel:
                 pass
             time.sleep(0.2)
         raise SystemExit("the container did not come back")
-
-
-def held(host, method, path, ticket, body):
-    """A request whose headers go now and its body when the returned function is called, which
-    gives the answer's status. nginx asks about the ticket with the headers, and hands the request
-    on with the body; only the status line is read, so a stream that opens does not hang it."""
-    name, _, port = host.partition(":")
-    sock = socket.create_connection((name, int(port or 80)), timeout=15)
-    head = (
-        f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nCookie: awg_ticket={ticket}\r\n"
-        f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
-    )
-    sock.sendall(head.encode() + body[:1])
-
-    def finish():
-        sock.sendall(body[1:])
-        data = b""
-        while b"\r\n" not in data and (chunk := sock.recv(4096)):
-            data += chunk
-        sock.close()
-        return int(data.split(b" ", 2)[1])
-
-    return finish
 
 
 def refused(path, answer):
@@ -175,7 +153,7 @@ def main():
         "curl",
         "-s",
         "-b",
-        f"awg_ticket={out}",
+        f"{panel.cookie}={out}",
         "-H",
         "Content-Type: application/json",
         "-d",
@@ -185,14 +163,12 @@ def main():
     answer = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
     check("signed out", json.loads(answer) == {"signed_out": True}, answer)
     stored = json.loads(panel.sh(f"cat {TICKETS}"))
-    # That one, by its hash: a volume may hold the tickets of an earlier password too.
     now, digest = time.time(), hashlib.sha256(good.encode()).hexdigest()
     real = next(ticket for ticket in stored["tickets"] if ticket["token_sha256"] == digest)
     made = {
         "copy-of-the-good-one": {},
         "14-days-unused": {"issued": now - 20 * DAY, "used": now - 14 * DAY - 60},
         "30-days-old": {"issued": now - 30 * DAY - 60, "used": now},
-        "of-an-old-password": {"line": hashlib.sha256(b"admin:$6$another").hexdigest()},
         "13-days-unused-29-old": {"issued": now - 29 * DAY, "used": now - 13 * DAY},
     }
     for name, changes in made.items():
@@ -261,18 +237,14 @@ def main():
     _, secure, _ = panel.sign_in(**{"X-Forwarded-Proto": "https"})
     check(
         "over http and behind an https proxy the cookie has its own name",
-        (plain, secure) == ("awg_ticket", "__Host-awg_ticket"),
+        (plain, secure) == (panel.cookie, f"__Host-{panel.cookie}"),
         (plain, secure),
     )
 
-    # A request let in before its sign-out, its body sent after: Flask asks again as it arrives.
-    _, _, late = panel.sign_in()
-    asked = held(panel.host, "POST", "/api/validate", late, b'{"server": {"name": "x"}}')
-    streamed = held(panel.host, "GET", "/api/events", late, b"{}")
-    argv = ["curl", "-s", "-b", f"awg_ticket={late}", "-H", "Content-Type: application/json", "-d", "{}"]
-    subprocess.run([*argv, f"http://{panel.host}/api/logout"], capture_output=True, check=True)
-    statuses = asked(), streamed()
-    check("a request sent before a sign-out, its body after, is refused, a stream too", statuses == (401, 401), statuses)
+    # /login is open, so no request there but its form's may tell a right password from a wrong one.
+    for method, path in (("PUT", "/login"), ("GET", "/login"), ("GET", "/x/../login"), ("GET", "/api/geo/1/../../../login")):
+        right, wrong = (panel.ask(method, path, password=password)[0] for password in (panel.password, "guess"))
+        check(f"{method} {path} says nothing about a password", right == wrong, (right, wrong))
 
     # Guessing. Each limit is per address, and a ticket from the same one gets in meanwhile.
     def looked_at(path, **credentials):
@@ -285,9 +257,12 @@ def main():
     check("a ticket from that address gets in", panel.ask("GET", "/api/servers", ticket=good, wait=False)[0] == 200)
     check("the limit's page and its JSON", "Too many tries" in panel.ask("GET", "/", password="guess", wait=False)[2]
           and "Too many tries" in json.loads(panel.ask("GET", "/api/servers", password="guess", wait=False)[2])["error"])  # fmt: skip
+    # The same count, which a forged ticket beside the password does not switch off.
     seen = looked_at("/api/summary", password="guess", ticket=FORGED)
-    check(f"at the summary {seen} of 200, with a forged ticket beside them", 100 <= seen < 130)
-    tries = [panel.ask("POST", "/login", form={"user": "admin", "password": "guess"}, wait=False) for _ in range(12)]
+    check(f"and {seen} of 200 more at the summary, with a forged ticket", seen < 30)
+    # Each from an address made up for it, which nobody believes: no proxy is trusted.
+    tries = [panel.ask("POST", "/login", form={"user": "admin", "password": "guess"}, headers={"X-Forwarded-For": f"203.0.113.{n}"}, wait=False)
+             for n in range(12)]  # fmt: skip
     codes = [answer[0] for answer in tries]
     check(
         "on the page 5 at once, then the page says to wait",
