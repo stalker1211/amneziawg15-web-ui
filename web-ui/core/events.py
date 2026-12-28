@@ -2,9 +2,8 @@
 
 The push is one-way -- `server_status` after a start or stop, `traffic_update` every
 7 s per running server -- so an ordinary HTTP response that never ends carries it.
-Being an ordinary request under /api/, it passes nginx's Basic Auth like every other
-call: the browser's EventSource sends the cached credential, which iPadOS Safari did
-not do for a WebSocket upgrade (DEVELOPMENT.md §6). The browser also reconnects a
+Being an ordinary request under /api/, it passes nginx's gate like every other call:
+the browser's EventSource sends the cookie (DEVELOPMENT.md §6). The browser also reconnects a
 dropped stream by itself, after the `retry:` interval sent first.
 
 Each open stream is a subscriber with a bounded queue, so a stuck tab loses events
@@ -15,9 +14,11 @@ unsubscribes; and it lets the page notice a connection that died without a word 
 event, not an SSE comment, which would never reach the page's script).
 """
 
+import contextlib
 import json
 import queue
 import threading
+import time
 
 from core.logging_setup import get_logger
 
@@ -26,6 +27,9 @@ logger = get_logger(__name__)
 RETRY_MS = 3000
 HEARTBEAT_SECONDS = 15
 QUEUE_SIZE = 64
+# A stream open this long starts anew. Only then is its ticket looked at again: one whose 30 days
+# are over gets no more, and a page left open counts as a use of its own (core/tickets.py).
+LONGEST_SECONDS = 24 * 3600
 
 
 def format_event(event, data):
@@ -69,16 +73,34 @@ class EventBroadcaster:
             except queue.Full:
                 logger.debug("An event stream is not keeping up; dropped a %s event", event)
 
-    def stream(self, heartbeat=HEARTBEAT_SECONDS, retry_ms=RETRY_MS):
-        """The body of one GET /api/events response. It never ends by itself: the
-        server closes it when a write fails, and `finally` unsubscribes."""
-        subscriber = self.subscribe()
-        try:
-            yield f"retry: {retry_ms}\n\n"
+    def close_streams(self):
+        """End every open stream: a sign-in ended or the password changed, and a stream was let
+        in only as it opened. The browser opens a new one after `retry:`, if it still may."""
+        with self._lock:
+            subscribers = list(self._subscribers)
+        for subscriber in subscribers:
             while True:
                 try:
-                    yield subscriber.get(timeout=heartbeat)
+                    subscriber.put_nowait(None)
+                    break
+                except queue.Full:  # a stuck one: it must end all the same
+                    with contextlib.suppress(queue.Empty):
+                        subscriber.get_nowait()
+
+    def stream(self, heartbeat=HEARTBEAT_SECONDS, retry_ms=RETRY_MS, longest=LONGEST_SECONDS, clock=time.monotonic):
+        """The body of one GET /api/events response. It ends with close_streams, after `longest`,
+        or when a write fails and the server closes it; `finally` unsubscribes."""
+        subscriber = self.subscribe()
+        until = clock() + longest
+        try:
+            yield f"retry: {retry_ms}\n\n"
+            while clock() < until:
+                try:
+                    message = subscriber.get(timeout=heartbeat)
                 except queue.Empty:
-                    yield PING
+                    message = PING
+                if message is None:
+                    return
+                yield message
         finally:
             self.unsubscribe(subscriber)

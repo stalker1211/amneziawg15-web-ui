@@ -72,6 +72,33 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(self.events.subscriber_count(), 0)
         self.events.publish("server_status", {})  # nobody left: nothing happens
 
+    def test_every_stream_ends_when_a_sign_in_does(self):
+        # Let in as it opened, it asked no more: it outlived a sign-out and a changed password.
+        streams = [self.open(), self.open()]
+        for stream in streams:
+            next(stream)
+        for n in range(10):  # and the full queue of a stuck one is no way to stay
+            self.events.publish("traffic_update", {"n": n})
+        self.events.close_streams()
+        for stream in streams:
+            self.assertEqual(len(list(stream)), 3)  # what was queued, less the one that made room
+        self.assertEqual(self.events.subscriber_count(), 0)
+        again = self.open()
+        next(again)
+        self.events.publish("server_status", {})
+        self.assertEqual(parse(next(again))[0], "server_status")
+
+    def test_a_stream_starts_anew_after_a_day(self):
+        # Its ticket is looked at again then, so 30 days are not outlived by a page left open.
+        now = [0.0]
+        stream = self.open(heartbeat=0.001, clock=lambda: now[0])
+        next(stream)
+        now[0] = 24 * 3600 - 1
+        self.assertEqual(next(stream), PING)
+        now[0] += 1
+        self.assertEqual(list(stream), [])
+        self.assertEqual(self.events.subscriber_count(), 0)
+
     def test_a_stuck_stream_loses_events_instead_of_growing(self):
         stream = self.open()
         next(stream)

@@ -6,6 +6,7 @@ truncation, and grouped into one `auth.fail` per address per minute.
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -165,6 +166,45 @@ class AuthLogTests(unittest.TestCase):
         with self.assertNoLogs("services.authlog"):
             self.assertEqual(missing.poll(), [])
         self.assertEqual(AuthLog(None).poll(), [])
+
+    def test_a_failure_on_the_page_is_counted_with_nginx_s(self):
+        # One event an address a minute, whichever way the password came.
+        self.append(failure(IN_MINUTE) + failure(IN_MINUTE, address="198.51.100.9"))
+        for _ in range(3):
+            self.log.count("203.0.113.7", "root")
+        self.assertEqual(self.log.poll(), [])  # the minute has not ended
+        self.now = NEXT_MINUTE
+        self.assertEqual(
+            self.log.poll(),
+            [{"address": "203.0.113.7", "user": "root", "count": 4}, {"address": "198.51.100.9", "user": "admin", "count": 1}],
+        )
+        self.assertEqual(self.log.poll(), [])
+
+    def test_the_page_s_are_reported_without_nginx_s_log(self):
+        from services.authlog import AuthLog
+
+        for path in (None, self.path + ".none", os.path.dirname(self.path)):
+            log = AuthLog(path, clock=lambda: self.now)
+            self.now = IN_MINUTE
+            log.count("203.0.113.7", "")
+            self.now = NEXT_MINUTE
+            self.assertEqual(log.poll(), [{"address": "203.0.113.7", "user": None, "count": 1}], path)
+
+    def test_counting_while_the_monitor_reads(self):
+        # The page's threads and the monitor's share the counts: none may be lost.
+        found = []
+
+        def count():
+            for n in range(500):
+                self.log.count(f"203.0.113.{n % 50}", "admin")
+
+        threads = [threading.Thread(target=count) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        while any(thread.is_alive() for thread in threads):
+            found += self.log.poll()
+        self.now = NEXT_MINUTE
+        self.assertEqual(sum(event["count"] for event in found + self.log.poll()), 2000)
 
 
 class AuthFailEventTests(unittest.TestCase):

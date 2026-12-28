@@ -18,6 +18,7 @@ nginx reads directly (see Access).
 """
 
 import grp
+import hashlib
 import hmac
 import ipaddress
 import os
@@ -290,6 +291,13 @@ class Settings:
         }
 
 
+class WrongPassword(ValueError):
+    """The panel's own password, asked for once more in a dialog, is not the one typed."""
+
+    def __init__(self):
+        super().__init__("The current password is wrong")
+
+
 class Access:
     """The Basic Auth credential: /etc/amnezia/.htpasswd, which nginx reads directly.
 
@@ -324,6 +332,12 @@ class Access:
 
     def user(self):
         return self._entry()[0] or self.DEFAULT_USER
+
+    def fingerprint(self):
+        """The stored line, user and hash, by its SHA-256, or None when there is none: a ticket is
+        good while this is what it was issued under (core/tickets.py)."""
+        user, password_hash = self._entry()
+        return hashlib.sha256(f"{user}:{password_hash}".encode()).hexdigest() if user and password_hash else None
 
     def pinned(self, variable):
         return bool(str(self.environ.get(variable) or "").strip())
@@ -367,8 +381,7 @@ class Access:
         errors = self.check_new(None, password or "")
         if errors:
             raise ValueError(errors[0])
-        if not self.verify(current_password or ""):
-            raise ValueError("The current password is wrong")
+        self.confirm(current_password)
         if self.verify(password):
             # A dashboard would hold the main password again, which this is there to avoid.
             raise ValueError("The monitor's password must differ from the main one")
@@ -394,9 +407,31 @@ class Access:
         """Whether `password` is the stored one: the main sign-in's, or the one in `path`."""
         _user, stored = self._entry(path)
         parts = stored.split("$")
-        if len(parts) < 4 or parts[1] != "6" or not isinstance(password, str):
+        if len(parts) < 4 or parts[1] != "6" or not self._hashable(password):
             return False
         return hmac.compare_digest(self.hash_password(password, salt=parts[2]), stored)
+
+    @staticmethod
+    def _hashable(password):
+        """Whether openssl would hash all of it: it stops at a line's end or a NUL, and at 256
+        bytes, and would find what it dropped to be right."""
+        if not isinstance(password, str) or any(c in password for c in "\n\r\0"):
+            return False
+        try:
+            return len(password.encode("utf-8")) <= Access.MAX_PASSWORD_BYTES
+        except UnicodeEncodeError:  # half an emoji, from JSON
+            return False
+
+    def confirm(self, password):
+        """The panel's own password, typed again; anything else raises WrongPassword."""
+        if not self.verify(password):
+            raise WrongPassword
+
+    def signs_in(self, user, password):
+        """The name and the password of a sign-in on the page. The password is hashed whatever the
+        name is, so the time taken does not tell which of them was wrong."""
+        right = self.verify(password)
+        return hmac.compare_digest(user.encode("utf-8", "replace"), self.user().encode()) and right
 
     @staticmethod
     def check_new(user, password):
@@ -416,7 +451,8 @@ class Access:
         return errors
 
     def change(self, current_password, user=None, password=None):
-        """Change the user name and/or password, the current password required."""
+        """Change the user name and/or password, the current password required. Returns the new
+        line's fingerprint, for a ticket of whoever changed it."""
         if user is not None and self.pinned("NGINX_USER"):
             raise ValueError("The user name is set by NGINX_USER; remove the variable to change it here")
         if password is not None and self.pinned("NGINX_PASSWORD"):
@@ -424,14 +460,15 @@ class Access:
         errors = self.check_new(user, password)
         if errors:
             raise ValueError(errors[0])
-        if not self.verify(current_password or ""):
-            raise ValueError("The current password is wrong")
+        self.confirm(current_password)
         if password is not None and self.verify(password, self.monitor_path):
             # As in set_monitor: a dashboard would hold the main password.
             raise ValueError("The new password must differ from the monitor sign-in's")
         _old_user, old_hash = self._entry()
         new_hash = self.hash_password(password) if password is not None else old_hash
-        self._write(user if user is not None else self.user(), new_hash)
+        name = user if user is not None else self.user()
+        self._write(name, new_hash)
+        return hashlib.sha256(f"{name}:{new_hash}".encode()).hexdigest()
 
     def _write(self, user, password_hash, path=None):
         """Atomically, root:nginx 640: nginx's workers run as nginx (a root-only file is a 500)."""

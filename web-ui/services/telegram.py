@@ -111,6 +111,17 @@ def _failed_sign_in(detail):
     return f"Failed sign-in{times}, from {detail.get('address')}"
 
 
+def _signed(detail, what):
+    where = f": {detail['browser']}, from {detail.get('address')}" if detail.get("browser") else ""
+    return f"{what}{where}"
+
+
+def _ended(detail):
+    count = detail.get("count") or 0
+    what = f"{count} sign-ins ended" if count > 1 else "Sign-in ended"
+    return _signed(detail, f"{what} after too many wrong passwords" if detail.get("reason") else what)
+
+
 def _check(server, detail, works):
     """The exit's or the DNS server's check, in Activity's words."""
     dns = detail.get("check") == "dns"
@@ -160,6 +171,9 @@ WORDS = {
     "public_ip.change": lambda s, c, d: f"Public IP changed: {_moved(d)}",
     "check.fail": lambda s, c, d: _check(s, d, False),
     "check.ok": lambda s, c, d: _check(s, d, True),
+    "auth.ok": lambda s, c, d: _signed(d, "Signed in"),
+    "auth.out": lambda s, c, d: _signed(d, "Signed out"),
+    "auth.end": lambda s, c, d: _ended(d),
     "auth.fail": lambda s, c, d: _failed_sign_in(d),
 }  # fmt: skip
 

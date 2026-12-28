@@ -36,8 +36,10 @@ from core.guards import install_guards
 from core.helpers import to_bool
 from core.runtime import create_flask_app
 from core.settings import Access, Settings
+from core.tickets import Tickets
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
+from routes.signin import SignIn, register_signin_routes
 from routes.system import register_system_routes, render_page
 from services.activity import utc_stamp
 from services.amnezia_manager import AmneziaManager
@@ -674,7 +676,9 @@ def main():
 
     register_system_routes(app, manager, awg_log_file=log_file, nginx_port=str(args.port), build_label=args.label)
     register_server_routes(app, manager, to_bool=to_bool)
-    register_settings_routes(app, manager, access, build_label=args.label)
+    signin = SignIn(access, Tickets(os.path.join(tmp, "web_tickets.json")), manager)
+    register_signin_routes(app, signin)
+    register_settings_routes(app, manager, signin, build_label=args.label)
 
     @app.route("/")
     def index():

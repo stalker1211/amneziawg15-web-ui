@@ -895,6 +895,7 @@ class ModalUi {
         const bytes = window.ServerUi.bytes;
         const where = d.endpoint ? `${window.ServerUi.flagHtml(d.country)}${ip(d.endpoint)}${d.country ? ` ${safe(d.country)}` : ''}` : '';
         const from = where ? `from ${where} · ` : '';
+        const signedIn = d.browser ? `${safe(d.browser)} · from ${ip(d.address)}` : '';
         const count = (n, noun) => `${Number(n) || 0} ${noun}${Number(n) === 1 ? '' : 's'}`;
         const table = {
             'server.create': ['plus', tones.change, `Server ${server} created`],
@@ -940,6 +941,10 @@ class ModalUi {
                 safe(d.error)],
             'check.ok': ['check', tones.good, d.check === 'dns' ? `DNS answers ${server} again` : `${server} has external access again`,
                 `${window.ServerUi.placedAddr(d.ip, safe, d.country)}${d.label ? ` · ${safe(d.label)}` : ''}`],
+            'auth.ok': ['key', tones.good, 'Signed in', signedIn],
+            'auth.out': ['key', tones.quiet, 'Signed out', signedIn],
+            'auth.end': ['lock', tones.warn, `${Number(d.count) > 1 ? `${Number(d.count)} sign-ins` : 'Sign-in'} ended`,
+                [d.reason ? 'too many wrong passwords' : '', signedIn].filter(Boolean).join(' · ')],
             'auth.fail': ['lock', tones.bad, `Failed sign-in${Number(d.count) > 1 ? `, ${Number(d.count)} times` : ''}`,
                 `from ${ip(d.address)} · ${d.user === null || d.user === undefined ? 'no user' : `user ${mono(d.user)}`}`],
         };

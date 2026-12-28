@@ -11,8 +11,10 @@ from core.helpers import to_bool
 from core.logging_setup import configure_logging, get_logger
 from core.runtime import create_flask_app, install_stop_handler, run_web_ui
 from core.settings import Access, Settings, retired_variables
+from core.tickets import Tickets
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
+from routes.signin import SignIn, register_signin_routes
 from routes.system import register_system_routes, render_page
 from services.amnezia_manager import AmneziaManager
 
@@ -45,6 +47,7 @@ WIREGUARD_CONFIG_DIR = os.path.join(CONFIG_DIR, "amneziawg")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "web_config.json")
 # Written by scripts/start.sh; nginx reads the credential from the volume.
 HTPASSWD_FILE = os.path.join(CONFIG_DIR, ".htpasswd")
+TICKETS_FILE = os.path.join(CONFIG_DIR, "web_tickets.json")
 # Signed the /socket.io/ session cookie until 2.5; a volume from before still has it.
 RETIRED_SECRET_KEY_FILE = os.path.join(CONFIG_DIR, ".flask_secret_key")
 
@@ -102,7 +105,9 @@ if access.is_default():
 
 register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT, build_label=BUILD_LABEL)
 register_server_routes(app, amnezia_manager, to_bool=to_bool)
-register_settings_routes(app, amnezia_manager, access, build_label=BUILD_LABEL)
+signin = SignIn(access, Tickets(TICKETS_FILE), amnezia_manager)
+register_signin_routes(app, signin)
+register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 
 
 # API Routes

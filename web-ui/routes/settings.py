@@ -25,8 +25,9 @@ from werkzeug.exceptions import HTTPException
 logger = get_logger(__name__)
 
 
-def register_settings_routes(app, amnezia_manager, access, *, build_label):
+def register_settings_routes(app, amnezia_manager, signin, *, build_label):
     settings_bp = Blueprint("settings_routes", __name__)
+    access = signin.access
     settings = amnezia_manager.settings
 
     @settings_bp.errorhandler(HTTPException)
@@ -90,7 +91,8 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
                 raise ValueError("Set the monitor sign-in in a request of its own")
             on = monitor.get("enabled") is not False
             if on:
-                access.set_monitor(monitor.get("current_password"), monitor.get("password"))
+                with signin.confirming():
+                    access.set_monitor(monitor.get("current_password"), monitor.get("password"))
             if on or access.remove_monitor():
                 logger.info("The monitor sign-in was switched %s in Settings", "on" if on else "off")
                 amnezia_manager.activity.record("change", "access.change", detail={"monitor": on})
@@ -98,7 +100,10 @@ def register_settings_routes(app, amnezia_manager, access, *, build_label):
         access_changed = bool(credential.get("user") is not None or credential.get("password") is not None)
         if access_changed:
             old_user = access.user()
-            access.change(credential.get("current_password"), user=credential.get("user"), password=credential.get("password"))
+            with signin.confirming():
+                access.change(
+                    credential.get("current_password"), user=credential.get("user"), password=credential.get("password")
+                )
             logger.info("The panel's credential was changed in Settings")
             # Whether the name changed, never what to: the user name is half the credential.
             amnezia_manager.activity.record("change", "access.change", detail={"user_changed": access.user() != old_user})

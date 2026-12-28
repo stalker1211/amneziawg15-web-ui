@@ -13,6 +13,9 @@ The user is logged raw: a newline in it continues the record on the next line, w
 is joined back, and it cannot hold a colon (Basic Auth splits there), so it can forge
 neither a timestamp nor the `, client:` that follows it.
 
+A failed sign-in on the page (/login) is no line of nginx's: routes/signin.py counts it here
+(`count`), so a flood of those is one event a minute too.
+
 `AuthLog.poll()` runs once per monitor tick: it reads what was added since the last
 one (the first sets a baseline at the end of the file), follows a rotation (it drains
 the renamed file before it opens the new one) and a truncation, and returns one
@@ -21,6 +24,7 @@ the renamed file before it opens the new one) and a truncation, and returns one
 
 import os
 import re
+import threading
 import time
 from collections import Counter
 
@@ -50,7 +54,8 @@ def parse_failure(record):
 
 class AuthLog:
     """nginx's error log, read incrementally (no file with `path=None`: the tests).
-    Only the monitor thread calls `poll`, so there is no lock."""
+    Only the monitor thread calls `poll`; any request thread calls `count`. The lock is around
+    what both touch, `_pending`."""
 
     def __init__(self, path: str | None = ERROR_LOG, clock=time.time, chunk=CHUNK):
         self._path = path
@@ -59,14 +64,14 @@ class AuthLog:
         self._file = None  # kept open between ticks, so a renamed file can be drained
         self._identity = None  # (st_dev, st_ino) of the open file
         self._started = False  # the first poll skips what the file already holds
+        self._lock = threading.Lock()
         self._pending = {}  # (minute, address) -> Counter of users, in the order seen
         self._warned = False
 
     def poll(self):
         """[{address, user, count}] for each address and minute that has ended since
         the last poll, oldest first; `user` is the one typed most often in it."""
-        if self._path is None:
-            return []
+        lines = []
         try:
             lines = self._read()
             self._warned = False
@@ -74,13 +79,23 @@ class AuthLog:
             if not self._warned:
                 logger.warning("Failed sign-ins cannot be read from %s: %s", self._path, e)
                 self._warned = True
-            return []
-        for record in self._records(lines):
-            failure = parse_failure(record.decode("utf-8", errors="replace"))
-            if failure:
-                minute, address, user = failure
-                self._pending.setdefault((minute, address), Counter())[user] += 1
-        return self._ended(time.strftime("%Y/%m/%d %H:%M", time.localtime(self._clock())))
+        failures = filter(None, (parse_failure(record.decode("utf-8", errors="replace")) for record in self._records(lines)))
+        with self._lock:
+            for minute, address, user in failures:
+                self._add(minute, address, user)
+            return self._ended(self._minute())
+
+    def count(self, address, user):
+        """A failed sign-in that nginx did not see: on the page, or in one of its dialogs."""
+        with self._lock:
+            self._add(self._minute(), address, user)
+
+    def _add(self, minute, address, user):
+        self._pending.setdefault((minute, address), Counter())[user] += 1
+
+    def _minute(self):
+        """The current minute as nginx writes it, in local time."""
+        return time.strftime("%Y/%m/%d %H:%M", time.localtime(self._clock()))
 
     def close(self):
         if self._file is not None:
