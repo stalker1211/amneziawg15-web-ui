@@ -64,7 +64,7 @@
             <form class="lg-form lg-wide" method="post" action="/signin/password">
                 {%- if error %}{{ note('callout-red', '✗', error) }}
                 {%- elif pinned %}{{ note('callout-amber', '⚠\uFE0E', 'The password is still changeme, set by NGINX_PASSWORD. Give the variable a new value and restart the container.') }}
-                {%- else %}{{ note('callout-amber', '⚠\uFE0E', 'This panel still has its default password. Choose your own: at least 15 characters; a few words are fine.') }}{% endif %}
+                {%- else %}{{ note('callout-amber', '⚠\uFE0E', 'This panel still has its default password. Choose your own: at least 8 characters; longer is better.') }}{% endif %}
                 {%- if not pinned %}
                 <input class="lg-unseen" name="user" value="{{ user }}" autocomplete="username" tabindex="-1" aria-hidden="true" readonly>
                 {{- password('password', 'New password', 'new-password') }}

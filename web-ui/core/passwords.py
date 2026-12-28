@@ -8,7 +8,7 @@ one from a variable is only warned of at boot (app.py).
 import re
 from pathlib import Path
 
-MIN_LENGTH = 15
+MIN_LENGTH = 8  # what ASVS 6.2.1 requires; it recommends 15 (why not: DEVELOPMENT.md §6)
 # The words somebody who sees the panel tries first, and the runs of keys that fill them up.
 WORDS = (
     ("amneziawg", "amnezia", "awg", "wireguard", "vpn", "webui", "panel", "server", "client", "dashboard")
@@ -18,7 +18,7 @@ WORDS = (
 )
 LEFT_OVER = 8  # so many letters and digits must be left without those words
 
-# SecLists' two lists of a million, the entries that are long enough; its head says how it was made.
+# From SecLists' two lists of a million, those long enough; its head says which and how.
 COMMON = Path(__file__).with_name("common_passwords.txt")
 
 
@@ -39,9 +39,9 @@ def _made_of_words(password, user):
 def weakness(password, user=""):
     """Why `password` is not good enough for a new one, as the end of "The password ...", or None."""
     if len(password) < MIN_LENGTH:
-        return f"must be at least {MIN_LENGTH} characters; a few words are fine"
+        return f"must be at least {MIN_LENGTH} characters; longer is better, and a few words are fine"
     if _common(password):
         return "is on the list of common passwords"
     if _made_of_words(password, user):
-        return "is made of words that are tried first, such as admin or amnezia"
+        return f"needs {LEFT_OVER} letters or digits beside what is tried first, such as admin, amnezia or 123"
     return None

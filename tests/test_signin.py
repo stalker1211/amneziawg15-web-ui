@@ -330,8 +330,8 @@ class DefaultPasswordTests(SignInCase):
         client = self.browser()
         self.sign_in(client, "changeme")
         for password, repeat, why in (
-            ("changeme", None, "at least 15"), ("short", None, "at least 15"), ("123456789987654321", None, "common"),
-            ("amnezia-admin-1234", None, "made of"), (self.NEW, "another-harbor-monday", "differ"), ("", None, "at least 15"),
+            ("changeme", None, "common"), ("short", None, "at least 8"), ("123456789987654321", None, "common"),
+            ("amnezia-admin-1234", None, "tried first"), (self.NEW, "another-harbor-monday", "differ"), ("", None, "at least 8"),
         ):  # fmt: skip
             response = self.choose(client, password, repeat)
             text = response.get_data(as_text=True)

@@ -567,8 +567,8 @@ People sign in on a page; scripts send the password with each request. There is 
 > it on a network you trust, and put a reverse proxy with HTTPS in front for any other.
 
 A new volume signs in with `admin` / `changeme`, and then asks for another password and does nothing else until
-it has one. A new password has 15 characters or more (a few words are fine) and is none of the common ones, nor
-made of words like `admin` or `amnezia`; one that was set before goes on working. Change it in **⚙ → Access →
+it has one. A new password has 8 characters or more (longer is better, and a few words are fine) and is none of
+the common ones, nor little more than words like `admin` or `amnezia`; one that was set before goes on working. Change it in **⚙ → Access →
 Change password**: that signs every other browser out. It is stored hashed (SHA-512 crypt) in
 `/etc/amnezia/.htpasswd` and survives image updates. `NGINX_PASSWORD` pins it instead (its fields turn read-only),
 which is also the way back in: set it, restart, sign in, remove it.

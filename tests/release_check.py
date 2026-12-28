@@ -486,12 +486,12 @@ def monitor_sign_in(tun):
     def codes(path, *who):
         return [http("GET", path, user=user, password=password, base=base)[0] for user, password in who]
 
-    monitor, main_one = ("monitor", "watch-me"), ("admin", PASSWORD)
+    monitor, main_one = ("monitor", "watch1"), ("admin", PASSWORD)
     everyone = (monitor, main_one, ("monitor", "wrong"), ("monitor", None))
     check("no monitor sign-in: boots, /api/summary 403 for any, 401 without one",
           boot() and codes("/api/summary", *everyone) == [403, 403, 403, 401])  # fmt: skip
     choose_password(base)
-    up = boot("-e", "MONITOR_PASSWORD=watch-me")
+    up = boot("-e", "MONITOR_PASSWORD=watch1")
     warned = subprocess.run(["docker", "logs", MONITOR], capture_output=True, text=True, check=False).stdout
     check("a short MONITOR_PASSWORD works, with a warning", "MONITOR_PASSWORD goes on working" in warned)
     mode = in_container("stat", "-c", "%U:%G %a", path, name=MONITOR).stdout.strip()

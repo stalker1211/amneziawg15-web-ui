@@ -99,7 +99,7 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     };
     const refused = [await choose('short'), await choose('123456789987654321'), await choose('amneziawg-admin-1'), await choose(FIRST, `${FIRST}x`)];
     check('a short, a common, a made-up one and a wrong repeat are refused, each with why',
-        [/15 characters/, /common/, /tried first/, /differ/].every((why, i) => why.test(refused[i])), refused);
+        [/8 characters/, /common/, /tried first/, /differ/].every((why, i) => why.test(refused[i])), refused);
     await choose(FIRST);
     await live(page);
     check('a good one opens the panel', path(page) === '/' && await page.title() === 'AmneziaWG Web UI');

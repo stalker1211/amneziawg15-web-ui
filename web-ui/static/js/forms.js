@@ -1994,7 +1994,7 @@ class FormUi {
             ${window.Ui.dialogHeader('Monitor password', 'For the user monitor, who can read /api/summary and nothing else.')}
             <form id="monForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${this.formField('mon-password', 'Monitor password', '', { type: 'password', attrs: 'autocomplete="new-password" data-autofocus',
-                    hint: 'At least 15 characters, not your own password. Only a hash is stored, so give it to the dashboard now.' })}
+                    hint: 'At least 8 characters, not your own password. Only a hash is stored, so give it to the dashboard now.' })}
                 ${this.formField('mon-password2', 'Repeat monitor password', '', { type: 'password', attrs: 'autocomplete="new-password"' })}
                 ${this.formField('mon-current', 'Your own password', '', { type: 'password', attrs: 'autocomplete="current-password"',
                     hint: 'The one you sign in to this panel with.' })}
@@ -2086,7 +2086,7 @@ class FormUi {
                 ${this.formField('pw-current', 'Current password', '', { type: 'password',
                     attrs: `autocomplete="current-password" data-autofocus ${access.editable ? '' : 'disabled'}` })}
                 ${this.formField('pw-password', 'New password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}`,
-                    hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 15 characters; a few words are fine.' })}
+                    hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 8 characters; longer is better, and a few words are fine.' })}
                 ${this.formField('pw-password2', 'Repeat new password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}` })}
                 <p id="pwChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">

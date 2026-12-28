@@ -27,8 +27,8 @@ re-import its config.
 - **Guessing a password is slowed**, on the page and in the API: 5 tries at once and 10 a minute from an address,
   100 and 5 a second for scripts. Nothing is ever locked. Ten wrong passwords typed into the panel's own dialogs
   sign that browser out.
-- **New passwords have 15 characters or more**, are none of the common ones, and are not made of words like `admin` or
-  `amnezia`. The monitor's too. One set before goes on working; a weak one in a variable is named in the log.
+- **New passwords are checked**: 8 characters or more, as before, none of 80,000 common ones, and more than words like
+  `admin` or `amnezia`. The monitor's too. One set before goes on working; a weak one in a variable is named in the log.
 - Over https the cookie is marked for https alone. Over http the page says that the connection is not encrypted.
 - Two headers are tighter: `Cross-Origin-Opener-Policy`, and `base-uri 'none'` and `form-action` in the
   Content-Security-Policy.

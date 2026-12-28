@@ -2011,7 +2011,7 @@ function check(label, condition, detail) {
         const differ = document.getElementById('pwChecks').textContent;
         const saveOff = document.getElementById('pwSave').disabled;
         window.Ui.closeDialog();
-        return /at least 15/.test(tooShort) && /differ/.test(differ) && saveOff ? 'checked' : JSON.stringify({ tooShort, differ, saveOff });
+        return /at least 8/.test(tooShort) && /differ/.test(differ) && saveOff ? 'checked' : JSON.stringify({ tooShort, differ, saveOff });
     });
     check('the password dialog checks the length (server) and the repeat as typed, and holds Save', ['checked', 'pinned'].includes(passwordChecks), passwordChecks);
     // A list and a switch save themselves: the key alone is sent, the drawer stays, the control
@@ -2228,7 +2228,7 @@ function check(label, condition, detail) {
             await wait(700);
         };
         await type('mon-password', 'short');
-        const tooShort = /at least 15/.test(text());
+        const tooShort = /at least 8/.test(text());
         await type('mon-password', 'plum-harbor-tuesday');
         await type('mon-password2', 'plum-harbor-tuesdya');
         const differ = /differ/.test(text());

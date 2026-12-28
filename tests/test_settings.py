@@ -172,15 +172,16 @@ class PasswordRuleTests(unittest.TestCase):
 
     def test_what_is_refused_and_why(self):
         for password, why in (
-            ("changeme", "at least 15"), ("fourteen chars", "at least 15"), ("", "at least 15"),
+            ("changeme", "common"), ("7 chars", "at least 8"), ("", "at least 8"),
+            ("password1", "common"), ("Iloveyou2", "common"), ("barsik123", "tried first"),
             ("123456789987654321", "common"), ("1Q2W3E4R5T6Y7U8I", "common"), ("Mailcreated5240", "common"),
-            ("AmneziaWG-admin-2026!", "made of"), ("admin1234567890", "common"), ("admin-1234567-qwerty", "made of"), ("password-password-1", "made of"),
-            ("Dmitry-Panel-VPN-1", "made of"),
+            ("AmneziaWG-admin-2026!", "tried first"), ("admin1234567890", "common"), ("admin-1234567-qwerty", "tried first"), ("password-password-1", "tried first"),
+            ("Dmitry-Panel-VPN-1", "tried first"),
         ):  # fmt: skip
             self.assertRegex(weakness(password, "dmitry") or "", why, password)
 
     def test_nothing_else_is_asked_for(self):
-        for password in ("plum harbor tuesday", "correct horse battery staple", "aaaabbbbccccddde", "ключ от старой дачи",
+        for password in ("plumbarn", "k7#Qz-p!", "plum harbor tuesday", "correct horse battery staple", "aaaabbbbccccddde", "ключ от старой дачи",
                          "🍎🍏🍐🍊🍋🍌🍉🍇🍓🫐🍈🍒🍑🥭🍍", "9f8e7d6c5b4a392817065", "my admin likes long evenings", "x" * 256):  # fmt: skip
             self.assertIsNone(weakness(password, "dmitry"), password)
 
@@ -188,7 +189,7 @@ class PasswordRuleTests(unittest.TestCase):
         # ASVS 6.2.4: at least 3000 that would pass the length.
         lines = [line for line in COMMON.read_text(encoding="utf-8").splitlines() if not line.startswith("# ") and line != "#"]
         self.assertGreater(len(lines), 3000)
-        self.assertEqual([line for line in lines if len(line) < 15 or line != line.casefold()], [])
+        self.assertEqual([line for line in lines if len(line) < 8 or line != line.casefold()], [])
         self.assertIn("MIT License", COMMON.read_text(encoding="utf-8")[:1000])
 
 
@@ -264,10 +265,10 @@ class AccessTests(unittest.TestCase):
         self.assertIsNone(self.access.fingerprint())
 
     def test_a_weak_variable_is_named_and_never_shown(self):
-        environ = {"NGINX_PASSWORD": "short-one", "MONITOR_PASSWORD": "admin-amnezia-1234"}
+        environ = {"NGINX_PASSWORD": "short", "MONITOR_PASSWORD": "admin-amnezia-1234"}
         weak = Access(self.access.path, environ=environ).weak_variables()
         self.assertEqual([name for name, _why in weak], ["NGINX_PASSWORD", "MONITOR_PASSWORD"])
-        self.assertNotIn("short-one", str(weak))
+        self.assertNotIn("short", str(weak))
         for fine in ({}, {"NGINX_PASSWORD": "plum-harbor-tuesday"}, {"NGINX_PASSWORD": "changeme"}, {"NGINX_PASSWORD": " "}):
             self.assertEqual(Access(self.access.path, environ=fine).weak_variables(), [], fine)
 
@@ -285,8 +286,8 @@ class AccessTests(unittest.TestCase):
     def test_the_monitor_sign_in_is_set_with_the_main_password_and_removed(self):
         path = Path(self.access.monitor_path)
         for args, why in (
-            (("changeme", "short"), "at least 15"),
-            (("changeme", None), "at least 15"),
+            (("changeme", "short"), "at least 8"),
+            (("changeme", None), "at least 8"),
             (("wrong", "watch-the-wall-1"), "current password is wrong"),
         ):
             with self.assertRaisesRegex(ValueError, why):
