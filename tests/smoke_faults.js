@@ -63,14 +63,16 @@ const scenarios = {
         });
         return [out.typed === 'typed by hand' && !out.signingIn && !out.said, out];
     },
-    'a sign-in refused the way Safari tells it (each request fails, a static file comes) signs in again': async (page) => {
-        const out = await page.evaluate(async () => {
-            rule('/api/', { fail: true, times: 99 });
+    'a sign-in that has ended leads to its page, once': async (page) => {
+        const asked = [];
+        page.on('request', (r) => { if (new URL(r.url()).pathname === '/login') asked.push(r.url()); });
+        await page.evaluate(() => {
+            rule('/api/', { status: 401, times: 99 });
             amneziaApp.loadPublicIp();
-            await wait(700);
-            return { signingIn: !!amneziaApp.api.signingIn, said: said() };
+            amneziaApp.loadServers();
         });
-        return [out.signingIn && /Sign in again/.test(out.said), out];
+        await sleep(1500);
+        return [asked.length === 1, asked];
     },
     'a server list that fails leaves the cards, says so once and is asked again': async (page) => {
         const out = await page.evaluate(async () => {
@@ -258,13 +260,13 @@ const scenarios = {
             if (el('pw-password').disabled) return { pinned: true };
             rule('/api/validate', { method: 'POST', status: 200, body: { errors: [] }, delay: 250, times: 9 });
             type('pw-current', 'whatever');
-            type('pw-password', 'longenough1');
-            type('pw-password2', 'longenough1');
+            type('pw-password', 'plum-harbor-tuesday');
+            type('pw-password2', 'plum-harbor-tuesday');
             await wait(400); // the question is out
-            type('pw-password2', 'longenough1X');
+            type('pw-password2', 'plum-harbor-tuesdayX');
             let armed = false;
             for (let i = 0; i < 28; i += 1) { await wait(10); armed ||= !el('pwSave').disabled; }
-            type('pw-password2', 'longenough1');
+            type('pw-password2', 'plum-harbor-tuesday');
             await wait(900);
             return { armed, armedWhenRight: !el('pwSave').disabled };
         });
@@ -313,7 +315,7 @@ const scenarios = {
             const later = async (answer) => {
                 amneziaApp.openMonitorDialog();
                 window.rule('/api/validate', { method: 'POST', status: 200, body: { errors: [] } });
-                ['mon-password', 'mon-password2', 'mon-current'].forEach((id) => type(id, 'longenough1'));
+                ['mon-password', 'mon-password2', 'mon-current'].forEach((id) => type(id, 'plum-harbor-tuesday'));
                 await wait(500);
                 window.rule('/api/settings', { method: 'POST', before: 500, ...answer });
                 el('monForm').requestSubmit();
@@ -380,8 +382,8 @@ const scenarios = {
             proxies: [() => amneziaApp.openProxiesDialog(), () => type('s-trusted_proxies', '192.0.2.1')],
             geoip: [() => amneziaApp.openGeoipDialog(), () => type('s-geoip_provider', 'https://geo.example')],
             bot: [() => amneziaApp.openBotDialog(true), () => type('s-telegram_chat', '-100555')],
-            monitor: [() => amneziaApp.openMonitorDialog(), () => type('mon-password', 'longenough1')],
-            password: [() => amneziaApp.openPasswordDialog(), () => type('pw-password', 'longenough1')],
+            monitor: [() => amneziaApp.openMonitorDialog(), () => type('mon-password', 'plum-harbor-tuesday')],
+            password: [() => amneziaApp.openPasswordDialog(), () => type('pw-password', 'plum-harbor-tuesday')],
             countries: [() => amneziaApp.openCountriesDialog(running().id, running().clients[0].id), () => { document.querySelector('#cw-list input').click(); }],
         };
         for (const [name, [open, edit]] of Object.entries(forms)) {
@@ -472,8 +474,8 @@ const scenarios = {
             const res = {};
             const forms = {
                 set: [() => amneziaApp.openProxiesDialog(), () => type('s-trusted_proxies', '192.0.2.1')],
-                mon: [() => amneziaApp.openMonitorDialog(), () => ['mon-password', 'mon-password2', 'mon-current'].forEach((id) => type(id, 'longenough1'))],
-                pw: [() => amneziaApp.openPasswordDialog(), () => ['pw-current', 'pw-password', 'pw-password2'].forEach((id) => type(id, 'longenough1'))],
+                mon: [() => amneziaApp.openMonitorDialog(), () => ['mon-password', 'mon-password2', 'mon-current'].forEach((id) => type(id, 'plum-harbor-tuesday'))],
+                pw: [() => amneziaApp.openPasswordDialog(), () => ['pw-current', 'pw-password', 'pw-password2'].forEach((id) => type(id, 'plum-harbor-tuesday'))],
             };
             for (const [key, [open, edit]] of Object.entries(forms)) {
                 await open();
@@ -567,7 +569,7 @@ const scenarios = {
         page.on('pageerror', (e) => errors.push(e.message));
         try {
             await page.setViewport({ width: 1280, height: 1000 });
-            await page.authenticate({ username: USER, password: PASS });
+            await puppeteer.signIn(page, BASE, USER, PASS);
             await page.evaluateOnNewDocument(inPage);
             if (early) await page.evaluateOnNewDocument(early);
             await page.goto(BASE + '/', { waitUntil: 'networkidle2', timeout: 40000 });

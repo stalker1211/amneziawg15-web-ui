@@ -22,4 +22,22 @@ function load() {
     process.exit(2);
 }
 
-module.exports = load();
+const puppeteer = load();
+
+// Signs a page's browser in, for the scripts that are not about signing in: one ticket for the
+// whole run, asked for as the page's form does, so any number of tabs is one of nginx's 10 tries
+// a minute. The demo (tests/demo_server.py) has no gate and needs none.
+let ticket;
+async function signIn(page, base, user, password) {
+    ticket ??= (async () => {
+        if (new URL((await fetch(base)).url).pathname !== '/login') return null;
+        const answer = await fetch(new URL('/login', base), { method: 'POST', redirect: 'manual', body: new URLSearchParams({ user, password }) });
+        const [, name, value] = /^((?:__Host-)?awg_ticket)=([^;]+)/.exec(answer.headers.get('set-cookie') || '') || [];
+        if (!value) throw new Error(`signing in as ${user} was refused: ${answer.status}`);
+        return { name, value, url: base, httpOnly: true, sameSite: 'Lax' };
+    })();
+    const cookie = await ticket;
+    if (cookie) await page.setCookie(cookie);
+}
+
+module.exports = { launch: (options) => puppeteer.launch(options), signIn };

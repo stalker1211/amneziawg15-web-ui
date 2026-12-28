@@ -8,9 +8,11 @@
 1. Build the image (`amneziawg-web-ui:check`, never `:local`).
 2. The image carries the tree: md5 of every tracked file in web-ui/ and scripts/. Easy
    to be fooled here by hand, since day-to-day testing bind-mounts the source.
-3. Boot it without a bind mount, with the default admin/changeme sign-in: / gives
-   200 with the password, 401 without and 401 with a wrong one; every script loads; a
-   form POST gets 415; .htpasswd is root:nginx 640. Then the monitor sign-in (2.11):
+3. Boot it without a bind mount, on the default admin/changeme: the API answers 403, and
+   signing in leads to choosing another password (2.14.9). With that one / gives 200, without
+   it or with a wrong one the way to /login; every script loads; a form POST gets 415;
+   .htpasswd is root:nginx 640. Then sign-ins over boots: NGINX_PASSWORD unchanged keeps them,
+   a new one ends them, and the page says so. Then the monitor sign-in (2.11):
    none, and /api/summary refuses with 403; a throwaway container started with
    MONITOR_PASSWORD writes its file onto a volume, and one without the variable keeps
    it: 200 on /api/summary, 401 on everything else, and the main sign-in 401 there.
@@ -36,9 +38,10 @@
    every server's analyzer on, then off. Then a 10 s capture's CPU beside a large
    transfer through a tunnel. Then New keys (2.14) for a connected device: its old
    config passes nothing any more, the new one does.
-8. The smoke tests (smoke_ui, smoke_events, smoke_faults, smoke_signin last: it changes
-   the password) with local Node against the published port (puppeteer: tests/browser.js,
-   a global `npm i -g puppeteer`).
+8. The smoke tests (smoke_ui, smoke_events, smoke_faults) with local Node against the
+   published port (puppeteer: tests/browser.js, a global `npm i -g puppeteer`). Beside them,
+   each on a container of its own: smoke_signin, and tests/gate_check.py, which tries every
+   route with every kind of ticket.
 9. With --scan, `publish_dockerhub.sh --scan`.
 
 No panel here asks ipapi.co or ipinfo.io: their names lead back to the container (NO_GEOIP), so
@@ -64,12 +67,16 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 IMAGE, NAME, CLIENT, PORT = "amneziawg-web-ui:check", "awg-release-check", "awg-release-client", 18099
 MONITOR, MONITOR_PORT = "awg-release-monitor", 18100  # the monitor sign-in's container and volume
+SIGNIN, SIGNIN_PORT = "awg-release-signin", 18101  # sign-ins over boots, then gate_check.py; with a volume
+FRESH, FRESH_PORT = "awg-release-fresh", 18102  # smoke_signin.js, from admin/changeme on
+PASSWORD = "plum-harbor-tuesday"  # chosen in place of the default one
 HOST = "awg.check"  # the panel's alias on its network: what client configs dial
 BASE = f"http://127.0.0.1:{PORT}"
 GEOIP = ("ipapi.co", "ipinfo.io")
@@ -92,18 +99,51 @@ def in_container(*cmd, name=NAME, stdin=None):
     return subprocess.run(["docker", "exec", "-i", name, *cmd], input=stdin, capture_output=True, text=True, check=False)
 
 
-def http(method, path, body=None, password: str | None = "changeme", content_type="application/json", user="admin", base=BASE):
-    """(status, body) through nginx, as a browser signed in as admin would."""
+class Stay(urllib.request.HTTPRedirectHandler):
+    """A redirect is an answer: / leads to /login without a sign-in, and that page is a 200."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(Stay)
+
+
+def http(method, path, body=None, password: str | None = PASSWORD, content_type="application/json", user="admin", base=BASE):
+    """(status, body) through nginx, with the password as a script sends it."""
     req = urllib.request.Request(base + path, method=method, data=None if body is None else body.encode())
     if password is not None:
         req.add_header("Authorization", "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode())
     if body is not None:
         req.add_header("Content-Type", content_type)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with OPENER.open(req, timeout=30) as r:
             return r.status, r.read().decode()
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
+
+
+def form(path, fields, ticket="", base=BASE):
+    """(status, body, the ticket's cookie) of one of the sign-in page's forms, or without `fields`
+    of a page asked for with a ticket."""
+    data = urllib.parse.urlencode(fields).encode() if fields else None
+    try:
+        r = OPENER.open(urllib.request.Request(base + path, data=data, headers={"Cookie": ticket}), timeout=30)
+    except urllib.error.HTTPError as e:
+        r = e
+    with r:
+        return r.status, r.read().decode(), (r.headers.get("Set-Cookie") or "").split(";")[0]
+
+
+def sign_in(password, base=BASE):
+    return form("/login", {"user": "admin", "password": password}, base=base)[2]
+
+
+def choose_password(base=BASE):
+    """From admin/changeme to PASSWORD, as the page asks: what a refused one and a good one answer."""
+    ticket = sign_in("changeme", base)
+    common = "123456789987654321"
+    return [form("/signin/password", {"password": p, "repeat": p}, ticket, base)[0] for p in (common, PASSWORD)]
 
 
 def api(method, path, data=None):
@@ -126,8 +166,8 @@ def wait(ready, seconds=60):
 
 
 def cleanup():
-    subprocess.run(["docker", "rm", "-f", NAME, CLIENT, MONITOR], capture_output=True, check=False)
-    subprocess.run(["docker", "volume", "rm", MONITOR], capture_output=True, check=False)
+    subprocess.run(["docker", "rm", "-f", NAME, CLIENT, MONITOR, SIGNIN, FRESH], capture_output=True, check=False)
+    subprocess.run(["docker", "volume", "rm", MONITOR, SIGNIN], capture_output=True, check=False)
     subprocess.run(["docker", "network", "rm", NAME], capture_output=True, check=False)
 
 
@@ -400,6 +440,37 @@ def new_keys(configs):
     check("New keys: the new config passes pings, at the same address", same and wait(lambda: lost(2) == 0, 20))
 
 
+def sign_ins_over_boots(tun):
+    """A ticket is good while the line of .htpasswd stands, and only a boot writes that line past
+    the panel: NGINX_PASSWORD, README's way back in."""
+    base = f"http://127.0.0.1:{SIGNIN_PORT}"
+
+    def boot(*env):
+        subprocess.run(["docker", "rm", "-f", SIGNIN], capture_output=True, check=False)
+        sh("docker", "run", "-d", "--name", SIGNIN, *tun, "-v", f"{SIGNIN}:/etc/amnezia", *env,
+           "-p", f"127.0.0.1:{SIGNIN_PORT}:80", IMAGE)  # fmt: skip
+        return wait(lambda: http("GET", "/login", password=None, base=base)[0] == 200)
+
+    def panel(ticket):
+        return form("/", None, ticket, base)[0] == 200
+
+    first = ["-e", "NGINX_PASSWORD=the-first-of-two"]
+    boot(*first)
+    ticket = sign_in("the-first-of-two", base)
+    check("a sign-in on the page opens the panel", panel(ticket))
+    sh("docker", "restart", SIGNIN)
+    wait(lambda: http("GET", "/login", password=None, base=base)[0] == 200)
+    kept = panel(ticket)
+    boot(*first)
+    check("a restart keeps it, and a new container, NGINX_PASSWORD set", kept and panel(ticket))
+    boot("-e", f"NGINX_PASSWORD={PASSWORD}")
+    page = form("/login", None, ticket, base)[1]
+    check("a new NGINX_PASSWORD ends it, and the page says why", not panel(ticket) and "password has changed" in page)
+    ticket = sign_in(PASSWORD, base)
+    boot()
+    check("the variable removed, the password stays, and who signed in with it", panel(ticket))
+
+
 def monitor_sign_in(tun):
     """The second credential (2.11), in a container and volume of its own: it needs a boot
     with MONITOR_PASSWORD and one without. A client's config is asked for by a path that
@@ -410,16 +481,19 @@ def monitor_sign_in(tun):
         subprocess.run(["docker", "rm", "-f", MONITOR], capture_output=True, check=False)
         sh("docker", "run", "-d", "--name", MONITOR, *tun, "-v", f"{MONITOR}:/etc/amnezia", *env,
            "-p", f"127.0.0.1:{MONITOR_PORT}:80", IMAGE)  # fmt: skip
-        return wait(lambda: http("GET", "/", base=base)[0] == 200)
+        return wait(lambda: http("GET", "/login", password=None, base=base)[0] == 200)
 
     def codes(path, *who):
         return [http("GET", path, user=user, password=password, base=base)[0] for user, password in who]
 
-    monitor, main_one = ("monitor", "watch-me"), ("admin", "changeme")
+    monitor, main_one = ("monitor", "watch-me"), ("admin", PASSWORD)
     everyone = (monitor, main_one, ("monitor", "wrong"), ("monitor", None))
     check("no monitor sign-in: boots, /api/summary 403 for any, 401 without one",
           boot() and codes("/api/summary", *everyone) == [403, 403, 403, 401])  # fmt: skip
+    choose_password(base)
     up = boot("-e", "MONITOR_PASSWORD=watch-me")
+    warned = subprocess.run(["docker", "logs", MONITOR], capture_output=True, text=True, check=False).stdout
+    check("a short MONITOR_PASSWORD works, with a warning", "MONITOR_PASSWORD goes on working" in warned)
     mode = in_container("stat", "-c", "%U:%G %a", path, name=MONITOR).stdout.strip()
     check(".htpasswd-monitor is root:nginx 640", up and mode == "root:nginx 640", mode)
     for label in ("MONITOR_PASSWORD set", "restarted without the variable"):
@@ -429,7 +503,7 @@ def monitor_sign_in(tun):
         )
         paths = ("/", "/api/servers", "/api/servers/x/clients/y/config", "/api/summary/", "/api/settings")
         got = [codes(p, monitor)[0] for p in paths]
-        check(f"{label}: 401 for monitor on {', '.join(paths)}", set(got) == {401}, got)
+        check(f"{label}: nothing for monitor on {', '.join(paths)}", got == [303, 401, 401, 401, 401], got)
         if label.startswith("MONITOR"):
             check("the container starts again without MONITOR_PASSWORD", boot())
 
@@ -440,8 +514,8 @@ def monitor_sign_in(tun):
     got = [switch({"enabled": False}), *codes("/api/summary", *everyone)]
     gone = in_container("test", "-e", path, name=MONITOR).returncode == 1
     check("switched off in Settings: the file gone, refused at once (403)", got == [200, 403, 403, 403, 401] and gone, got)
-    panel = ("monitor", "set-in-panel")
-    got = [switch({"current_password": "changeme", "password": panel[1]}), *codes("/api/summary", panel, monitor)]
+    panel = ("monitor", "wall-screen-in-the-hall")
+    got = [switch({"current_password": PASSWORD, "password": panel[1]}), *codes("/api/summary", panel, monitor)]
     mode = in_container("stat", "-c", "%U:%G %a", path, name=MONITOR).stdout.strip()
     check("switched on there: 200 with the new password, 401 with the old, root:nginx 640",
           got == [200, 200, 401] and mode == "root:nginx 640", [got, mode])  # fmt: skip
@@ -476,10 +550,15 @@ def main():
     tun = ["--network", NAME, "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun", *NO_GEOIP]
     sh("docker", "run", "-d", "--name", NAME, *tun, "--network-alias", HOST, "-p", f"127.0.0.1:{PORT}:80", IMAGE)
     try:
-        if not check("the page answers", wait(lambda: http("GET", "/")[0] == 200)):
+        if not check("the page answers", wait(lambda: http("GET", "/login", password=None)[0] == 200)):
             sys.exit(f"\nStopped: nothing answers on {BASE} (docker logs {NAME})")
-        check("/ with the password 200, without 401, a wrong one 401",
-              [http("GET", "/", password=p)[0] for p in ("changeme", None, "wrong")] == [200, 401, 401])  # fmt: skip
+        got = [http("GET", path, password="changeme")[0] for path in ("/", "/api/servers")]
+        check("changeme opens nothing: / leads to the sign-in, the API 403", got == [303, 403], got)
+        got = choose_password()
+        check("another is chosen on the page, a common one refused", got == [400, 303], got)
+        got = [http("GET", path, password=p)[0] for path in ("/", "/api/servers") for p in (PASSWORD, None, "wrong")]
+        check("with the password 200; without it or with a wrong one / leads to /login, the API 401",
+              got == [200, 303, 303, 200, 401, 401], got)  # fmt: skip
         found = [in_container("getent", "hosts", host).stdout.split()[:1] for host in GEOIP]
         check(f"{' and '.join(GEOIP)} are not asked: their names lead to the container", found == [["127.0.0.1"]] * 2, found)
         page = http("GET", "/")[1]
@@ -492,6 +571,7 @@ def main():
         mode = in_container("stat", "-c", "%U:%G %a", "/etc/amnezia/.htpasswd").stdout.strip()
         check(".htpasswd is root:nginx 640", mode == "root:nginx 640", mode)
 
+        sign_ins_over_boots(tun)
         monitor_sign_in(tun)
 
         print("4. A server per protocol, with a client", flush=True)
@@ -583,16 +663,32 @@ def main():
         new_keys(configs)
 
         print("8. Smoke tests (local Node, on the published port)", flush=True)
-        node = shutil.which("node")
-        # signin last: it changes the password
-        for script in ("smoke_ui.js", "smoke_events.js", "smoke_faults.js", "smoke_signin.js"):
+        node, uv = shutil.which("node"), shutil.which("uv")
+        beside = {}
+        if node:
+            sh("docker", "run", "-d", "--name", FRESH, *tun, "-p", f"127.0.0.1:{FRESH_PORT}:80", IMAGE)
+            wait(lambda: http("GET", "/login", password=None, base=f"http://127.0.0.1:{FRESH_PORT}")[0] == 200)
+            beside["smoke_signin.js"] = [node, "tests/smoke_signin.js", f"http://127.0.0.1:{FRESH_PORT}"]
+        if check("uv, for gate_check.py", uv):
+            env = ["--no-project", "--python", "3.14", "--with-requirements", "web-ui/requirements.txt"]
+            beside["gate_check.py"] = [str(uv), "run", *env, "python", "tests/gate_check.py",
+                                       f"http://127.0.0.1:{SIGNIN_PORT}", SIGNIN, "admin", PASSWORD]  # fmt: skip
+        started = {
+            name: subprocess.Popen(argv, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for name, argv in beside.items()
+        }
+        for script in ("smoke_ui.js", "smoke_events.js", "smoke_faults.js"):
             if not node:
                 check(script, False, "no node on PATH: install Node and `npm i -g puppeteer`")
                 continue
-            run = subprocess.run([node, str(REPO / "tests" / script), BASE, "admin", "changeme"],
+            run = subprocess.run([node, str(REPO / "tests" / script), BASE, "admin", PASSWORD],
                                  capture_output=True, text=True, check=False)  # fmt: skip
             failed = [line.strip() for line in run.stdout.splitlines() if line.strip().startswith("FAIL")]
             check(script, run.returncode == 0, failed or (run.stdout + run.stderr)[-300:])
+        for name, process in started.items():
+            output = process.communicate()[0]
+            failed = [line.strip() for line in output.splitlines() if line.strip().startswith("FAIL")]
+            check(name, process.returncode == 0, failed or output[-300:])
     finally:
         if not args.keep:
             cleanup()

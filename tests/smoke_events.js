@@ -44,7 +44,7 @@ async function waitFor(page, fn, timeoutMs = 15000, everyMs = 200) {
 async function openPanel(browser) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 900 });
-    if (USER) await page.authenticate({ username: USER, password: PASS });
+    await puppeteer.signIn(page, BASE, USER, PASS);
     await page.goto(BASE + '/', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForFunction(() => typeof amneziaApp !== 'undefined', { timeout: 30000 });
     return page;

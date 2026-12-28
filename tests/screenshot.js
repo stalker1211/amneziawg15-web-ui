@@ -9,10 +9,9 @@
 // Writes screenshot.png (dark) and screenshot-light.png in the current directory (an
 // optional second argument names another): 1280 px wide at 2x, the full page. Each
 // theme in its own browser context, so the page follows the emulated OS preference
-// as a first visit does. Before capturing it changes the demo's password (the
-// default-password banner goes), and waits for live traffic in the header's tile (the
-// demo's loop ticks every 7 s; a rate needs two readings). It checks the theme and
-// the banner after, and exits non-zero without writing a file when anything is off.
+// as a first visit does. Before capturing it waits for live traffic in the header's tile
+// (the demo's loop ticks every 7 s; a rate needs two readings). It checks the theme after,
+// and exits non-zero without writing a file when anything is off.
 const path = require('path');
 const puppeteer = require('./browser');
 
@@ -32,13 +31,6 @@ const TRAFFIC_TIMEOUT_MS = 60000;
             await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
             await page.goto(BASE, { waitUntil: 'networkidle2' });
 
-            // The demo has no sign-in; a second run finds the password already changed.
-            await page.evaluate(() => fetch('/api/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ access: { current_password: 'changeme', password: 'demo-screenshot' } }),
-            }));
-            await page.goto(BASE, { waitUntil: 'networkidle2' });
             await page.waitForFunction(
                 () => parseFloat(document.getElementById('stripTrafficNow')?.textContent) > 0,
                 { timeout: TRAFFIC_TIMEOUT_MS, polling: 500 },
@@ -47,10 +39,9 @@ const TRAFFIC_TIMEOUT_MS = 60000;
 
             const state = await page.evaluate(() => ({
                 dark: document.body.classList.contains('dark'),
-                banner: !document.getElementById('passwordBanner')?.hidden,
                 traffic: document.getElementById('stripTrafficNow')?.textContent,
             }));
-            const ok = state.dark === (theme === 'dark') && !state.banner;
+            const ok = state.dark === (theme === 'dark');
             console.log(`  ${ok ? 'OK  ' : 'FAIL'}  ${file}: ${JSON.stringify(state)}`);
             if (ok) {
                 await page.screenshot({ path: path.join(OUT, file), fullPage: true });

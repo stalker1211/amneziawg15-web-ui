@@ -31,7 +31,7 @@ function check(label, condition, detail) {
     const browser = await puppeteer.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 1000 });
-    await page.authenticate({ username: USER, password: PASS });
+    await puppeteer.signIn(page, BASE, USER, PASS);
 
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -1181,7 +1181,7 @@ function check(label, condition, detail) {
         // last line show their tip on the first tap, which says what the second does; any other
         // control acts at once, and so do a mouse and a keyboard.
         const pad = await browser.newPage();
-        await pad.authenticate({ username: USER, password: PASS });
+        await puppeteer.signIn(pad, BASE, USER, PASS);
         pad.on('pageerror', (e) => pageErrors.push(e.message));
         await pad.setViewport({ width: 820, height: 1180, hasTouch: true });
         await pad.goto(BASE + '/', { waitUntil: 'load', timeout: 60000 });
@@ -1986,11 +1986,11 @@ function check(label, condition, detail) {
                 && off('pw-password') === (a.password_source === 'env') && document.getElementById('pwSave').disabled;
             window.Ui.closeDialog();
         }
-        return { disabled, pinned, proxies, noSave, drawer, dialog, banner: !document.getElementById('passwordBanner').hidden, isDefault: a.password_is_default };
+        return { disabled, pinned, proxies, noSave, drawer, dialog };
     });
-    check('⚙ has no Save, exactly the env-pinned settings are read-only, the sign-in opens the password dialog, and the banner follows the credential',
+    check('⚙ has no Save, exactly the env-pinned settings are read-only, and the sign-in opens the password dialog',
         JSON.stringify(settingsPinned.disabled) === JSON.stringify(settingsPinned.pinned) && settingsPinned.proxies && settingsPinned.noSave
-            && settingsPinned.drawer && settingsPinned.dialog && settingsPinned.banner === settingsPinned.isDefault, settingsPinned);
+            && settingsPinned.drawer && settingsPinned.dialog, settingsPinned);
     // The password dialog checks as typed: the repeat here, the length on the server.
     const passwordChecks = await page.evaluate(async () => {
         const data = await amneziaApp.getJson('/api/settings');
@@ -2011,7 +2011,7 @@ function check(label, condition, detail) {
         const differ = document.getElementById('pwChecks').textContent;
         const saveOff = document.getElementById('pwSave').disabled;
         window.Ui.closeDialog();
-        return /at least 8/.test(tooShort) && /differ/.test(differ) && saveOff ? 'checked' : JSON.stringify({ tooShort, differ, saveOff });
+        return /at least 15/.test(tooShort) && /differ/.test(differ) && saveOff ? 'checked' : JSON.stringify({ tooShort, differ, saveOff });
     });
     check('the password dialog checks the length (server) and the repeat as typed, and holds Save', ['checked', 'pinned'].includes(passwordChecks), passwordChecks);
     // A list and a switch save themselves: the key alone is sent, the drawer stays, the control
@@ -2228,11 +2228,11 @@ function check(label, condition, detail) {
             await wait(700);
         };
         await type('mon-password', 'short');
-        const tooShort = /at least 8/.test(text());
-        await type('mon-password', 'long-enough');
-        await type('mon-password2', 'long-enouhg');
+        const tooShort = /at least 15/.test(text());
+        await type('mon-password', 'plum-harbor-tuesday');
+        await type('mon-password2', 'plum-harbor-tuesdya');
         const differ = /differ/.test(text());
-        await type('mon-password2', 'long-enough');
+        await type('mon-password2', 'plum-harbor-tuesday');
         const needsOwn = held();
         await type('mon-current', 'whatever');
         const armed = !held();
@@ -2539,7 +2539,7 @@ function check(label, condition, detail) {
         await amneziaApp.openPasswordDialog();
         await new Promise((r) => setTimeout(r, 600));
         const password = document.getElementById('pw-password');
-        password.value = 'n3w-secret-1';
+        password.value = 'plum-harbor-tuesday';
         password.dispatchEvent(new Event('input', { bubbles: true }));
         await new Promise((r) => setTimeout(r, 900));
         const text = document.getElementById('pwChecks').textContent;
@@ -2760,7 +2760,7 @@ function check(label, condition, detail) {
         const seen = {};
         for (const [width, height] of [[390, 844], [820, 1180]]) {
             const pad = await browser.newPage();
-            await pad.authenticate({ username: USER, password: PASS });
+            await puppeteer.signIn(pad, BASE, USER, PASS);
             pad.on('pageerror', (e) => pageErrors.push(e.message));
             await pad.setViewport({ width, height, hasTouch: true, isMobile: true });
             await pad.goto(BASE, { waitUntil: 'domcontentloaded' });
