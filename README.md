@@ -568,6 +568,11 @@ address while **Block private LAN ranges** is on.
 
 People sign in on a page; scripts send the password with each request. There is one user and no accounts.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshot-login-light.png">
+  <img src="screenshot-login.png" alt="The sign-in page" width="50%"/>
+</picture>
+
 > [!IMPORTANT]
 > Over plain `http://` the password and the sign-in's cookie can be read on the way, and the page says so. Use
 > it on a network you trust, and put a reverse proxy with HTTPS in front for any other.

@@ -15,7 +15,7 @@ run_tests.sh
 
 # Docs and assets
 *.md
-screenshot.png
+screenshot*.png
 
 # Local helper scripts
 run.sh
