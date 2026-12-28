@@ -384,7 +384,7 @@ class StartScriptTests(unittest.TestCase):
         before(tmp)
         source = (Path(WEB_UI_DIR).parent / "scripts" / "start.sh").read_text(encoding="utf-8")
         writer = source[source.index("write_htpasswd() {") : source.index("\n}\n", source.index("write_htpasswd() {")) + 3]
-        script = f"chown() {{ :; }}\n{writer}\nwrite_htpasswd '{file}' admin '$6$new' && echo written"
+        script = f"for_nginx() {{ :; }}\n{writer}\nwrite_htpasswd '{file}' admin '$6$new' && echo written"
         ran = subprocess.run(["sh", "-c", script], check=False, capture_output=True, text=True)
         return ran, file.read_text(encoding="utf-8")
 
@@ -397,6 +397,38 @@ class StartScriptTests(unittest.TestCase):
         ran, stored = self._write(lambda tmp: (tmp / ".htpasswd.tmp").mkdir())
         self.assertEqual((ran.stdout, stored), ("", "admin:$6$old\n"))
         self.assertIn("could not write", ran.stderr)
+
+    def _boot(self, volume, **environ):
+        """The credentials' part of a boot, on a volume kept from one boot to the next."""
+        source = (Path(WEB_UI_DIR).parent / "scripts" / "start.sh").read_text(encoding="utf-8")
+        part = source[source.index("HTPASSWD=/etc/amnezia") : source.index("# nginx's part of the panel settings")]
+        script = "chown() { :; }\n" + part.replace("/etc/amnezia", str(volume))
+        environ = {"PATH": os.environ["PATH"], **environ}
+        ran = subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True, env=environ)
+        return (volume / ".htpasswd").read_text(encoding="utf-8"), ran
+
+    def test_the_line_stays_while_the_password_and_the_user_do(self):
+        # Each ticket holds its fingerprint: a new salt at every boot signed everyone out.
+        volume = Path(tempfile.mkdtemp(prefix="awg-boot-"))
+        first, _ = self._boot(volume, NGINX_PASSWORD="p$ss: wörd")
+        self.assertRegex(first, r"^admin:\$6\$[^$]+\$\S+\n$")
+        again, ran = self._boot(volume, NGINX_PASSWORD="p$ss: wörd")
+        self.assertEqual(again, first)
+        self.assertIn("unchanged", ran.stdout)
+        self.assertEqual(self._boot(volume)[0], first)  # the variable removed: the stored one
+        self.assertEqual(os.stat(volume / ".htpasswd").st_mode & 0o777, 0o640)
+        renamed, _ = self._boot(volume, NGINX_PASSWORD="p$ss: wörd", NGINX_USER="d$itry")
+        self.assertTrue(renamed.startswith("d$itry:$6$"))
+        self.assertEqual(self._boot(volume, NGINX_PASSWORD="p$ss: wörd")[0], renamed)
+        changed, _ = self._boot(volume, NGINX_PASSWORD="another one")
+        self.assertNotEqual(changed, renamed)
+        self.assertNotIn("another one", changed)
+
+    def test_the_monitor_with_the_main_password_is_warned_of(self):
+        volume = Path(tempfile.mkdtemp(prefix="awg-boot-"))
+        for monitor, warned in (("the same one", True), ("its own", False)):
+            _, ran = self._boot(volume, NGINX_PASSWORD="the same one", MONITOR_PASSWORD=monitor)
+            self.assertEqual("MONITOR_PASSWORD is the panel's own password" in ran.stderr, warned)
 
 
 class LiveConfigTests(_Base):

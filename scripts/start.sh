@@ -31,25 +31,39 @@ write_htpasswd() {
         return 1
     fi
     # nginx's workers run as `nginx`: a root-only file is a 500 on every request.
-    chown root:nginx "$1.tmp"
-    chmod 640 "$1.tmp"
+    for_nginx "$1.tmp"
     mv "$1.tmp" "$1"
+}
+for_nginx() {
+    chown root:nginx "$1"
+    chmod 640 "$1"
+}
+# password_is <password> <file>: whether it is the one stored there, by hashing it with that salt.
+password_is() {
+    salt=$(cut -d: -f2- "$2" 2>/dev/null | cut -d'$' -f3)
+    [ -n "$salt" ] && [ "$(printf '%s' "$1" | openssl passwd -6 -salt "$salt" -stdin)" = "$(cut -d: -f2- "$2")" ]
 }
 
 stored_user=$(cut -d: -f1 "$HTPASSWD" 2>/dev/null)
 if [ -n "${NGINX_PASSWORD:-}" ]; then
     user="${NGINX_USER:-${stored_user:-admin}}"
-    if ! hash=$(hash_password "$NGINX_PASSWORD"); then
-        echo "FATAL: failed to generate the nginx Basic Auth password hash" >&2
-        exit 1
+    if [ "$user" = "$stored_user" ] && password_is "$NGINX_PASSWORD" "$HTPASSWD"; then
+        # The line stays as it is: a new salt would end every sign-in on the page
+        # (core/tickets.py), and so at each restart.
+        for_nginx "$HTPASSWD"
+        echo "Basic Auth: user '$user', password from NGINX_PASSWORD, unchanged"
+    else
+        if ! hash=$(hash_password "$NGINX_PASSWORD"); then
+            echo "FATAL: failed to generate the nginx Basic Auth password hash" >&2
+            exit 1
+        fi
+        write_htpasswd "$HTPASSWD" "$user" "$hash" && echo "Basic Auth: user '$user', password from NGINX_PASSWORD"
     fi
-    write_htpasswd "$HTPASSWD" "$user" "$hash" && echo "Basic Auth: user '$user', password from NGINX_PASSWORD"
 elif [ -s "$HTPASSWD" ]; then
     if [ -n "${NGINX_USER:-}" ] && [ "$NGINX_USER" != "$stored_user" ]; then
         write_htpasswd "$HTPASSWD" "$NGINX_USER" "$(cut -d: -f2- "$HTPASSWD")"
     fi
-    chown root:nginx "$HTPASSWD"
-    chmod 640 "$HTPASSWD"
+    for_nginx "$HTPASSWD"
     echo "Basic Auth: user '$(cut -d: -f1 "$HTPASSWD")', the stored password"
 else
     user="${NGINX_USER:-admin}"
@@ -70,13 +84,11 @@ if [ -n "${MONITOR_PASSWORD:-}" ]; then
     fi
     write_htpasswd "$MONITOR_HTPASSWD" monitor "$hash" && echo "Monitor sign-in: on, password from MONITOR_PASSWORD"
     # Settings refuses this (core/settings.py Access); a boot only says so.
-    salt=$(cut -d'$' -f3 "$HTPASSWD")
-    if [ "$(printf '%s' "$MONITOR_PASSWORD" | openssl passwd -6 -salt "$salt" -stdin)" = "$(cut -d: -f2- "$HTPASSWD")" ]; then
+    if password_is "$MONITOR_PASSWORD" "$HTPASSWD"; then
         echo "WARNING: MONITOR_PASSWORD is the panel's own password: a dashboard that has it can sign in to everything" >&2
     fi
 elif [ -s "$MONITOR_HTPASSWD" ]; then
-    chown root:nginx "$MONITOR_HTPASSWD"
-    chmod 640 "$MONITOR_HTPASSWD"
+    for_nginx "$MONITOR_HTPASSWD"
     echo "Monitor sign-in: on, the stored password"
 fi
 
