@@ -116,7 +116,10 @@ class NginxAuthConfigTests(unittest.TestCase):
         # By the visitor's address, and an empty key is not counted: a map that lost its address
         # switches the limit off without a word.
         text = _nginx_text()
-        address = "$binary_remote_addr;"
+        address = "$awg_client;"
+        client = text[text.index("map $binary_remote_addr $awg_client {") :].split("\n}", 1)[0]
+        self.assertIn("default $binary_remote_addr;", client)
+        self.assertIn('"~(?s)^(?<awg_net>.{8}).{8}$" $awg_net;', client)  # an IPv6 visitor has a whole /64
         for source, key, counted in (
             ("$http_authorization", "$awg_guess", ["default", address, '""', '"";']),
             ("$request_method", "$awg_login_try", ["default", '"";', "POST", address]),

@@ -256,6 +256,13 @@ class AccessTests(unittest.TestCase):
         os.unlink(self.access.path)
         self.assertIsNone(self.access.fingerprint())
 
+    def test_a_name_in_another_encoding_is_no_crash(self):
+        with open(self.access.path, "wb") as f:
+            f.write(b"jos\xe9:" + Access.hash_password("plum-harbor").encode() + b"\n")
+        self.assertFalse(self.access.is_default())
+        self.assertTrue(self.access.fingerprint())
+        self.assertTrue(self.access.verify("plum-harbor"))
+
     def test_a_hash_of_another_kind_matches_nothing(self):
         # openssl refuses `rounds=` for a salt, and the panel did not start.
         for other in ("$6$rounds=10000$abcdefgh$" + "x" * 86, "$5$abcdefgh$" + "x" * 43, "$apr1$abc$def", "plain"):

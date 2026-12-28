@@ -328,7 +328,8 @@ class Access:
 
     def _entry(self, path=None):
         try:
-            with open(path or self.path, encoding="utf-8") as f:
+            # A name typed there by hand may be in another encoding: no reason for the panel not to start.
+            with open(path or self.path, encoding="utf-8", errors="replace") as f:
                 user, _, password_hash = f.readline().strip().partition(":")
                 return user, password_hash
         except OSError:
