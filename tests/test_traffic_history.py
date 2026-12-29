@@ -1,11 +1,11 @@
 """Tests for the traffic history (services/history.py) and the manager's recording of it.
 
 The history turns the 7 s loop's counter readings into per-client deltas: the last
-hour per tick and 24 h per minute, in memory. These pin the arithmetic (deltas,
-resets, the first reading, gaps), the bounds of both rings and the three ranges the
+hour per tick, 24 h per minute and 7 days per hour, in memory. These pin the arithmetic
+(deltas, resets, the first reading, gaps), the bounds of the rings and the ranges the
 page asks for; the manager's side is the state of each client and what a stopped
-server, a suspended client or a failed read records. The last classes: what a clean stop
-saves in web_state.json, and what the next start makes of it.
+server, a suspended client or a failed read records. The last classes: what is saved in
+web_state.json, at a clean stop and once an hour, and what the next start makes of it.
 """
 
 import errno
@@ -123,6 +123,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(times, sorted(set(times)))
         minutes = [minute[0] for minute in self.history._servers["s"].minutes]
         self.assertEqual(minutes, sorted(set(minutes)))
+        hours = [hour[0] for hour in self.history._servers["s"].hours]
+        self.assertEqual(hours, sorted(set(hours)))
         rates = [rate for rate in self.history.series("s", "24h", ["a"])["clients"]["a"]["received_bps"] if rate]
         self.assertLessEqual(max(rates), 8 * MB)
 
@@ -158,7 +160,31 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(series["clients"]["a"]["state"][-3:], " oo")
         self.assertIsNone(series["clients"]["a"]["received_bps"][0])
 
-    def test_both_rings_are_bounded(self):
+    def test_hour_sums_at_their_boundaries(self):
+        hour = T0 // 3600 * 3600 + 3600
+        self.tick(hour - 14, a=("o", 0, 0))
+        self.tick(hour - 7, a=("-", 7 * MB, 0))
+        self.tick(hour, a=("-", 7 * MB, 0))
+        self.tick(hour + 7, a=("s", None, None))
+        hours = list(self.history._servers["s"].hours)
+        self.assertEqual([h[0] for h in hours], [hour - 3600, hour])
+        self.assertEqual(hours[0][2]["a"], [7 * MB, 0, "o"])  # online at any time in it
+        self.assertEqual(hours[1][2]["a"], [0, 0, "s"])  # else the state of its last tick
+
+        series = self.history.series("s", "7d", ["a"])
+        self.assertEqual((len(series["t"]), series["t"][-2:]), (168, [hour - 3600, hour]))
+        self.assertEqual(series["clients"]["a"]["received_bps"][-3:], [None, 4 * MB, 0])
+        self.assertEqual(series["clients"]["a"]["state"][-3:], " os")
+        self.assertEqual(series["totals"]["a"]["received_bytes"], 7 * MB)
+
+    def test_the_hours_are_bounded(self):
+        for k in range(8 * 24):
+            self.tick(T0 + 3600 * k, a=("o", 0, 0))
+        hours = self.history._servers["s"].hours
+        self.assertEqual((len(hours), hours[-1][0]), (168, self.clock.now // 3600 * 3600))
+        self.assertEqual(self.history.series("s", "7d", ["a"])["clients"]["a"]["state"], "o" * 168)
+
+    def test_the_ticks_and_minutes_are_bounded(self):
         at = T0
         for _ in range(25 * 3600 // 7):
             at += 7
@@ -169,7 +195,7 @@ class HistoryTests(unittest.TestCase):
         self.assertGreater(server.ticks[0][0], at - 3600)
         self.assertEqual(len(server.minutes), 1440)
 
-    def test_the_three_ranges(self):
+    def test_the_ranges_of_a_day(self):
         for k in range(0, 2 * 3600, 7):
             self.tick(T0 + k, a=("o", k * MB, 0))
         now = self.clock.now
@@ -323,8 +349,9 @@ class KeptHistoryTests(unittest.TestCase):
         self.assertFalse(history._servers["s"].ticks)
         kept = history._servers["s"].minutes
         self.assertGreater(kept[0][0], self.clock.now - 86_400 - 60)
-        self.assertEqual(history.since, kept[0][0])
-        self.clock.now += 86_400
+        hours = history._servers["s"].hours
+        self.assertEqual((history.since, hours[0][0]), (T0 // 3600 * 3600,) * 2)  # those the hours still hold
+        self.clock.now += 7 * 86_400
         self.assertEqual((self.restarted().since, self.restarted()._servers), (None, {}))
         self.clock.now = T0 + 2400  # the clock was set back
         history = self.restarted()
@@ -338,7 +365,18 @@ class KeptHistoryTests(unittest.TestCase):
     def test_since_is_how_far_back_it_reaches(self):
         self.history.record(T0, {"s": {"a": ("o", 0, 0)}})
         self.clock.now = T0 + 3 * 86_400
+        self.assertEqual(self.history.series("s", "24h", ["a"])["since"], T0)
+        self.clock.now = T0 + 9 * 86_400
         self.assertEqual(self.history.series("s", "24h", ["a"])["since"], T0 + 2 * 86_400)
+
+    def test_a_file_from_before_the_hours_starts_them_from_its_minutes(self):
+        self.record(self.history, T0, 900)
+        kept = json.loads(json.dumps(self.history.dump()))
+        del kept["s"]["hours"], kept["down"]["hours"]
+        history = TrafficHistory(clock=self.clock)
+        history.load(kept)
+        self.assertEqual(self.series(history), self.series(self.history))
+        self.assertEqual(history.since, T0)
 
     def test_a_deleted_server_is_forgotten(self):
         self.record(self.history, T0, 3)
@@ -352,7 +390,7 @@ class KeptHistoryTests(unittest.TestCase):
         TrafficHistory(clock=self.clock).load({"s": good})
         for broken in (None, [], "x", {"s": None}, {"s": {}}, {"s": {**good, "ticks": [[T0, 7]]}}, {"s": {**good, "ticks": 5}},
                        {"s": {**good, "ticks": [["x", 7, {}]]}}, {"s": {**good, "ticks": [[T0, float("nan"), {}]]}}, {"s": {**good, "ticks": [[T0, 0, {}]]}}, {"s": {**good, "minutes": [[T0, 7, {"a": [1, "o"]}]]}},
-                       {"s": {**good, "minutes": [[T0, 7, []]]}}, {"s": {**good, "ticks": [[T0, 7, {"a": [1, 2, 3]}]]}},
+                       {"s": {**good, "minutes": [[T0, 7, []]]}}, {"s": {**good, "hours": None}}, {"s": {**good, "hours": [[T0, 7, {"a": [1, "o"]}]]}}, {"s": {**good, "ticks": [[T0, 7, {"a": [1, 2, 3]}]]}},
                        {"s": {**good, "ticks": [[T0, 7, {"a": [float("nan"), 2, "o"]}]]}}):  # fmt: skip
             with self.subTest(broken=broken):
                 history = TrafficHistory(clock=self.clock)
@@ -361,7 +399,7 @@ class KeptHistoryTests(unittest.TestCase):
 
 
 class StateFileTests(unittest.TestCase):
-    """web_state.json: written at a clean stop alone, read at the start."""
+    """web_state.json: written once an hour and at a clean stop, read at the start."""
 
     def setUp(self):
         self.manager = self.start()
@@ -387,8 +425,9 @@ class StateFileTests(unittest.TestCase):
         manager.stop_recording()
         return Path(manager.state_file)
 
-    def test_it_is_written_at_the_stop_alone_and_for_its_owner_alone(self):
+    def test_it_is_written_at_the_stop_and_for_its_owner_alone(self):
         self.tick(self.manager, time.time())
+        self.manager.save_state_hourly()  # started less than an hour ago
         self.assertFalse(os.path.exists(self.manager.state_file))
         path = self.stop(self.manager)
         self.assertEqual(path, Path(self.manager.config_dir, "web_state.json"))
@@ -399,6 +438,48 @@ class StateFileTests(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         for key in ("server_private_key", "client_private_key", "preshared_key", "client_public_key"):
             self.assertNotIn({**self.server, **self.client}[key], text)
+
+    def after(self, manager, seconds):
+        """The monitor's save, `seconds` after the last one or the start."""
+        with mock.patch("services.amnezia_manager.time.monotonic", return_value=manager._state_saved + seconds):
+            manager.save_state_hourly()
+
+    def test_a_crash_loses_no_more_than_an_hour(self):
+        now = time.time()
+        for k in range(5):
+            self.tick(self.manager, now - 60 + 7 * k, rx=k * 7 * MB)
+        path = Path(self.manager.state_file)
+        self.after(self.manager, 3599)
+        self.assertFalse(path.exists())
+        self.after(self.manager, 3600)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertFalse(self.manager._recording.locked())
+        # No clean stop: the next start has it from the hourly save.
+        series = self.start(self.manager).history.series(self.server["id"], "7d", [self.client["id"]])
+        self.assertEqual(series["totals"][self.client["id"]]["received_bytes"], 28 * MB)
+        before = path.stat().st_ino
+        self.after(self.manager, 3599)  # counted from the last save
+        self.assertEqual(path.stat().st_ino, before)
+        self.after(self.manager, 3600)
+        self.assertNotEqual(path.stat().st_ino, before)
+
+    def test_an_hourly_save_that_fails_waits_an_hour_and_keeps_the_monitor_going(self):
+        self.tick(self.manager, time.time())
+        with (mock.patch("services.amnezia_manager.replace_file", side_effect=OSError(errno.ENOSPC, "full")) as write,
+              self.assertLogs("services.amnezia_manager", "ERROR") as logs):  # fmt: skip
+            self.after(self.manager, 3600)
+            self.after(self.manager, 7)
+        self.assertEqual((write.call_count, len(logs.records)), (1, 1))
+        self.assertFalse(self.manager._recording.locked())
+        self.after(self.manager, 3600)
+        self.assertTrue(os.path.exists(self.manager.state_file))
+
+    def test_no_hourly_save_after_the_stops(self):
+        self.tick(self.manager, time.time())
+        path = self.stop(self.manager)
+        path.unlink()
+        self.after(self.manager, 3600)
+        self.assertFalse(path.exists())
 
     def test_the_graph_goes_on(self):
         now = time.time()

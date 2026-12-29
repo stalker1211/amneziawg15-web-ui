@@ -5,7 +5,7 @@ Everything is the production code (routes, guards, the event stream, the traffic
 and its `awg show all dump` parser) except the system edges of the manager: keys, awg-quick, ip,
 iptables, GeoIP and the egress probe are answered here. Addresses come from the
 documentation ranges and keys are random, so nothing real can leak into a screenshot.
-The traffic history starts with an invented day (seed_history), recorded through the
+The traffic history starts with an invented week (seed_history), recorded through the
 history's own path, so the Traffic dialog has 24 hours to show at once. Two clients carry
 a diagnosis (2.8), one of each verdict, as the probe would report them (DEMO_DIAGNOSES).
 
@@ -573,22 +573,27 @@ DAYS = {
 
 
 def seed_history(manager, hours=24):
-    """The invented day, through TrafficHistory.record as the loop would have recorded it
+    """The invented day and six before it, through TrafficHistory.record as the loop would have recorded it
     every 7 s: counters that grow by each device's rates, a suspended client with no peer,
     a stopped server with no tick. Into a fresh history, swapped in at the end, because the
     live loop has already recorded a tick at the present. The live counters then carry on
     from where the day left them, so the next tick is no reset."""
     history = TrafficHistory()
     end = time.time()
-    step = TrafficHistory.TICK_SECONDS
     rngs = {name: random.Random(name) for name in DAYS}
     counters = {}  # client id -> [rx, tx]: the device's upload, its download
     for server in manager.config["servers"]:
         for client in server["clients"]:
             peer = manager.peers.get(client["client_public_key"]) or {}
             counters[client["id"]] = [int(peer.get("rx", 0)), int(peer.get("tx", 0))]  # as the dump prints them
-    at = end - hours * 3600
+    day_start = end - hours * 3600
+    # Six days before it for the 7 d graph, a tick a minute, each day busier or quieter; with
+    # dice of their own, or the last day would change.
+    at, before = end - 7 * 86400, {name: random.Random(f"{name} before") for name in DAYS}
     while at < end:
+        early = at < day_start
+        step = 60 if early else TrafficHistory.TICK_SECONDS
+        dice, busy = (before, (0.6, 1.3, 0.4, 0.9, 1.6, 1.0, 0.8)[time.localtime(at).tm_wday]) if early else (rngs, 1)
         h = _hour(at)
         samples = {}
         for server in manager.config["servers"]:
@@ -598,13 +603,13 @@ def seed_history(manager, hours=24):
             samples[server["id"]] = clients = {}
             for client in server["clients"]:
                 day = DAYS.get(client["name"])
-                state, down, up = day(h, rngs[client["name"]], step / 60, end - at) if day else OFFLINE
+                state, down, up = day(h, dice[client["name"]], step / 60, end - at) if day else OFFLINE
                 counter = counters[client["id"]]
                 if state == "s":
                     clients[client["id"]] = ("s", None, None)
                     continue
-                counter[0] += int(up * 1e6 / 8 * step)
-                counter[1] += int(down * 1e6 / 8 * step)
+                counter[0] += int(up * busy * 1e6 / 8 * step)
+                counter[1] += int(down * busy * 1e6 / 8 * step)
                 clients[client["id"]] = (state, *counter)
         history.record(at, samples)
         at += step

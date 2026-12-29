@@ -143,6 +143,8 @@ class AmneziaManager:
     # How long a clean stop waits for the monitor's tick under way: a GeoIP lookup is 2 s.
     # supervisord and Docker kill after 10.
     STOP_WAIT_SECONDS = 4
+    # How often the monitor saves the traffic history, for what no clean stop follows.
+    SAVE_STATE_SECONDS = 3600
 
     # awg-quick runs amneziawg-go through this wrapper when the daemon logs, so its
     # output lands in AWG_LOG_FILE (scripts/amneziawg-go-logged.sh).
@@ -269,12 +271,14 @@ class AmneziaManager:
             self._take_public_ip(detected)
 
         # The last `awg show all dump`, parsed (read_telemetry), and what the loop has recorded
-        # from it (services/history.py, services/last_seen.py). The monitor writes no file:
-        # a clean stop does (stop_recording), and holds `_recording` against its tick.
+        # from it (services/history.py, services/last_seen.py). The monitor saves both
+        # once an hour (save_state_hourly), a clean stop too (stop_recording); `_recording`
+        # is held by whoever records or saves.
         self._telemetry = {"at": 0.0, "interfaces": {}, "read": False}
         self.state_file = os.path.join(config_dir, "web_state.json")
         self._recording = threading.Lock()
         self._stopping = False
+        self._state_saved = time.monotonic()
         self._load_state()
 
         # Bring back the servers that were running (see auto_start_servers).
@@ -1065,9 +1069,8 @@ class AmneziaManager:
         self._save_or_undo(undo, conf_of)
 
     def _load_state(self):
-        """The traffic history and each client's last seen, as the last clean stop left them
-        (_save_state), then what Activity has of the clients since: after a crash that stop is
-        an older one. Nothing in the file may keep the panel from starting."""
+        """The traffic history and each client's last seen, as last saved (_save_state),
+        then what Activity has of the clients since: after a crash that is up to an hour. Nothing in the file may keep the panel from starting."""
         self.history, self.last_seen, saved_at = TrafficHistory(), LastSeen(), 0
         try:
             with open(self.state_file, encoding="utf-8") as f:
@@ -1092,6 +1095,20 @@ class AmneziaManager:
         last_seen = {cid: seen for cid, seen in self.last_seen.dump().items() if cid in clients}
         state = {"v": 1, "at": time.time(), "history": self.history.dump(), "last_seen": last_seen}
         replace_file(self.state_file, json.dumps(state, separators=(",", ":")))
+
+    def save_state_hourly(self):
+        """_save_state once an hour, so that a crash or a power cut takes no more than that.
+        One that fails (a full volume) is logged and tried again an hour later."""
+        if time.monotonic() - self._state_saved < self.SAVE_STATE_SECONDS:
+            return
+        self._state_saved = time.monotonic()
+        with self._recording:
+            if self._stopping:
+                return  # the stop saves it
+            try:
+                self._save_state()
+            except OSError as e:
+                logger.error("Could not save the traffic history: %s", e)
 
     def stop_recording(self):
         """A clean stop of the panel (core/runtime.py): the monitor records nothing more, the
@@ -2459,8 +2476,8 @@ PersistentKeepalive = 25
 
     def start_traffic_monitoring(self):
         """Read telemetry every 7 s and record it (record_tick), until the panel stops; then
-        the probe's tick (services/probe.py), the shared-config counter, the failed sign-ins and
-        the IP checks that are due."""
+        the probe's tick (services/probe.py), the shared-config counter, the failed sign-ins,
+        the IP checks that are due and the hourly save."""
 
         def monitor_traffic():
             while True:
@@ -2472,6 +2489,7 @@ PersistentKeepalive = 25
                     self.count_shared_configs()
                     self.record_auth_failures()
                     self.check_ips_later()
+                    self.save_state_hourly()
                     self.sleep(7)
                 except Exception as e:
                     logger.error("Error in traffic monitoring: %s", e)

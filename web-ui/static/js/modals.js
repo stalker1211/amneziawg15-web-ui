@@ -293,9 +293,12 @@ class ModalUi {
         poller = setInterval(() => refresh(), 10000);
     }
 
+    // "24 h", "7 d".
+    static rangeLabel = (range) => range.replace(/(?=[hd]$)/, ' ');
+
     // A server's traffic history (GET .../traffic): 1 h every 7 s, 6 h and 24 h per
-    // minute; a summary, the chart, and a row per client with its presence on the same
-    // time axis and its totals. The crosshair's readout lists every client with traffic
+    // minute, 7 d per hour; a summary, the chart, and a row per client with its presence on
+    // the same time axis and its totals. The crosshair's readout lists every client with traffic
     // at that moment; hovering a client draws its share, a click (a tap) pins it. While
     // open, 1 h follows each tick and every range is fetched again each minute.
     /** @this {AmneziaApp} */
@@ -313,7 +316,7 @@ class ModalUi {
             <div class="px-5 pb-5 flex flex-col gap-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="seg" role="radiogroup" aria-label="Range">
-                        ${['1h', '6h', '24h'].map((r) => `<button type="button" role="radio" data-range="${r}">${r.replace('h', ' h')}</button>`).join('')}
+                        ${['1h', '6h', '24h', '7d'].map((r) => `<button type="button" role="radio" data-range="${r}">${ModalUi.rangeLabel(r)}</button>`).join('')}
                     </div>
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs ${C.text2}">
                         <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-0.5 rounded-full ${C.dKey}"></span>Download, to the devices</span>
@@ -424,7 +427,7 @@ class ModalUi {
                         <span class="inline-flex items-center gap-1.5">${hatchSwatch()}suspended</span>
                         <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm ${C.trackKey}"></span>offline</span>
                     </span>
-                    <span class="text-[11px] text-right ${C.text2}">in ${view.range.replace('h', ' h')}</span>
+                    <span class="text-[11px] text-right ${C.text2}">in ${ModalUi.rangeLabel(view.range)}</span>
                 </div>
                 ${this.trafficRows(view).map(({ client }) => `
                     <div class="${cols} gap-y-1 items-center -mx-2 px-2 py-1.5 rounded-md cursor-pointer" data-traffic-client="${safe(client.id)}" title="Show this client's share\nClick to keep it">
@@ -473,15 +476,15 @@ class ModalUi {
         const rows = this.trafficRows(view);
         const { t, since } = view.data;
         const down = sumSeries(rows.map((r) => r.down), t.length);
-        const label = view.range.replace('h', ' h');
+        const week = view.data.range === '7d'; // its points are whole hours
         const summary = document.getElementById('trafficSummary');
         if (summary) {
             const total = (key) => rows.reduce((a, r) => a + r.total[key], 0);
             let peak = -1;
             down.forEach((v, i) => { if (v !== null && (peak < 0 || v > down[peak])) peak = i; });
             summary.innerHTML = `↓ <strong class="font-semibold ${C.text}">${bytes(total('down'))}</strong>
-                &nbsp;↑ <strong class="font-semibold ${C.text}">${bytes(total('up'))}</strong> in the last ${label}
-                ${peak >= 0 && down[peak] > 0 ? `<span class="${C.muted}">·</span> peak <strong class="font-semibold ${C.text}">${rate(down[peak])}</strong> at ${hhmm(t[peak])}` : ''}`;
+                &nbsp;↑ <strong class="font-semibold ${C.text}">${bytes(total('up'))}</strong> in the last ${week ? '7 days' : ModalUi.rangeLabel(view.data.range)}
+                ${peak >= 0 && down[peak] > 0 ? `<span class="${C.muted}">·</span> ${week ? 'busiest hour' : 'peak'} <strong class="font-semibold ${C.text}">${rate(down[peak])}</strong> ${week ? `on ${window.ServerUi.stamp(t[peak])}` : `at ${hhmm(t[peak])}`}` : ''}`;
         }
         const server = (this.lastServers || []).find((s) => s.id === view.serverId) || {};
         rows.forEach(({ client, total }) => {
@@ -495,7 +498,7 @@ class ModalUi {
         const sinceEl = document.getElementById('trafficSince');
         if (sinceEl) {
             sinceEl.textContent = since
-                ? `Kept since ${window.ServerUi.stamp(since)}: every 7 s for the last hour, per minute for 24 h. A restart leaves a gap.`
+                ? `Kept since ${window.ServerUi.stamp(since)}: every 7 s for the last hour, per minute for 24 h, per hour for 7 days. A restart leaves a gap.`
                 : 'Nothing recorded yet.';
         }
         this.drawTrafficPlot(view);
@@ -593,11 +596,15 @@ class ModalUi {
         if (yAxis) yAxis.innerHTML = yLabels.map(([y, s]) => `<span class="absolute right-0 -translate-y-1/2 text-[11px] tabular-nums whitespace-nowrap ${C.muted}" style="top:${y}px">${s}</span>`).join('');
         plot.insertAdjacentHTML('beforeend', yLabels.filter(([, s]) => s !== '0').map(([y, s]) => `<span class="sm:hidden absolute left-1 -translate-y-1/2 px-1 rounded bg-white/80 text-[10px] tabular-nums ${C.muted} dark:bg-[#1f2937]/80" style="top:${y}px">${s}</span>`).join(''));
 
-        // The x axis: round local times, every 10 min, 1 h or 4 h; none clipped at an edge.
-        const every = { '1h': 10, '6h': 60, '24h': 240 }[view.data.range] * 60; // not view.range: that may be on its way
+        // The x axis: round local times, every 10 min, 1 h or 4 h, or each day's midnight; none
+        // clipped at an edge.
+        const week = view.data.range === '7d';
+        const every = { '1h': 10, '6h': 60, '24h': 240, '7d': 1440 }[view.data.range] * 60; // not view.range: that may be on its way
         const first = new Date(t0 * 1000);
         first.setSeconds(0, 0);
-        if (every >= 3600) {
+        if (week) {
+            first.setHours(24, 0);
+        } else if (every >= 3600) {
             first.setMinutes(0);
             first.setHours(Math.ceil(first.getHours() / (every / 3600)) * (every / 3600));
         } else {
@@ -606,10 +613,14 @@ class ModalUi {
         const xTicks = [];
         for (let tt = first.getTime() / 1000; tt <= t1; tt += every) {
             const x = xOf(tt);
-            if (x > 16 && x < w - 16) xTicks.push([x, hhmm(tt)]);
+            if (x > 16 && x < w - 16) xTicks.push([x, week ? window.ServerUi.day(tt) : hhmm(tt)]);
+            if (week) { // a day may have 23 or 25 hours: from midnight to midnight
+                first.setDate(first.getDate() + 1);
+                tt = first.getTime() / 1000 - every;
+            }
         }
         const xAxis = document.getElementById('trafficX');
-        if (xAxis) xAxis.innerHTML = xTicks.map(([x, s]) => `<span class="absolute top-1 -translate-x-1/2 text-[11px] tabular-nums ${C.muted}" style="left:${x}px">${s}</span>`).join('');
+        if (xAxis) xAxis.innerHTML = xTicks.map(([x, s]) => `<span class="absolute top-1 -translate-x-1/2 text-[11px] tabular-nums whitespace-nowrap ${C.muted}" style="left:${x}px">${s}</span>`).join('');
 
         rows.forEach((row) => {
             const el = document.querySelector(`[data-traffic-client="${CSS.escape(row.client.id)}"]`);
@@ -669,7 +680,7 @@ class ModalUi {
         // In the page tooltip's look (.tip): the time its head, the values bold.
         tip.innerHTML = `
             <div class="tip min-w-[12.5rem]">
-                <div class="tip-head mb-1"><strong>${hhmm(now)}</strong>${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
+                <div class="tip-head mb-1"><strong>${view.data.range === '7d' ? `${window.ServerUi.stamp(now)} – ${hhmm(now + 3600)}` : hhmm(now)}</strong>${sel ? ` · ${safe(sel.client.name)}` : ''}</div>
                 ${noData ? '<div class="opacity-70">No data</div>' : `
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.dKey}"></span><strong class="font-semibold tabular-nums">${rate(dv || 0)}</strong><span class="opacity-70">download</span></div>
                 <div class="flex items-center gap-2"><span class="w-3 h-0.5 rounded-full ${C.uKey}"></span><strong class="font-semibold tabular-nums">${rate(uv || 0)}</strong><span class="opacity-70">upload</span></div>`}

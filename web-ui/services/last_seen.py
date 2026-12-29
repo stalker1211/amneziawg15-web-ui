@@ -2,8 +2,8 @@
 
 The daemon forgets both when its interface goes down, so a server's restart, and the
 container's, left every client at "never". This keeps what the last dumps said, for a
-client whose peer has no handshake now (`get_traffic_for_server`), and a clean stop of the
-panel saves it in web_state.json.
+client whose peer has no handshake now (`get_traffic_for_server`), and is saved
+in web_state.json, once an hour and at a clean stop.
 
 For show alone. Who is online, the sessions, the traffic history, the probe and the
 shared-config counter read the dump: after a quick restart a kept handshake is younger than

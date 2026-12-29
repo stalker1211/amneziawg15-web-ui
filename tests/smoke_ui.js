@@ -204,12 +204,12 @@ function check(label, condition, detail) {
             out.rows = document.querySelectorAll('[data-traffic-client]').length === server.clients.length;
             out.chart = !!document.querySelector('#trafficPlot svg path[d]');
             const ranges = {};
-            for (const r of ['1h', '6h', '24h']) {
+            for (const r of ['1h', '6h', '24h', '7d']) {
                 document.querySelector(`#dialog [data-range="${r}"]`).click();
                 await wait(700);
                 ranges[r] = document.querySelector(`#dialog [data-range="${r}"]`).getAttribute('aria-checked') === 'true'
                     && amneziaApp.trafficView?.data?.range === r
-                    && new RegExp(`in the last ${r.replace('h', ' h')}`).test(document.getElementById('trafficSummary').textContent);
+                    && new RegExp(`in the last ${r === '7d' ? '7 days' : r.replace('h', ' h')}`).test(document.getElementById('trafficSummary').textContent);
             }
             out.ranges = ranges;
             // The readout at the newest tick, the one point every history has (a fresh

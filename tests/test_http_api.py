@@ -884,8 +884,8 @@ class TrafficHistoryRouteTests(unittest.TestCase):
                                                      "state": "ooo"})  # fmt: skip
         self.assertEqual(body["totals"][self.cid], {"received_bytes": 14_000_000, "sent_bytes": 0})
 
-    def test_minute_ranges(self):
-        for name, points in (("6h", 360), ("24h", 1440)):
+    def test_minute_and_hour_ranges(self):
+        for name, points in (("6h", 360), ("24h", 1440), ("7d", 168)):
             body = self.get(f"?range={name}").get_json()
             self.assertEqual((body["range"], len(body["t"]), len(body["clients"][self.cid]["state"])), (name, points, points))
             self.assertIsNone(body["clients"][self.cid]["received_bps"][0])  # no data: null, not 0
