@@ -51,7 +51,7 @@ const Charts = (() => {
     };
 
     // GET /api/servers/<sid>/traffic -> Mbit/s from the device's side. `step` is the
-    // spacing of the points: a tick (7 s) for 1h, an hour for 7d, a minute otherwise.
+    // spacing of the points: a tick (5 s) for 1h, an hour for 7d, a minute otherwise.
     function fromApi(body) {
         const mbit = (arr) => (arr || []).map((v) => (isNum(v) ? v / 1e6 : null));
         const clients = {};
@@ -64,7 +64,7 @@ const Charts = (() => {
         });
         return {
             range: body.range, t: body.t || [], now: body.now, since: body.since,
-            step: { '1h': 7, '7d': 3600 }[body.range] ?? 60, clients, totals,
+            step: { '1h': 5, '7d': 3600 }[body.range] ?? 60, clients, totals,
         };
     }
 

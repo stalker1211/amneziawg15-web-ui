@@ -569,7 +569,7 @@ class BackgroundTaskTests(_Base):
         # With its interface's totals, read for the running server only.
         self.assertEqual(events.published[0][1]["totals"], {"received_bytes": 5})
         totals.assert_called_once_with(up["interface"])
-        self.manager.sleep.assert_called_once_with(7)
+        self.manager.sleep.assert_called_once_with(5)
         # The history is recorded before anything is published, and the event carries
         # the tick's time, which the page appends to its last hour.
         self.assertEqual(recorded_with, [[]])

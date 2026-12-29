@@ -106,7 +106,7 @@ parameter change, old → new.
 ## 📈 Traffic and Activity
 
 Download (↓) and upload (↑) are from the device's side. The traffic history is
-kept every 7 s for an hour, per minute for a day and per hour for 7 days. A restart of the
+kept every 5 s for an hour, per minute for a day and per hour for 7 days. A restart of the
 container leaves only a gap in it, and the clients keep their Last seen and place; a crash or a
 power cut takes at most the last hour. A server's totals, beside its
 graph, are its interface's kernel counters since it started, so clients deleted since still
@@ -445,12 +445,12 @@ at once (100, then 5 a second from an address).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 7 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
+| GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 5 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
 | GET | `/api/summary` | for a dashboard, with the monitor sign-in only: `{"health": {"checked_at", "problems"}, "servers": [...]}`. `health` is what the last `/status` found (`checked_at` null before the first check, about a minute after a start). The servers and clients are named and shaped as in `/api/servers`, with `should_run` (false: stopped in the panel) and without any key or obfuscation parameter; a `diagnosis` leaves out its `device` and `server` |
-| GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 7 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
+| GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 5 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
 | GET | `/api/activity` | the newest 1000 Activity events: `{"events": [...newest first], "since": "<how far back they reach>"}` |
 | GET | `/api/geo/<ip>` | where a public address is and who holds it: `{"ip", "place", "country_code", "owner"}` (GeoIP's cache or one lookup) |
-| GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h\|7d` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`, per hour for `7d`; `null` where there is no data; totals in bytes; `since`, how far back the history reaches |
+| GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h\|7d` | the traffic history per client, in bit/s: every 5 s for `1h` (the default), per minute for `6h` and `24h`, per hour for `7d`; `null` where there is no data; totals in bytes; `since`, how far back the history reaches |
 | POST | `/api/servers` | create (`name` required; `protocol`, `port`, `subnet`, `mtu`, `dns`, `endpoint_host`, `auto_start`, `enable_nat`, `block_lan_cidrs`, `connection_analyzer`, `transport_params`, `client_defaults`) |
 | DELETE | `/api/servers/<id>` | delete server and its clients |
 | POST | `/api/servers/<id>/start` \| `/stop` | bring the interface up/down |

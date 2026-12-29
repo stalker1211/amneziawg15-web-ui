@@ -574,7 +574,7 @@ DAYS = {
 
 def seed_history(manager, hours=24):
     """The invented day and six before it, through TrafficHistory.record as the loop would have recorded it
-    every 7 s: counters that grow by each device's rates, a suspended client with no peer,
+    every 5 s: counters that grow by each device's rates, a suspended client with no peer,
     a stopped server with no tick. Into a fresh history, swapped in at the end, because the
     live loop has already recorded a tick at the present. The live counters then carry on
     from where the day left them, so the next tick is no reset."""

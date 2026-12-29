@@ -9,7 +9,7 @@ Two triggers pick a source worth a capture:
   cannot read, so a device retrying one leaves its flow `[UNREPLIED]`. A tick counts
   only when a packet refreshed the flow since the last reading (it is new, or its
   timeout fell by less than the time elapsed): an unreplied flow stays listed 30 s,
-  so a scanner's one datagram is listed for four ticks but refreshed on one. Two
+  so a scanner's one datagram is listed for six ticks but refreshed on one. Two
   ticks running trigger. A flow the daemon answered stays `[ASSURED]` for as long as
   its device keeps sending, after a change of parameters too, so a server's start
   deletes its port's flows (`forget_flows`): a device left on the old config is
@@ -54,7 +54,9 @@ logger = get_logger(__name__)
 CONNTRACK = ["conntrack", "-L", "-p", "udp"]
 ATTEMPT = initiation.INITIATION_SIZE  # what one read initiation adds to rx
 ATTEMPTS_MAX_BYTES = 2048  # more per tick is a session, not attempts
-TICKS = 2  # ticks running a trigger needs
+# Ticks running a trigger needs. A device retries every 5.2 or 6 s (measured), so at a tick of 5 s
+# nearly each one sees it; at 3 s two running seldom do, and most verdicts never come.
+TICKS = 2
 CAPTURE_SECONDS = 10
 CAPTURE_LIMIT = 64
 DATAGRAM_LIMIT = 2048  # bytes; an initiation above it is no device's (148 + S1, within an MTU)

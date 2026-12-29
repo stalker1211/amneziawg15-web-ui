@@ -188,7 +188,7 @@ class TrafficTests(unittest.TestCase):
         self.assertNotIn("status", client)
         self.read({"handshake": NOW - 600})
         self.assertEqual(self.manager.client_status(self.client), "inactive")
-        # The monitor reads telemetry every 7 s; it must never write the config.
+        # The monitor reads telemetry every 5 s; it must never write the config.
         with mock.patch.object(self.manager, "save_config") as save:
             self.read({})
         save.assert_not_called()

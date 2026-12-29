@@ -5,12 +5,13 @@ Maybe blocked verdicts (DEVELOPMENT.md §10, 2.8, part 2); then its wiring in th
 Every I/O is a fake: `conntrack` answers what a test sets, the capture returns the
 datagrams tests/fixtures/handshakes/capture.jsonl has from that source to that port
 (the real daemon's, see test_initiation.py for the five devices), background tasks run
-inline unless a test holds them, and the GeoIP lookup always says US. Ticks are 7 s
+inline unless a test holds them, and the GeoIP lookup always says US. Ticks are 5 s
 apart, as in the traffic monitor.
 """
 
 import ipaddress
 import json
+import math
 import socket
 import unittest
 from pathlib import Path
@@ -21,6 +22,7 @@ from unittest import mock
 import tests.support  # noqa: F401 -- puts web-ui on the path
 
 from services import probe  # isort: skip -- after tests.support
+from services.history import TrafficHistory  # isort: skip
 from services.probe import Probe, parse_conntrack  # isort: skip
 from tests.support import SystemPaths, build_manager, build_real_manager  # isort: skip
 
@@ -299,16 +301,16 @@ class OldConfigTests(unittest.TestCase):
         h.tick(0)
         self.assertEqual(h.captures, [])
         h.flows(flow_line(A, 28))
-        h.tick(7)
+        h.tick(5)
         self.assertEqual(h.captures, [A])
         self.assertEqual(h.limits, (10, 64))
         self.assertEqual(h.events, [])  # judged on the next tick
         h.flows(flow_line(A, 27))
-        h.tick(14)
+        h.tick(10)
         expected = {
             "verdict": "old_config",
             "since": 0,
-            "last_attempt": 14,
+            "last_attempt": 10,
             "attempts": 5,
             "endpoint": "192.168.97.3:50980",
             "country": "US",
@@ -325,25 +327,38 @@ class OldConfigTests(unittest.TestCase):
 
     def test_a_scanners_single_probe_is_never_captured(self):
         h = Harness()
-        for at, timeout in ((0, 29), (7, 22), (14, 16), (21, 8), (28, 1)):  # ageing, never refreshed
+        for at, timeout in ((0, 29), (5, 24), (10, 20), (15, 14), (20, 10), (25, 4)):  # ageing, never refreshed
             h.flows(flow_line(D, timeout))
             h.tick(at)
         self.assertEqual(h.captures, [])
 
     def test_two_ticks_running(self):
         h = Harness()
-        for at, timeout in ((0, 29), (7, 23), (14, 29)):  # refreshed, not, refreshed
+        for at, timeout in ((0, 29), (5, 25), (10, 29)):  # refreshed, not, refreshed
             h.flows(flow_line(A, timeout))
             h.tick(at)
         self.assertEqual(h.captures, [])
         h.flows(flow_line(A, 27))
-        h.tick(21)
+        h.tick(15)
         self.assertEqual(h.captures, [A])
+
+    def test_a_retrying_device_is_captured_wherever_the_ticks_fall(self):
+        # Its retries come every 5.2 or 6 s (measured on amneziawg-go). At a tick of 3 s most
+        # ticks see none: whoever shortens the loop has to change the trigger too.
+        for spacing in (5.2, 6.0):
+            for offset in range(10):
+                with self.subTest(spacing=spacing, offset=offset):
+                    h = Harness()
+                    for n in range(1, 7):
+                        at = n * TrafficHistory.TICK_SECONDS + offset / 2
+                        h.flows(flow_line(A, 30 - math.ceil(at % spacing)))
+                        h.tick(at)
+                    self.assertEqual(h.captures, [A])
 
     def test_replied_flows_and_other_ports_are_not_watched(self):
         h = Harness()
         other = (51822, "192.168.97.8", 40000)
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(E, 119, unreplied=False), flow_line(other, 29), flow_line((53, "127.0.0.1", 42276), 29))
             h.tick(at)
         self.assertEqual(h.captures, [])
@@ -353,7 +368,7 @@ class OldConfigTests(unittest.TestCase):
         A and B named, C and D (nobody) resting."""
         h = Harness()
         h.conntrack = CONNTRACK_TXT
-        for at in range(0, 50, 7):
+        for at in range(0, 40, 5):
             h.tick(at)
         self.assertEqual(h.captures, [C, B, A, D])
         self.assertEqual(
@@ -373,56 +388,56 @@ class RestTests(unittest.TestCase):
         h = Harness()
         timeout = 29
         at = 0
-        while at <= 7 + 7 + 300 + 14:
+        while at <= 5 + 5 + 300 + 10:
             h.flows(flow_line(D, timeout))  # refreshed on every tick
             h.tick(at)
-            at += 7
-        # Captured at 7, judged (nobody) at 14, resting until 314; then two ticks
-        # running again (counted through the rest) and captured at 315.
+            at += 5
+        # Captured at 5, judged (nobody) at 10, resting until 310; then two ticks
+        # running again (counted through the rest) and captured at 310.
         self.assertEqual(h.captures, [D, D])
         self.assertEqual(h.events, [])
 
     def test_a_suspended_client_is_nobody(self):
         h = Harness()
         h.server("s0")["clients"][0]["suspended"] = True
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.captures, [A])
         self.assertEqual(h.events, [])
         self.assertIsNone(h.probe.diagnosis("a"))
-        for at in (21, 28, 35):
+        for at in (15, 20, 25):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.captures, [A])  # resting
 
     def test_no_capture_while_its_client_has_a_verdict(self):
         h = Harness()
-        for at in range(0, 64, 7):
+        for at in range(0, 50, 5):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.captures, [A])
-        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 63)  # still trying
+        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 45)  # still trying
         self.assertEqual(len(h.events), 1)
         h.flows()  # it gave up
-        h.tick(70)
-        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 63)
+        h.tick(50)
+        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 45)
 
     def test_the_same_device_from_a_new_port_moves_its_verdict(self):
         h = Harness()
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         moved = (51820, "192.168.97.3", 50999)
         h.sends[moved] = sent(A)
-        for at in (21, 28, 35):
+        for at in (15, 20, 25):
             h.flows(flow_line(moved, 29))
             h.tick(at)
         self.assertEqual(h.captures, [A, moved])
         self.assertEqual(len(h.events), 1)
         self.assertEqual(h.probe.diagnosis("a")["endpoint"], "192.168.97.3:50999")
         self.assertEqual(h.probe.diagnosis("a")["since"], 0)
-        for at in (42, 49):
+        for at in (30, 35):
             h.flows(flow_line(moved, 29))
             h.tick(at)
         self.assertEqual(len(h.captures), 2)
@@ -434,7 +449,7 @@ def attempt(h, growth, ticks=3, start=0, name="a", source=A):
     h.set_peer(name, endpoint=endpoint(source), handshake_at=1000, rx=5000)
     rx = 5000
     for n in range(ticks):
-        h.tick(start + 7 * n)
+        h.tick(start + 5 * n)
         rx += growth
         h.set_peer(name, rx=rx)
 
@@ -445,15 +460,15 @@ class MaybeBlockedTests(unittest.TestCase):
 
     def test_named_after_its_handshake_still_has_not_moved(self):
         h = Harness(params0=OLD_A)
-        attempt(h, 148 * 2)  # rx 5000 at 0, 5296 at 7, 5592 at 14
+        attempt(h, 148 * 2)  # rx 5000 at 0, 5296 at 5, 5592 at 10
         self.assertEqual(h.captures, [A])
         self.assertEqual(h.events, [])
         h.set_peer("a", rx=5592 + 148)
-        h.tick(21)
+        h.tick(15)
         expected = {
             "verdict": "maybe_blocked",
-            "since": 7,
-            "last_attempt": 21,
+            "since": 5,
+            "last_attempt": 15,
             "attempts": 5,  # (5740 - 5000) / 148
             "endpoint": "192.168.97.3:50980",
             "country": "US",
@@ -466,18 +481,18 @@ class MaybeBlockedTests(unittest.TestCase):
         self.assertEqual(h.probe.diagnosis("a"), expected)
         self.assertEqual(h.events, [("client.maybe_blocked", "a", {k: v for k, v in expected.items() if k != "since"})])
         h.set_peer("a", rx=5740 + 296)
-        h.tick(28)
+        h.tick(20)
         self.assertEqual(h.probe.diagnosis("a")["attempts"], 7)
-        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 28)
-        h.tick(35)  # nothing this tick
-        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 28)
+        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 20)
+        h.tick(25)  # nothing this tick
+        self.assertEqual(h.probe.diagnosis("a")["last_attempt"], 20)
 
     def test_no_verdict_when_it_connects_meanwhile(self):
         h = Harness(params0=OLD_A)
         attempt(h, 148)
         self.assertEqual(h.captures, [A])
         h.set_peer("a", handshake_at=1021)
-        h.tick(21)
+        h.tick(15)
         self.assertEqual(h.events, [])
         self.assertIsNone(h.probe.diagnosis("a"))
 
@@ -504,7 +519,7 @@ class MaybeBlockedTests(unittest.TestCase):
     def test_one_attempt_tick_is_not_enough(self):
         h = Harness(params0=OLD_A)
         h.set_peer("a", endpoint=endpoint(A), handshake_at=1000, rx=5000)
-        for at, rx in ((0, 5000), (7, 5148), (14, 5148), (21, 5296), (28, 5296)):
+        for at, rx in ((0, 5000), (5, 5148), (10, 5148), (15, 5296), (20, 5296)):
             h.set_peer("a", rx=rx)
             h.tick(at)
         self.assertEqual(h.captures, [])
@@ -514,20 +529,20 @@ class MaybeBlockedTests(unittest.TestCase):
         longer responses: it looks blocked, the capture shows no trailers on 5."""
         h = Harness(params1=OLD_B_TRAILERS)
         attempt(h, 148, name="b", source=B)
-        h.tick(21)
+        h.tick(15)
         diagnosis = h.probe.diagnosis("b")
         self.assertEqual(diagnosis["verdict"], "old_config")
         self.assertEqual(diagnosis["mismatch"], ["RandomTrailers"])
         self.assertEqual((diagnosis["device"]["trailers"], diagnosis["server"]["trailers"]), (False, True))
         self.assertEqual(diagnosis["attempts"], 5)
-        self.assertEqual(diagnosis["since"], 7)
+        self.assertEqual(diagnosis["since"], 5)
 
     def test_the_key_decides_who_is_named(self):
         h = Harness(params0=OLD_A)
         h.sends[E] = sent(A)  # E's endpoint, A's initiations (a shared NAT address, say)
         h.set_peer("a", handshake_at=1000, rx=9000)
         attempt(h, 148, name="e", source=E)
-        h.tick(21)
+        h.tick(15)
         self.assertEqual(h.captures, [E])
         self.assertIsNone(h.probe.diagnosis("e"))
         self.assertEqual(h.probe.diagnosis("a")["verdict"], "maybe_blocked")
@@ -545,13 +560,13 @@ class MaybeBlockedTests(unittest.TestCase):
                 h = Harness(params0=OLD_A)
                 h.server("s0")["transport_changed_at"] = changed_at
                 attempt(h, 148)
-                h.tick(21)
+                h.tick(15)
                 self.assertEqual(h.probe.diagnosis("a")["params_changed_at"], expected)
 
     def test_never_connected_and_params_changed(self):
         h = Harness()
         h.server("s0")["transport_changed_at"] = 2000
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.probe.diagnosis("a")["params_changed_at"], 2000)
@@ -561,24 +576,24 @@ class MaybeBlockedTests(unittest.TestCase):
         # the device did connect (seen in the release check: "never completed").
         h = Harness()
         h.set_peer("a", handshake_at=1000)
-        h.tick(-7)
+        h.tick(-5)
         h.set_peer("a", handshake_at=None)
         h.server("s0")["transport_changed_at"] = 2000
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         diagnosis = h.probe.diagnosis("a")
         self.assertEqual((diagnosis["last_handshake"], diagnosis["params_changed_at"]), (1000, 2000))
         # A deleted client is forgotten.
         h.server("s0")["clients"].pop(0)
-        h.tick(21)
+        h.tick(15)
         self.assertNotIn("a", h.probe._handshakes)
 
 
 class EndTests(unittest.TestCase):
     def old_config(self):
         h = Harness()
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertIsNotNone(h.probe.diagnosis("a"))
@@ -589,9 +604,9 @@ class EndTests(unittest.TestCase):
         h = self.old_config()
         h.set_peer("a", handshake_at=1021)
         h.flows()  # it stopped trying in vain
-        h.tick(21)
+        h.tick(15)
         self.assertIsNone(h.probe.diagnosis("a"))
-        self.assertEqual(h.events, [("client.recovered", "a", {"verdict": "old_config", "duration_s": 21})])
+        self.assertEqual(h.events, [("client.recovered", "a", {"verdict": "old_config", "duration_s": 15})])
 
     def test_another_device_on_the_same_config_is_not_a_recovery(self):
         # The phone is left on the old config, the laptop has the new one and renews every two
@@ -599,8 +614,8 @@ class EndTests(unittest.TestCase):
         h = self.old_config()
         for n in range(1, 200):
             h.flows(flow_line(A, 29))
-            h.set_peer("a", handshake_at=1000 + 120 * (7 * n // 120))
-            h.tick(14 + 7 * n)
+            h.set_peer("a", handshake_at=1000 + 120 * (5 * n // 120))
+            h.tick(10 + 5 * n)
         self.assertEqual(h.events, [])
         h.flows()  # the phone was re-imported, or gave up
         h.set_peer("a", handshake_at=9000)
@@ -617,20 +632,20 @@ class EndTests(unittest.TestCase):
         h.flows()
         for n in range(3, 8):
             h.set_peer("a", endpoint=endpoint(A), rx=148 * n)
-            h.tick(7 * n)
+            h.tick(5 * n)
         self.assertEqual(h.probe.diagnosis("a")["verdict"], "maybe_blocked")
         self.assertEqual([event for event, _, _ in h.events], ["client.maybe_blocked"])
 
     def test_new_server_parameters_end_a_verdict_judged_by_the_old_ones(self):
         h = Harness(params0=OLD_A)
         attempt(h, 148)
-        h.tick(21)
+        h.tick(15)
         self.assertEqual(h.probe.diagnosis("a")["verdict"], "maybe_blocked")
         h.events.clear()
         h.server("s0")["transport_params"] = dict(CUR0)  # Randomize, between two ticks
-        h.tick(28)
+        h.tick(20)
         self.assertIsNone(h.probe.diagnosis("a"))
-        for at in (35, 42, 49):
+        for at in (25, 30, 35):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.probe.diagnosis("a")["verdict"], "old_config")
@@ -639,12 +654,12 @@ class EndTests(unittest.TestCase):
     def test_parameters_changed_during_a_capture_judge_nothing(self):
         h = Harness()
         h.inline = False
-        for at in (0, 7):
+        for at in (0, 5):
             h.flows(flow_line(A, 29))
             h.tick(at)
         h.server("s0")["transport_params"] = dict(OLD_A)
         h.held.pop()()
-        h.tick(14)
+        h.tick(10)
         self.assertIsNone(h.probe.diagnosis("a"))
 
     def test_a_strangers_huge_datagrams_are_not_searched(self):
@@ -652,7 +667,7 @@ class EndTests(unittest.TestCase):
         h = Harness()
         h.sends[A] = [bytes(65_507)] * 3 + sent(A)
         with mock.patch.object(probe.initiation, "identify", wraps=probe.initiation.identify) as identify:
-            for at in (0, 7, 14):
+            for at in (0, 5, 10):
                 h.flows(flow_line(A, 29))
                 h.tick(at)
         self.assertEqual(identify.call_count, len(sent(A)))
@@ -661,7 +676,7 @@ class EndTests(unittest.TestCase):
     def test_a_peer_missing_from_the_dump_is_not_a_recovery(self):
         h = self.old_config()
         del h.peers["awg0"][PUB["A"]]
-        h.tick(21)
+        h.tick(15)
         self.assertIsNotNone(h.probe.diagnosis("a"))
         self.assertEqual(h.events, [])
 
@@ -679,7 +694,7 @@ class EndTests(unittest.TestCase):
             with self.subTest(change.__name__):
                 h = self.old_config()
                 change(h)
-                h.tick(21)
+                h.tick(15)
                 self.assertIsNone(h.probe.diagnosis("a"))
                 self.assertEqual(h.events, [])
 
@@ -693,7 +708,7 @@ class EndTests(unittest.TestCase):
         h.probe.forget_client("a")
         self.assertIsNone(h.probe.diagnosis("a"))
         self.assertNotIn("a", h.probe._handshakes)
-        for at in (21, 28, 35):
+        for at in (15, 20, 25):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual((h.probe.diagnosis("a"), h.events), (None, []))
@@ -703,12 +718,12 @@ class EndTests(unittest.TestCase):
     def test_a_capture_whose_server_stopped_judges_nothing(self):
         h = Harness()
         h.inline = False
-        for at in (0, 7):
+        for at in (0, 5):
             h.flows(flow_line(A, 29))
             h.tick(at)
         h.held.pop()()
         del h.peers["awg0"]
-        h.tick(14)
+        h.tick(10)
         self.assertEqual(h.events, [])
         self.assertIsNone(h.probe.diagnosis("a"))
 
@@ -717,17 +732,17 @@ class CaptureFlowTests(unittest.TestCase):
     def test_one_capture_at_a_time(self):
         h = Harness()
         h.inline = False
-        for at in (0, 7):
+        for at in (0, 5):
             h.flows(flow_line(A, 29), flow_line(C, 29))
             h.tick(at)
         self.assertEqual((h.captures, len(h.held)), ([], 1))
         h.flows(flow_line(A, 29), flow_line(C, 29))
-        h.tick(14)  # the first still running
+        h.tick(10)  # the first still running
         self.assertEqual(len(h.held), 1)
         h.held.pop()()
         self.assertEqual(h.captures, [A])
         h.flows(flow_line(A, 29), flow_line(C, 29))
-        h.tick(21)  # judges A, starts C
+        h.tick(15)  # judges A, starts C
         self.assertEqual(h.probe.diagnosis("a")["verdict"], "old_config")
         self.assertEqual(len(h.held), 1)
         h.held.pop()()
@@ -752,7 +767,7 @@ class CaptureFlowTests(unittest.TestCase):
         h = Harness()
         h.capture_error = PermissionError(1, "Operation not permitted")
         with self.assertLogs("services.probe", "WARNING") as logs:
-            for at in (0, 7, 14, 21):
+            for at in (0, 5, 10, 15):
                 h.flows(flow_line(A, 29))
                 h.tick(at)
         self.assertEqual(len(logs.records), 1)
@@ -765,7 +780,7 @@ class CaptureFlowTests(unittest.TestCase):
         h = Harness()
         h.capture_error = OSError("boom")
         with self.assertLogs("services.probe", "WARNING"):
-            for at in (0, 7, 14, 21, 28):
+            for at in (0, 5, 10, 15, 20):
                 h.flows(flow_line(A, 29))
                 h.tick(at)
         self.assertTrue(h.probe.enabled)
@@ -774,13 +789,13 @@ class CaptureFlowTests(unittest.TestCase):
     def test_a_failed_read_is_not_a_tick(self):
         h = Harness()
         h.flows(flow_line(A, 29))
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.tick(at, read=False)
         self.assertEqual((h.run_calls, h.captures), ([], []))
 
     def test_diagnosis_is_a_copy_in_the_contract_shape(self):
         h = Harness()
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         diagnosis = h.probe.diagnosis("a")
@@ -801,11 +816,11 @@ class AnalyzerSwitchTests(unittest.TestCase):
     def test_a_server_off_gets_no_capture(self):
         h = Harness(params0=OLD_A)
         h.server("s0")["connection_analyzer"] = False
-        for at in (0, 7, 14):  # T1
+        for at in (0, 5, 10):  # T1
             h.flows(flow_line(A, 29))
             h.tick(at)
         h.flows()
-        attempt(h, 148, ticks=4, start=21)  # T2
+        attempt(h, 148, ticks=4, start=15)  # T2
         self.assertEqual(h.captures, [])
         self.assertIsNone(h.probe.diagnosis("a"))
         self.assertEqual(h.events, [])
@@ -814,7 +829,7 @@ class AnalyzerSwitchTests(unittest.TestCase):
         h = Harness()
         del h.peers["awg1"]
         h.server("s0")["connection_analyzer"] = False
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual((h.run_calls, h.captures), ([], []))
@@ -822,16 +837,16 @@ class AnalyzerSwitchTests(unittest.TestCase):
     def test_switched_off_its_verdict_ends_silently_and_the_handshake_is_kept(self):
         h = Harness()
         h.set_peer("a", handshake_at=1000)
-        h.tick(-7)
+        h.tick(-5)
         h.set_peer("a", handshake_at=None)  # the restart a change of parameters makes
-        for at in (0, 7, 14):
+        for at in (0, 5, 10):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.probe.diagnosis("a")["last_handshake"], 1000)
         h.events.clear()
         h.server("s0")["connection_analyzer"] = False
         h.set_peer("e", handshake_at=1010)  # seen while off
-        h.tick(21)
+        h.tick(15)
         self.assertIsNone(h.probe.diagnosis("a"))
         self.assertEqual(h.events, [])
         self.assertEqual((h.probe._handshakes["a"], h.probe._handshakes["e"]), (1000, 1010))
@@ -840,21 +855,21 @@ class AnalyzerSwitchTests(unittest.TestCase):
         h = Harness()
         h.set_peer("a", handshake_at=1000)
         h.server("s0")["connection_analyzer"] = False
-        h.tick(-7)
+        h.tick(-5)
         h.set_peer("a", handshake_at=None)
-        for at in (0, 7):
+        for at in (0, 5):
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.captures, [])
         h.server("s0")["connection_analyzer"] = True
-        for at in (14, 21):  # two ticks running: the capture
+        for at in (10, 15):  # two ticks running: the capture
             h.flows(flow_line(A, 29))
             h.tick(at)
         self.assertEqual(h.captures, [A])
         h.flows(flow_line(A, 29))
-        h.tick(28)  # judged
+        h.tick(20)  # judged
         diagnosis = h.probe.diagnosis("a")
-        self.assertEqual((diagnosis["verdict"], diagnosis["since"]), ("old_config", 14))
+        self.assertEqual((diagnosis["verdict"], diagnosis["since"]), ("old_config", 10))
         self.assertEqual(diagnosis["last_handshake"], 1000)  # kept while it was off
 
 

@@ -1,6 +1,6 @@
 """Tests for the traffic history (services/history.py) and the manager's recording of it.
 
-The history turns the 7 s loop's counter readings into per-client deltas: the last
+The history turns the 5 s loop's counter readings into per-client deltas: the last
 hour per tick, 24 h per minute and 7 days per hour, in memory. These pin the arithmetic
 (deltas, resets, the first reading, gaps), the bounds of the rings and the ranges the
 page asks for; the manager's side is the state of each client and what a stopped
@@ -114,10 +114,10 @@ class HistoryTests(unittest.TestCase):
     def test_a_clock_set_back_goes_on_without_a_pause_or_a_spike(self):
         # It waited for the clock to catch up, then divided the pause's bytes by one tick.
         for n in range(20):
-            self.tick(T0 + 7 * n, a=("o", 7 * MB * n, 0))
+            self.tick(T0 + 5 * n, a=("o", 5 * MB * n, 0))
         for n in range(20, 40):
-            at = T0 + 7 * n - 100
-            self.tick(at, a=("o", 7 * MB * n, 0))
+            at = T0 + 5 * n - 70
+            self.tick(at, a=("o", 5 * MB * n, 0))
             self.assertEqual(self.history.rates("s")["a"], (8 * MB, 0))
         times = [tick[0] for tick in self.history._servers["s"].ticks]
         self.assertEqual(times, sorted(set(times)))
@@ -142,40 +142,40 @@ class HistoryTests(unittest.TestCase):
     def test_minute_sums_at_their_boundaries(self):
         # 59 s and 60 s fall in different minutes; each minute's rate is its bytes over
         # the seconds its ticks cover.
-        self.tick(T0 + 52, a=("o", 0, 0))
-        self.tick(T0 + 59, a=("o", 7 * MB, 0))
+        self.tick(T0 + 54, a=("o", 0, 0))
+        self.tick(T0 + 59, a=("o", 5 * MB, 0))
         self.tick(T0 + 60, a=("s", None, None))
-        self.tick(T0 + 67, a=("o", 7 * MB, 0))
+        self.tick(T0 + 65, a=("o", 6 * MB, 0))
         minutes = list(self.history._servers["s"].minutes)
         self.assertEqual([m[0] for m in minutes], [T0, T0 + 60])
-        self.assertEqual(minutes[0][2]["a"], [7 * MB, 0, "o"])
-        self.assertEqual(minutes[1][1], 8)  # 1 s, then 7 s
-        self.assertEqual(minutes[1][2]["a"], [7 * MB, 0, "o"])  # the state of its last tick
+        self.assertEqual(minutes[0][2]["a"], [5 * MB, 0, "o"])
+        self.assertEqual(minutes[1][1], 6)  # 1 s, then 5 s
+        self.assertEqual(minutes[1][2]["a"], [6 * MB, 0, "o"])  # the state of its last tick
 
         series = self.history.series("s", "6h", ["a"])
         self.assertEqual(len(series["t"]), 360)
         self.assertEqual(series["t"][-2:], [T0, T0 + 60])
-        # 7 MB over the 14 s the first minute's ticks cover (the first one counts 7).
-        self.assertEqual(series["clients"]["a"]["received_bps"][-2:], [4 * MB, 7 * MB])
+        # 5 MB over the 10 s the first minute's ticks cover (the first one counts 5).
+        self.assertEqual(series["clients"]["a"]["received_bps"][-2:], [4 * MB, 8 * MB])
         self.assertEqual(series["clients"]["a"]["state"][-3:], " oo")
         self.assertIsNone(series["clients"]["a"]["received_bps"][0])
 
     def test_hour_sums_at_their_boundaries(self):
         hour = T0 // 3600 * 3600 + 3600
-        self.tick(hour - 14, a=("o", 0, 0))
-        self.tick(hour - 7, a=("-", 7 * MB, 0))
-        self.tick(hour, a=("-", 7 * MB, 0))
-        self.tick(hour + 7, a=("s", None, None))
+        self.tick(hour - 10, a=("o", 0, 0))
+        self.tick(hour - 5, a=("-", 5 * MB, 0))
+        self.tick(hour, a=("-", 5 * MB, 0))
+        self.tick(hour + 5, a=("s", None, None))
         hours = list(self.history._servers["s"].hours)
         self.assertEqual([h[0] for h in hours], [hour - 3600, hour])
-        self.assertEqual(hours[0][2]["a"], [7 * MB, 0, "o"])  # online at any time in it
+        self.assertEqual(hours[0][2]["a"], [5 * MB, 0, "o"])  # online at any time in it
         self.assertEqual(hours[1][2]["a"], [0, 0, "s"])  # else the state of its last tick
 
         series = self.history.series("s", "7d", ["a"])
         self.assertEqual((len(series["t"]), series["t"][-2:]), (168, [hour - 3600, hour]))
         self.assertEqual(series["clients"]["a"]["received_bps"][-3:], [None, 4 * MB, 0])
         self.assertEqual(series["clients"]["a"]["state"][-3:], " os")
-        self.assertEqual(series["totals"]["a"]["received_bytes"], 7 * MB)
+        self.assertEqual(series["totals"]["a"]["received_bytes"], 5 * MB)
 
     def test_the_hours_are_bounded(self):
         for k in range(8 * 24):
@@ -186,12 +186,12 @@ class HistoryTests(unittest.TestCase):
 
     def test_the_ticks_and_minutes_are_bounded(self):
         at = T0
-        for _ in range(25 * 3600 // 7):
-            at += 7
+        for _ in range(25 * 3600 // 5):
+            at += 5
             self.history.record(at, {"s": {"a": ("o", 0, 0)}})
         server = self.history._servers["s"]
-        # Every tick of the last hour (3600 / 7 = 514.3), and 1440 minutes.
-        self.assertIn(len(server.ticks), (514, 515))
+        # Every tick of the last hour (3600 / 5), and 1440 minutes.
+        self.assertEqual(len(server.ticks), 720)
         self.assertGreater(server.ticks[0][0], at - 3600)
         self.assertEqual(len(server.minutes), 1440)
 
@@ -287,7 +287,7 @@ class ManagerRecordingTests(unittest.TestCase):
         self.manager.read_telemetry()
         self.manager.record_history()
         self.assertEqual(len(self.manager.history._servers[self.server["id"]].ticks), 1)
-        # The next good read spans both intervals: 14 s, not a 7 s spike.
+        # The next good read spans both intervals: 14 s, not a spike of one tick.
         self.read(T0 + 14, {"a": {"rx": 14 * MB}})
         self.assertEqual(self.manager.history.rates(self.server["id"])[self.clients["a"]["id"]][0], 8 * MB)
 
@@ -340,7 +340,7 @@ class KeptHistoryTests(unittest.TestCase):
         history.record(T0 + 37, {"s": {"a": ("-", 5 * MB, 0)}})
         self.clock.now = T0 + 37
         (minute,) = history._servers["s"].minutes
-        self.assertEqual((minute[0], minute[1], minute[2]["a"]), (T0, 35, [19 * MB, 2, "-"]))
+        self.assertEqual((minute[0], minute[1], minute[2]["a"]), (T0, 31, [19 * MB, 2, "-"]))  # each first tick counts 5
 
     def test_what_is_too_old_or_from_the_future_is_left_out(self):
         self.record(self.history, T0, 700)  # 82 min

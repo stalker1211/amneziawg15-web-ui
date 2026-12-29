@@ -1,6 +1,6 @@
 """Traffic history: what each running server's clients moved, kept in memory.
 
-The 7 s traffic loop reads every peer's byte counters anyway (`awg show all dump`);
+The 5 s traffic loop reads every peer's byte counters anyway (`awg show all dump`);
 `record` turns each read into per-client deltas, so the page can draw the last hour
 at every tick, the last 24 h per minute and the last 7 days per hour without sampling
 anything itself. The rings are saved once an hour and at a clean stop (`dump`, into
@@ -22,7 +22,7 @@ class TrafficHistory:
     """Per server: the last hour's ticks, 24 h of per-minute sums and 7 days of hourly
     ones. The traffic loop writes (`record`), request threads read (`rates`, `series`); one lock covers both."""
 
-    TICK_SECONDS = 7  # the traffic loop's period; the first tick's interval
+    TICK_SECONDS = 5  # the traffic loop's period (charts.js has it too); the first tick's interval
     FINE_SECONDS = 3600  # every tick is kept this long
     MINUTES = 24 * 60  # per-minute sums are kept this many minutes
     HOURS = 7 * 24  # and hourly ones this many hours

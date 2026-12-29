@@ -299,7 +299,7 @@ def diagnoses(configs):
     for case in configs.values():
         case["before"] = {e["seq"] for e in api("GET", "/api/activity")["events"] if e["client_id"] == case["cid"]}
     # The probe has seen every device connected: step 6 takes a few seconds, and the API
-    # may show a handshake from a read outside the monitor's 7 s loop (a start's).
+    # may show a handshake from a read outside the monitor's 5 s loop (a start's).
     seen = wait(lambda: all(servers()[c["sid"]]["traffic"][c["cid"]]["active"] for c in configs.values()))
     time.sleep(8)
     check("every device connected, and no diagnosis", seen and all(diagnosis(case) is None for case in configs.values()))

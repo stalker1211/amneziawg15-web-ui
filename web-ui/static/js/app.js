@@ -538,7 +538,7 @@ class AmneziaApp {
         }, 5000);
     }
 
-    // The header pill: "Live" while the stream is open (traffic arrives every 7 s),
+    // The header pill: "Live" while the stream is open (traffic arrives every 5 s),
     // "Reconnecting…" otherwise; the full message is its tooltip.
     updateStatus(message, isConnected = null) {
         const frame = this.getElement('statusFrame');
@@ -547,7 +547,7 @@ class AmneziaApp {
         if (typeof isConnected !== 'boolean') return;
         if (frame) {
             frame.dataset.state = isConnected ? 'connected' : 'reconnecting';
-            frame.title = isConnected ? 'Live\nUpdates every 7 s' : `Reconnecting\n${message}`;
+            frame.title = isConnected ? 'Live\nUpdates every 5 s' : `Reconnecting\n${message}`;
         }
         if (label) label.textContent = isConnected ? 'Live' : 'Reconnecting…';
         if (dot) dot.className = `w-2 h-2 rounded-full ${isConnected ? 'bg-green-500 dark:bg-[#16a34a]' : 'bg-amber-500'}`;
@@ -844,7 +844,7 @@ class AmneziaApp {
         ]);
     }
 
-    // Every 7 s: the running server's new telemetry, patched into its rows in place, its
+    // Every 5 s: the running server's new telemetry, patched into its rows in place, its
     // tick (`at`) appended to the last hour the charts draw, and its interface's totals.
     updateServerTraffic(serverId, traffic, at = null, totals = undefined) {
         const server = (this.lastServers || []).find((s) => s.id === serverId);

@@ -10,7 +10,7 @@
 // and screenshot-login.png and screenshot-login-light.png, a window of 1000 x 640, in the current
 // directory (an optional second argument names another). Each in its own browser context, so
 // the page follows the emulated OS preference as a first visit does. The main page is taken
-// once there is live traffic in the header's tile (the demo's loop ticks every 7 s; a rate
+// once there is live traffic in the header's tile (the demo's loop ticks every 5 s; a rate
 // needs two readings), the sign-in page as over https. It checks the theme after, and exits
 // non-zero without writing a file when anything is off.
 const path = require('path');

@@ -14,6 +14,8 @@ from pathlib import Path
 
 from tests.support import WEB_UI_DIR
 
+from services.history import TrafficHistory  # isort: skip -- after tests.support
+
 WEB_UI = Path(WEB_UI_DIR)
 INDEX = WEB_UI / "templates" / "index.html"
 LOGIN = WEB_UI / "templates" / "login.html"
@@ -71,6 +73,10 @@ class SelfContainedTests(unittest.TestCase):
         for name, expected in VENDORED.items():
             digest = base64.b64encode(hashlib.sha512((vendor / name).read_bytes()).digest()).decode()
             self.assertEqual(f"sha512-{digest}", expected, name)
+
+    def test_the_charts_know_the_traffic_loops_period(self):
+        charts = (Path(WEB_UI_DIR) / "static" / "js" / "charts.js").read_text(encoding="utf-8")
+        self.assertIn(f"'1h': {TrafficHistory.TICK_SECONDS},", charts)
 
     def test_index_references_the_vendored_files_and_built_css(self):
         html = INDEX.read_text(encoding="utf-8")

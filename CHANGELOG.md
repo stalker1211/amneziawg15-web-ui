@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Version 2.15.2 (unreleased)
+
+No device has to re-import its config.
+
+- **Traffic every 5 s** instead of 7, on the page, in the 1 h graph and in `traffic_update`.
+- **Old config and Maybe blocked come sooner**, by about a quarter: the Connection analyzer looks at each reading.
+
 ## Version 2.15.1 (2026-12-29)
 
 No device has to re-import its config.

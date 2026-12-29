@@ -296,7 +296,7 @@ class ModalUi {
     // "24 h", "7 d".
     static rangeLabel = (range) => range.replace(/(?=[hd]$)/, ' ');
 
-    // A server's traffic history (GET .../traffic): 1 h every 7 s, 6 h and 24 h per
+    // A server's traffic history (GET .../traffic): 1 h every 5 s, 6 h and 24 h per
     // minute, 7 d per hour; a summary, the chart, and a row per client with its presence on
     // the same time axis and its totals. The crosshair's readout lists every client with traffic
     // at that moment; hovering a client draws its share, a click (a tap) pins it. While
@@ -312,7 +312,7 @@ class ModalUi {
         const count = (server.clients || []).length;
         const box = window.Ui.openDialog(`
             ${window.Ui.dialogHeader(`Traffic · ${safe(server.name)}`,
-                `<span class="font-mono">${safe(server.interface)}</span> · ${count} client${count === 1 ? '' : 's'} · ${server.status === 'running' ? 'live, every 7 s' : 'stopped'}`)}
+                `<span class="font-mono">${safe(server.interface)}</span> · ${count} client${count === 1 ? '' : 's'} · ${server.status === 'running' ? 'live, every 5 s' : 'stopped'}`)}
             <div class="px-5 pb-5 flex flex-col gap-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div class="seg" role="radiogroup" aria-label="Range">
@@ -498,7 +498,7 @@ class ModalUi {
         const sinceEl = document.getElementById('trafficSince');
         if (sinceEl) {
             sinceEl.textContent = since
-                ? `Kept since ${window.ServerUi.stamp(since)}: every 7 s for the last hour, per minute for 24 h, per hour for 7 days. A restart leaves a gap.`
+                ? `Kept since ${window.ServerUi.stamp(since)}: every 5 s for the last hour, per minute for 24 h, per hour for 7 days. A restart leaves a gap.`
                 : 'Nothing recorded yet.';
         }
         this.drawTrafficPlot(view);

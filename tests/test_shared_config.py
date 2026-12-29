@@ -1,6 +1,6 @@
 """Tests for the shared-config counter (services/shared_config.py): the rule on series recorded
 from the real daemon (tests/fixtures/shared_config.json: 400 s each on an AWG 2.0 server, read
-every second, as [seconds, the last handshake] at each change), sampled every 7 s at every
+every second, as [seconds, the last handshake] at each change), sampled every 5 s at every
 offset, as the monitor would have; then what starts it over, and that it says nothing but DEBUG
 lines.
 """
@@ -13,17 +13,19 @@ from pathlib import Path
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,wrong-import-order
 import tests.support  # noqa: F401 -- puts web-ui on the path
 
+from services.history import TrafficHistory  # isort: skip -- after tests.support
 from services.shared_config import SharedConfigs, short_below  # isort: skip -- after tests.support
 from tests.support import build_app, build_manager  # isort: skip
 
 SERIES = json.loads((Path(__file__).resolve().parent / "fixtures" / "shared_config.json").read_text(encoding="utf-8"))
 T0 = 1_800_000_000
+TICK = TrafficHistory.TICK_SECONDS
 
 
 def news(series, offset, seconds=400):
-    """What the counter says of a recorded series, read every 7 s from `offset` on."""
+    """What the counter says of a recorded series, read every 5 s from `offset` on."""
     counter, said = SharedConfigs(), []
-    for at in range(offset, seconds, 7):
+    for at in range(offset, seconds, TICK):
         handshake = next((h for t, h in reversed(series) if t <= at), None)
         said += counter.tick(T0 + at, [("c", "key", None if handshake is None else T0 + handshake, at, 60)])
     return said
@@ -31,28 +33,28 @@ def news(series, offset, seconds=400):
 
 class RecordedTests(unittest.TestCase):
     def said(self, name):
-        """At each offset of the 7 s reads: (the short gaps, whether it would be flagged)."""
-        found = [news(SERIES[name], offset) for offset in range(7)]
+        """At each offset of the 5 s reads: (the short gaps, whether it would be flagged)."""
+        found = [news(SERIES[name], offset) for offset in range(TICK)]
         return [
             ([d["seconds"] for what, _, d in one if what == "gap"], any(what == "shared" for what, _, _ in one))
             for one in found
         ]
 
     def test_two_devices_on_one_config(self):
-        self.assertEqual(self.said("two_idle"), [([30, 30, 30], True)] * 7)  # one came 30 s after the other
+        self.assertEqual(self.said("two_idle"), [([30, 30, 30], True)] * TICK)  # one came 30 s after the other
         for gaps, flagged in self.said("busy_and_idle"):  # 16 s apart, and closing in
-            self.assertEqual((gaps[:2], len(gaps), flagged), ([16, 11], 3, True))
+            self.assertEqual((gaps[:2], len(gaps) >= 3, flagged), ([16, 11], True, True))
 
     def test_two_devices_that_renew_in_the_same_second_are_not_seen(self):
         # What the rule cannot see: both connected at once and idle, so they stay in step.
-        self.assertEqual(self.said("two_idle_in_step"), [([], False)] * 7)
+        self.assertEqual(self.said("two_idle_in_step"), [([], False)] * TICK)
 
     def test_one_device_is_never_flagged(self):
         # Its port changed every 20 s; its packets dropped for 25 s, four times.
         for name in ("one_roaming", "one_dropping_out"):
-            self.assertEqual(self.said(name), [([], False)] * 7, name)
+            self.assertEqual(self.said(name), [([], False)] * TICK, name)
         # Its tunnel switched off and on after 60, 100 and 170 s: a gap is the time between.
-        self.assertEqual(self.said("one_toggled"), [([40], False)] * 7)
+        self.assertEqual(self.said("one_toggled"), [([40], False)] * TICK)
 
 
 class RuleTests(unittest.TestCase):

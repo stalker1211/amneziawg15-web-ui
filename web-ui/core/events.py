@@ -1,7 +1,7 @@
 """Live updates for the page: Server-Sent Events on GET /api/events.
 
 The push is one-way -- `server_status` after a start or stop, `traffic_update` every
-7 s per running server -- so an ordinary HTTP response that never ends carries it.
+5 s per running server -- so an ordinary HTTP response that never ends carries it.
 Being an ordinary request under /api/, it passes nginx's gate like every other call:
 the browser's EventSource sends the cookie (DEVELOPMENT.md §6). The browser also reconnects a
 dropped stream by itself, after the `retry:` interval sent first.

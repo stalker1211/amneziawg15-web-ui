@@ -2475,7 +2475,7 @@ PersistentKeepalive = 25
         self.start_background_task(check)
 
     def start_traffic_monitoring(self):
-        """Read telemetry every 7 s and record it (record_tick), until the panel stops; then
+        """Read telemetry every 5 s and record it (record_tick), until the panel stops; then
         the probe's tick (services/probe.py), the shared-config counter, the failed sign-ins,
         the IP checks that are due and the hourly save."""
 
@@ -2490,10 +2490,9 @@ PersistentKeepalive = 25
                     self.record_auth_failures()
                     self.check_ips_later()
                     self.save_state_hourly()
-                    self.sleep(7)
                 except Exception as e:
                     logger.error("Error in traffic monitoring: %s", e)
-                    self.sleep(7)
+                self.sleep(TrafficHistory.TICK_SECONDS)
 
         self.start_background_task(monitor_traffic)
 
