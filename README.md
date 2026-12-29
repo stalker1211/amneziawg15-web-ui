@@ -9,7 +9,7 @@ Docker container.
 
 New: a [sign-in page](#security) that password managers fill, on iPhone and iPad too, and a list of who is signed in. Coming from an older version? Read [what changes](CHANGELOG.md) first.
 
-Current version: **2.14.10**
+Current version: **2.15.1**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -39,7 +39,7 @@ Open `http://<host>:8080`, choose a password (the panel does nothing else until 
 - Configs as QR code, `.conf`, `vpn://` import link or text
 - AWG 1.5, 2.0, 3.0, 3.1; random parameters per server
 - I1–I5 packets shaped like QUIC or DNS
-- Live traffic per client; graphs for 1 h, 6 h, 24 h, with what happened marked on them; server totals; a day at a glance in a client's or server's tip
+- Live traffic per client; graphs for 1 h, 6 h, 24 h and 7 days, with what happened marked on them; server totals; a day at a glance in a client's or server's tip
 - Re-import marks for outdated configs
 - Old config / Maybe blocked: why a device can't connect (experimental)
 - A country warning per client: Activity says when it connects from a country you did not pick
@@ -106,8 +106,9 @@ parameter change, old → new.
 ## 📈 Traffic and Activity
 
 Download (↓) and upload (↑) are from the device's side. The traffic history is
-kept every 7 s for an hour and per minute for a day. A restart of the container leaves only
-a gap in it, and the clients keep their Last seen and place. A server's totals, beside its
+kept every 7 s for an hour, per minute for a day and per hour for 7 days. A restart of the
+container leaves only a gap in it, and the clients keep their Last seen and place; a crash or a
+power cut takes at most the last hour. A server's totals, beside its
 graph, are its interface's kernel counters since it started, so clients deleted since still
 count.
 
@@ -234,7 +235,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.14.10` and so on pin a release; the version under the page heading shows
+newest build, `:2.15.1` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables
@@ -449,7 +450,7 @@ at once (100, then 5 a second from an address).
 | GET | `/api/events` | live updates, a Server-Sent Events stream: `traffic_update` (every 7 s per running server: its time `at`, the same per-client shape as `traffic` above, and its `totals`), `server_status` (after a start or stop), `activity` (each new event, as in `/api/activity`), `ping` (every 15 s when idle) |
 | GET | `/api/activity` | the newest 1000 Activity events: `{"events": [...newest first], "since": "<how far back they reach>"}` |
 | GET | `/api/geo/<ip>` | where a public address is and who holds it: `{"ip", "place", "country_code", "owner"}` (GeoIP's cache or one lookup) |
-| GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`; `null` where there is no data; totals in bytes; `since`, how far back the history reaches |
+| GET | `/api/servers/<id>/traffic?range=1h\|6h\|24h\|7d` | the traffic history per client, in bit/s: every 7 s for `1h` (the default), per minute for `6h` and `24h`, per hour for `7d`; `null` where there is no data; totals in bytes; `since`, how far back the history reaches |
 | POST | `/api/servers` | create (`name` required; `protocol`, `port`, `subnet`, `mtu`, `dns`, `endpoint_host`, `auto_start`, `enable_nat`, `block_lan_cidrs`, `connection_analyzer`, `transport_params`, `client_defaults`) |
 | DELETE | `/api/servers/<id>` | delete server and its clients |
 | POST | `/api/servers/<id>/start` \| `/stop` | bring the interface up/down |
@@ -499,8 +500,8 @@ reverse proxy), the **Flask web UI** (127.0.0.1:5000), and one **`amneziawg-go`*
 daemon per server. State lives in `/etc/amnezia/web_config.json`; the WireGuard
 `.conf` files under `/etc/amnezia/amneziawg/` are generated from it, never parsed back.
 Beside it `web_activity.jsonl` keeps the Activity events, a line each, and `web_state.json` the
-traffic history and each client's Last seen, written when the container stops. `web_tickets.json` holds who is
-signed in.
+traffic history and each client's Last seen, written once an hour and when the container stops.
+`web_tickets.json` holds who is signed in.
 
 ```
 web-ui/

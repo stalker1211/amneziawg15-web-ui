@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## Version 2.15.1 (2026-12-29)
+
+No device has to re-import its config.
+
+- **7 days in the Traffic dialog**, beside 1 h, 6 h and 24 h: a point per hour, the busiest hour, and when each
+  client was online. After the update it starts with the day the panel already has and fills up over the week.
+- **The traffic history is saved once an hour** as well as when the container stops, so a crash or a power cut takes
+  at most the last hour of it. Until now it took everything since the last clean stop.
+- The graphs in a client's and a server's tip are wider.
+- `GET /api/servers/<id>/traffic` takes `range=7d`, and its `since` reaches back up to 7 days.
+
 ## Version 2.14.10 (2026-12-28)
 
 The sign-in's code is in files of its own, so that another panel can use it. Nothing changes in the panel, and no
