@@ -12,6 +12,8 @@ from services.activity import field_changes
 from services.countries import check_warning, warning_of
 from werkzeug.exceptions import HTTPException
 
+from routes.signin import client_address
+
 # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
 
 logger = get_logger(__name__)
@@ -186,6 +188,8 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
             errors += basic_errors
             if "port" in basics and "subnet" in basics:
                 collect(errors, amnezia_manager.assert_no_conflicts, basics["port"], basics["subnet"])
+            if "subnet" in basics:
+                collect(errors, amnezia_manager.assert_panel_reachable, basics["subnet"], client_address())
             collect(errors, amnezia_manager.validate_endpoint_host, server_data.get("endpoint_host"))
             if "dns" in basics:
                 block_lan = to_bool(server_data.get("block_lan_cidrs"), amnezia_manager.default_block_lan_cidrs)
@@ -339,7 +343,7 @@ def register_server_routes(app, amnezia_manager, *, to_bool):
         # fully-defaulted (and auto-started) server.
         if not str(data.get("name") or "").strip():
             return jsonify({"error": "A server name is required"}), 400
-        return jsonify(serialize_server(amnezia_manager.create_wireguard_server(data)))
+        return jsonify(serialize_server(amnezia_manager.create_wireguard_server(data, client_address())))
 
     @server_bp.route("/api/servers/<server_id>", methods=["DELETE"])
     def delete_server(server_id):

@@ -8,6 +8,7 @@ settings warning shows (including a revert), and that nothing is ever written.
 
 import os
 import unittest
+from unittest import mock
 
 from tests.support import build_app
 
@@ -55,6 +56,40 @@ class NewServerTests(ValidateTestCase):
         self.assertEqual(self.validate(port_taken)["errors"], ["Port 51940 is already used by server 'home'"])
         overlap = {"server": {"name": "x", "port": 51941, "subnet": "10.40.0.128/25"}}
         self.assertEqual(self.validate(overlap)["errors"], ["Subnet 10.40.0.128/25 overlaps 'home' (10.40.0.0/24)"])
+
+    def test_a_subnet_that_would_cut_the_panel_off(self):
+        addresses = (
+            "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever\n"
+            "12: eth0    inet 172.17.0.2/16 brd 172.17.255.255 scope global eth0\\       valid_lft forever\n"
+            "13: wg-abc123    inet 10.42.0.1/24 scope global wg-abc123\\       valid_lft forever"
+        )
+        browser = "contains 192.168.1.50, the address you open this panel from: the panel would become unreachable"
+        own = "overlaps the panel's own network (172.17.0.0/16): the panel would become unreachable"
+        loopback = "overlaps the panel's own network (127.0.0.0/8): the panel would become unreachable"
+        for subnet, why in (
+            ("192.168.1.0/24", browser),
+            ("0.0.0.0/0", browser),
+            ("172.17.0.0/24", own),
+            ("172.16.0.0/12", own),
+            ("127.0.0.0/8", loopback),
+            ("192.168.2.0/24", None),
+            ("10.42.0.0/24", None),  # a server's own interface is assert_no_conflicts' to judge
+        ):
+            with self.subTest(subnet), mock.patch.object(self.manager.netinfo, "run_command", return_value=addresses):
+                server = {"name": "x", "port": 51941, "subnet": subnet, "auto_start": False}
+                headers = {"X-Real-IP": "192.168.1.50"}
+                answer = self.http.post("/api/validate", json={"server": server}, headers=headers).get_json()
+                errors = [error for error in answer["errors"] if "'home'" not in error]
+                self.assertEqual(errors, [f"Subnet {subnet} {why}"] if why else [])
+                if why:
+                    created = self.http.post("/api/servers", json=server, headers=headers)
+                    self.assertEqual(created.status_code, 400)
+                    self.assertEqual(len(self.manager.config["servers"]), 1)
+
+    def test_a_browser_on_ipv6_or_no_ip_command_blocks_nothing(self):
+        for address in ("2001:db8::5", "", "nonsense"):
+            with mock.patch.object(self.manager.netinfo, "run_command", return_value=None):
+                self.manager.assert_panel_reachable("0.0.0.0/0", address)
 
     def test_no_conflict_check_while_the_port_is_invalid(self):
         body = {"server": {"name": "x", "port": 0, "subnet": "10.40.0.0/24"}}

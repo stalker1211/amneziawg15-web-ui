@@ -213,6 +213,12 @@ class NetInfo:
         except Exception:
             return service.strip()
 
+    def own_networks(self):
+        """The IPv4 networks this container is on, loopback too, without the servers' (wg-*)."""
+        output = self.run_command(["ip", "-4", "-o", "addr", "show"]) or ""
+        found = re.findall(r"^\d+:\s+(\S+)\s+inet\s+([\d.]+/\d+)", output, re.MULTILINE)
+        return [ipaddress.ip_network(cidr, strict=False) for name, cidr in found if not name.startswith("wg-")]
+
     def get_route_for_source_ip(self, source_ip, destination="1.1.1.1"):
         """Return Linux route decision for destination when source IP is forced."""
         result = {

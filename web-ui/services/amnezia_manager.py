@@ -11,7 +11,8 @@ What is in here, in file order (DEVELOPMENT.md §12 groups the methods by job):
   config store                                migrate_config_schema, load_config, save_config
   commands and key generation                 run_command, generate_*
   server creation, server .conf, live reload  create_wireguard_server, write_server_conf
-  form checks and warnings                    check_server_basics, *_warnings, assert_no_conflicts
+  form checks and warnings                    check_server_basics, *_warnings, assert_no_conflicts,
+                                              assert_panel_reachable
   server and client CRUD                      delete_server, add_wireguard_client, toggle_client_suspend
   client .conf and the outdated-config flag   generate_wireguard_client_config, config_fingerprint
   iptables, start/stop, live status           setup_iptables, start_server, get_server_status
@@ -1224,14 +1225,16 @@ class AmneziaManager:
             host=host,
         )
 
-    def create_wireguard_server(self, server_data):
-        """Create a new WireGuard server configuration with environment defaults"""
+    def create_wireguard_server(self, server_data, browser_ip=None):
+        """Create a new WireGuard server configuration with environment defaults.
+        `browser_ip`: who asks, for assert_panel_reachable."""
         server_name = self.sanitize_name(server_data.get("name"), "New Server")
         basics, errors = self.check_server_basics(server_data)
         if errors:
             raise ValueError(errors[0])
         port, subnet, mtu, dns_servers = basics["port"], basics["subnet"], basics["mtu"], basics["dns"]
         self.assert_no_conflicts(port, subnet)
+        self.assert_panel_reachable(subnet, browser_ip)
         endpoint_host = self.validate_endpoint_host(server_data.get("endpoint_host"))
 
         protocol = self.normalize_protocol(server_data.get("protocol"))
@@ -1811,6 +1814,21 @@ AllowedIPs = {client["client_ip"]}/32
                 continue  # a pre-existing bad subnet should not block new servers
             if network.overlaps(existing):
                 raise ValueError(f"Subnet {network} overlaps '{name}' ({existing})")
+
+    def assert_panel_reachable(self, subnet, browser_ip=None):
+        """Reject a subnet whose route would take the panel's own replies into the tunnel:
+        one with the address the panel is opened from, or over a network the container is on."""
+        network = ipaddress.ip_network(str(subnet), strict=False)
+        if is_valid_ip(browser_ip) and ipaddress.ip_address(browser_ip) in network:
+            raise ValueError(
+                f"Subnet {network} contains {browser_ip}, the address you open this panel from: "
+                "the panel would become unreachable"
+            )
+        for own in self.netinfo.own_networks():
+            if network.overlaps(own):
+                raise ValueError(
+                    f"Subnet {network} overlaps the panel's own network ({own}): the panel would become unreachable"
+                )
 
     def reapply_iptables_for_server(self, server):
         """Reapply iptables rules for a running server after networking changes."""

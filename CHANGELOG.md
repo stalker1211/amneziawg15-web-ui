@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Version 2.15.4 (unreleased)
+
+No device has to re-import its config.
+
+- **A new server's subnet cannot cut the panel off.** One that contains the address you open the panel from, or that
+  overlaps the container's own network, is refused with the reason. Servers you already have are left as they are.
+
 ## Version 2.15.3 (2026-12-29)
 
 No device has to re-import its config.
