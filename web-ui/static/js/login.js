@@ -5,10 +5,12 @@
     const SUN = SVG('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>');
     const MOON = SVG('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>');
 
-    // The panel's own choice (app.js getPreferredTheme), or else the system's.
+    // Where the app keeps its theme: login.html names it, as lan-dash has this file too.
+    const THEME_KEY = document.body.dataset.themeKey || '';
+    // The app's own choice (app.js getPreferredTheme), or else the system's.
     const prefersDark = () => {
         try {
-            const saved = localStorage.getItem('amnezia_theme');
+            const saved = localStorage.getItem(THEME_KEY);
             if (saved === 'dark' || saved === 'light') return saved === 'dark';
         } catch (_) {
             // ignore
@@ -16,9 +18,13 @@
         return window.matchMedia('(prefers-color-scheme: dark)').matches;
     };
     const isDark = () => document.body.classList.contains('dark');
+    const setDark = (/** @type {boolean} */ dark) => {
+        document.body.classList.toggle('dark', dark);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light'; // lan-dash's styles go by this
+    };
     // Now, as the body begins: nothing has been drawn.
     document.documentElement.classList.add('has-script');
-    document.body.classList.toggle('dark', prefersDark());
+    setDark(prefersDark());
 
     const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
     // Each row's colour where a run of brighter digits passes, and the rest: dark theme, light theme.
@@ -127,9 +133,9 @@
         };
         label();
         button.addEventListener('click', () => {
-            document.body.classList.toggle('dark');
+            setDark(!isDark());
             try {
-                localStorage.setItem('amnezia_theme', isDark() ? 'dark' : 'light');
+                localStorage.setItem(THEME_KEY, isDark() ? 'dark' : 'light');
             } catch (_) {
                 // ignore
             }

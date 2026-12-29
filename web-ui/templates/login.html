@@ -42,7 +42,7 @@
                 <span class="field-box"><label class="label" for="{{ id }}">{{ label }}</label><input id="{{ id }}" name="{{ id }}" type="password" class="field" autocomplete="{{ autocomplete }}" required><button type="button" class="icon-btn lg-script" data-eye="{{ id }}" aria-pressed="false" aria-label="Show the password" title="Show the password"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
 {%- endmacro %}
 
-<body class="bg-[#e9ebef] text-[14px] text-gray-900 dark:bg-[#111827] dark:text-[#e5e7eb] antialiased">
+<body data-theme-key="amnezia_theme" class="bg-[#e9ebef] text-[14px] text-gray-900 dark:bg-[#111827] dark:text-[#e5e7eb] antialiased">
     <!-- First in the body, and waited for: the theme is set before anything is drawn. -->
     <script src="{{ url_for('static', filename='js/login.js') }}"></script>
 

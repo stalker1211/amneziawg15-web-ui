@@ -96,7 +96,9 @@ class LoginPageTests(unittest.TestCase):
         first = re.search(r"<(?!!--)[a-z]+[^>]*>", body).group(0)
         self.assertIn("js/login.js", first)
         self.assertNotRegex(first, r"\b(async|defer)\b")
-        self.assertIn("amnezia_theme", (WEB_UI / "static" / "js" / "login.js").read_text(encoding="utf-8"))
+        # Under the panel's own key, or the two pages would each have a theme.
+        key = re.search(r'data-theme-key="([^"]+)"', html).group(1)
+        self.assertIn(f"localStorage.getItem('{key}')", (WEB_UI / "static" / "js" / "app.js").read_text(encoding="utf-8"))
 
     def test_what_needs_the_script_is_hidden_without_it(self):
         html = LOGIN.read_text(encoding="utf-8")
