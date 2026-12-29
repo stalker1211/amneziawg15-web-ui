@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Version 2.14.10 (2026-12-28)
+
+The sign-in's code is in files of its own, so that another panel can use it. Nothing changes in the panel, and no
+device has to re-import its config.
+
 ## Version 2.14.9 (2026-12-28)
 
 A sign-in page in place of the browser's own prompt, which iPhone and iPad could not fill. No device has to
