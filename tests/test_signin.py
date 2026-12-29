@@ -40,7 +40,7 @@ class BrowserNameTests(unittest.TestCase):
             ),
             (
                 f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) {webkit} Version/27.3 Safari/605.1.15",
-                "Safari on macOS or iPadOS",
+                "Safari on macOS",
             ),
             ("Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0", "Firefox on Linux"),
             ("curl/8.17.0", "Another browser"),

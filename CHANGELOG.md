@@ -24,8 +24,8 @@ re-import its config.
   `admin`, or as `NGINX_USER` says.
 - **A sign-in lasts 30 days**, or 14 without use, and over restarts and updates. A changed password or user name ends
   every other one.
-- **Who is signed in** is in ⚙ → Access: the browser, its address, since when and last used, with *Sign out* for
-  this one and an × for any other.
+- **Who is signed in** is in ⚙ → Access: this browser first, then the others, each with its address and flag, since
+  when and last used; the tooltip says when it ends. *Sign out* is for this one, an × for any other.
 - A sign-in, a sign-out and an ended sign-in are in Activity, beside the failed ones, and in Telegram with
   *Everything*.
 

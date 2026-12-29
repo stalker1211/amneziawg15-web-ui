@@ -42,7 +42,7 @@ class TipUi {
         const tips = {
             server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip, band: this.bandTip,
             events: this.eventsTip, egress: this.egressTip, 'egress-part': this.egressPart, 'dns-part': this.dnsPart, 'public-ip': this.publicIpTip,
-            diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip,
+            diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip, signin: this.signinTip,
             servers: this.serversTip, clients: this.clientsTip, traffic: this.trafficTip,
         };
         Object.entries(tips).forEach(([name, tip]) => window.Ui.registerTip(name, (el) => tip.call(this, el)));
@@ -386,10 +386,29 @@ class TipUi {
         const S = window.ServerUi;
         const safe = (v) => this.escapeHtml(v ?? '');
         const ip = el.dataset.addr;
+        if (S.addrClass(ip) === 'addr-lan') return this.tipHtml(`<span class="whitespace-nowrap addr-lan">${safe(ip)}</span>`, []); // no place to look up
         const geo = this.geo.get(ip);
         if (!geo) this.lookupGeo(ip);
         return this.tipHtml(`<span class="whitespace-nowrap">${S.flagHtml(geo?.cc)}<span class="${S.addrClass(ip)}">${safe(ip)}</span></span>`,
             !geo ? ['looking up…'] : geo.place || geo.owner ? [safe(geo.place), safe(geo.owner)] : ['no place known']);
+    }
+
+    // A line of ⚙ → Access's sign-ins: one end, whichever of the two comes first (core/tickets.py:
+    // 30 days after the sign-in, 14 after the last use). This browser is in use, so its 30 days count.
+    /** @this {AmneziaApp} */
+    signinTip(el) {
+        const S = window.ServerUi;
+        const signin = this.signins.find((s) => s.id === el.dataset.signin);
+        if (!signin) return '';
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const DAY = 86400, last = signin.issued + 30 * DAY, idle = signin.used + 14 * DAY;
+        const unused = !signin.this && idle < last;
+        const when = (at) => `${safe(S.stamp(at))} · ${safe(S.ago(at))}`;
+        return this.tipHtml(`<strong>${safe(signin.browser)}</strong>${signin.this ? ' · this browser' : ''}`, [
+            `Signed in ${when(signin.issued)}`,
+            signin.this ? '' : `Last used ${when(signin.used)}`,
+            `Ends ${safe(S.stamp(unused ? idle : last))}${unused ? ' · unless used' : ''}`,
+        ]);
     }
 
     // --- the strip --------------------------------------------------------------------------

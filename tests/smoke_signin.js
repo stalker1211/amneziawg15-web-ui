@@ -167,7 +167,7 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     check('the open drawer counts the other browser, folded', counted && await folded());
     await page.click('#s-signins-fold');
     const rows = await page.$$eval('#s-signins .row-name', (all) => all.map((e) => e.textContent));
-    check('a click unfolds it, the focus stays', !await folded() && rows.join() === 'Safari on iPhone' && await page.evaluate(() => document.activeElement.id) === 's-signins-fold', rows);
+    check('a click unfolds it, the focus stays', !await folded() && rows.length === 2 && rows[1] === 'Safari on iPhone' && await page.$eval('#s-signins', (e) => /this browser/.test(e.textContent)) && await page.evaluate(() => document.activeElement.id) === 's-signins-fold', rows);
     await page.click('[data-action="end-signin"]');
     await page.waitForSelector('#end-current');
     check('ending one waits for a password', await page.$eval('#endSave', (e) => /** @type {HTMLButtonElement} */ (e).disabled));

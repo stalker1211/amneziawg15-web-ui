@@ -61,14 +61,13 @@ TRIES = 10
 
 
 def browser_name(user_agent):
-    """ "Chrome on Windows", in words of our own: the header is whatever the visitor sent."""
+    """ "Chrome on Windows", in words of our own: the header is whatever the visitor sent.
+    An iPad's Safari calls itself a Mac's, and is shown as that."""
 
     def first(table):
         return next((name for name, marks in table if any(mark in user_agent for mark in marks)), None)
 
     browser, system = first(BROWSERS), first(SYSTEMS)
-    if browser == "Safari" and system == "macOS":
-        system = "macOS or iPadOS"  # an iPad's Safari calls itself a Mac's
     return " on ".join(filter(None, (browser or "Another browser", system)))
 
 

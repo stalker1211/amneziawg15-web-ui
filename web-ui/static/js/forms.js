@@ -1528,6 +1528,8 @@ class FormUi {
         if ((saved.changed || []).some((key) => key.startsWith('geoip'))) {
             // Every place and flag on the page is the old source's, or not to be shown.
             this.geo.clear();
+            this.paintSettings('access');
+            this.placeSignins();
             this.currentPublicIpCountryCode = '';
             this.loadServers();
         }
@@ -1875,33 +1877,47 @@ class FormUi {
         return this.rowLine(this.pinnedShort(variables));
     }
 
-    // ⚙ → Access: who is signed in on the page. The other browsers fold out, a line each with its
-    // way out; a phone has no room for since when, which the × dialog says. One that came with the
-    // password has no ticket and is not among them.
+    // ⚙ → Access: who is signed in on the page. They fold out, a line each: this browser first,
+    // the others with their way out. A phone has no room for since when, which the × dialog says.
+    // One that came with the password has no ticket and is not among them.
     /** @this {AmneziaApp} */
     signinRows() {
         if (!this.signins.length) return '';
         const safe = (v) => this.escapeHtml(v ?? '');
         const S = window.ServerUi;
-        const others = this.signins.filter((s) => !s.this), mine = others.length < this.signins.length;
-        const open = this.signinsOpen && others.length > 0;
-        const fold = `<button type="button" id="s-signins-fold" class="underline decoration-dotted underline-offset-2" data-action="toggle-signins" aria-expanded="${open}" aria-controls="s-signins">${others.length} ${mine ? 'other' : 'browser'}${others.length === 1 ? '' : 's'}</button>`;
-        const who = !others.length ? 'This browser only' : mine ? `This browser and ${fold}` : fold;
+        const others = this.signins.filter((s) => !s.this), own = this.signins.filter((s) => s.this), mine = own.length > 0;
+        const open = this.signinsOpen;
+        const count = `${others.length} ${mine ? 'other' : 'browser'}${others.length === 1 ? '' : 's'}`;
+        const words = !others.length ? 'This browser only' : mine ? `This browser and ${count}` : count;
+        const fold = `<button type="button" id="s-signins-fold" class="underline decoration-dotted underline-offset-2" data-action="toggle-signins" aria-expanded="${open}" aria-controls="s-signins">${words}</button>`;
         const quiet = `text-xs whitespace-nowrap ${this.toneClass('')}`;
-        const rows = others.map((s) => `
-            <span class="row-name truncate" title="${safe(s.browser)}">${safe(s.browser)}</span>
-            <span class="text-xs truncate" title="${safe(s.address)}">${S.addr(s.address, safe)}</span>
-            <span class="${quiet} hidden sm:block">since ${safe(S.stamp(s.issued))}</span>
-            <span class="${quiet}" title="Last used">${safe(S.ago(s.used))}</span>
-            <button type="button" id="s-end-${safe(s.id)}" class="icon-btn icon-btn-sm" data-action="end-signin" data-signin="${safe(s.id)}" aria-label="End the sign-in of ${safe(s.browser)}" title="End this sign-in">${window.Ui.icon('x', 'w-3.5 h-3.5')}</button>`);
-        return `${this.formRow('Signed in', this.rowLine(who, { title: 'Signed in\nA sign-in ends after 30 days, or 14 without use.' }),
+        const tip = (s) => ` data-tip="signin" data-signin="${safe(s.id)}" title="${safe(s.browser)}"`;
+        const rows = [...own, ...others].map((s) => `
+            <span class="row-name truncate"${tip(s)}>${safe(s.browser)}</span>
+            <span class="text-xs truncate"${S.addrTip(s.address, safe)}>${S.placedAddr(s.address, safe, this.geo.get(S.hostOf(s.address))?.cc)}</span>
+            <span class="${quiet} hidden sm:block"${tip(s)}>since ${safe(S.stamp(s.issued))}</span>
+            ${s.this ? `<span class="col-span-2 leading-7 text-xs whitespace-nowrap ${this.toneClass('good')}"${tip(s)}>this browser</span>` : `<span class="${quiet}"${tip(s)}>${safe(S.ago(s.used))}</span>
+            <button type="button" id="s-end-${safe(s.id)}" class="icon-btn icon-btn-sm" data-action="end-signin" data-signin="${safe(s.id)}" aria-label="End the sign-in of ${safe(s.browser)}" title="End this sign-in">${window.Ui.icon('x', 'w-3.5 h-3.5')}</button>`}`);
+        return `${this.formRow('Signed in', this.rowLine(fold, { title: 'Signed in\nA sign-in ends after 30 days, or 14 without use.' }),
             mine ? '<button type="button" id="s-sign-out" class="btn btn-secondary" data-action="sign-out">Sign out</button>' : '')}
-            <div id="s-signins"${open ? '' : ' hidden'}><div class="grid grid-cols-[minmax(0,1fr)_fit-content(8rem)_auto_auto] sm:grid-cols-[minmax(0,1fr)_fit-content(9rem)_auto_auto_auto] items-center gap-x-3 max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]">${rows.join('')}</div></div>`;
+            <div id="s-signins"${open ? '' : ' hidden'}><div class="grid grid-cols-[auto_minmax(7rem,1fr)_auto_auto] sm:grid-cols-[auto_minmax(7rem,1fr)_auto_auto_auto] items-center gap-x-2 sm:gap-x-3 max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]">${rows.join('')}</div></div>`;
     }
 
     /** @this {AmneziaApp} */
     toggleSignins() {
         this.signinsOpen = !this.signinsOpen;
+        this.paintSettings('access');
+        this.placeSignins();
+    }
+
+    // The flags of the unfolded list: an address that nothing on the page placed is asked once.
+    /** @this {AmneziaApp} */
+    async placeSignins() {
+        const S = window.ServerUi;
+        const unknown = !this.signinsOpen ? [] : this.signins.filter((s) => S.addrClass(s.address) === 'addr-net')
+            .map((s) => S.hostOf(s.address)).filter((ip) => !this.geo.has(ip));
+        if (!unknown.length) return;
+        await Promise.all(unknown.map((ip) => this.lookupGeo(ip)));
         this.paintSettings('access');
     }
 
@@ -1915,6 +1931,7 @@ class FormUi {
             return; // the list stays as it was
         }
         this.paintSettings('access');
+        this.placeSignins();
     }
 
     /** @this {AmneziaApp} */
