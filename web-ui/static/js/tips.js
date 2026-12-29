@@ -12,7 +12,7 @@
 
 class TipUi {
     static DAY_KEPT_MS = 5 * 60 * 1000;
-    static DAY_WIDTH = 280;
+    static DAY_WIDTH = 260;
 
     // `head` and every line and cell already escaped.
     tipHtml(head, lines = [], extra = '') {

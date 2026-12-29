@@ -229,8 +229,8 @@
     .tip-next { @apply mt-1 text-gray-600 dark:text-[#98a6ba]; }
     [data-tap] { touch-action: manipulation; }
     /* The last 24 hours; its height kept while they load, so the tip does not jump. */
-    .tip-day { width: 280px; margin-top: 6px; }
-    .tip-narrow { max-width: 280px; overflow-wrap: anywhere; } /* a client's and a server's: a long name, place or IPv6 wraps */
+    .tip-day { width: 260px; margin-top: 6px; }
+    .tip-narrow { max-width: 260px; overflow-wrap: anywhere; } /* a client's and a server's: a long name, place or IPv6 wraps */
     .tip-day:empty { height: 58px; }
     .tip-axis { @apply text-gray-600 dark:text-[#98a6ba]; display: flex; justify-content: space-between; font-size: 11px; }
     .tip .tx { border-collapse: collapse; }
