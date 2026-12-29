@@ -1,6 +1,9 @@
 """Tests for routes/signin.py: signing in on the page, what nginx asks about a ticket, the way
 out, and the list of sign-ins. The gate itself, nginx's side, is tried on a container
 (tests/gate_check.py); tests/test_guards.py pins its text.
+
+lan-dash copies this file with the sign-in's and runs it on its own tests/support.py: what only
+the panel has (its settings, its servers) is in tests/test_signin_panel.py.
 """
 
 import base64
@@ -15,7 +18,6 @@ from pathlib import Path
 from unittest import mock
 
 from core.access import Access, WrongPassword
-from core.settings import Settings
 from core.tickets import END
 from routes.signin import TRIES, browser_name
 
@@ -54,12 +56,15 @@ class BrowserNameTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class SignInCase(unittest.TestCase):
     def setUp(self):
-        manager = build_manager(settings=Settings({}))
+        manager = self.make_manager()
         self.access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
         self.write(PASSWORD)
         self.app, self.manager = build_app(manager=manager, access=self.access)
         self.cookie = self.app.signin.cookie
         self.file = Path(manager.config_dir, "web_tickets.json")
+
+    def make_manager(self):
+        return build_manager()
 
     def write(self, password, user="admin"):
         """As start.sh does at boot, past Access.change."""
@@ -89,12 +94,11 @@ class SignInCase(unittest.TestCase):
 
 class SignInTests(SignInCase):
     def test_the_page_tells_a_stranger_nothing(self):
-        self.manager.create_wireguard_server({"name": "Secret server", "auto_start": False})
         response = self.browser().get("/login")
         self.assertEqual((response.status_code, response.headers["Cache-Control"]), (200, "no-store"))
         self.assertNotIn("Set-Cookie", response.headers)
         text = response.get_data(as_text=True)
-        for told in ("Secret server", self.manager.public_ip, "appConfig", "?v=", "admin", ">test<"):
+        for told in ("appConfig", "?v=", "admin", ">test<"):
             self.assertNotIn(told, text)
 
     def test_what_password_managers_look_for(self):
@@ -220,8 +224,7 @@ class SignInTests(SignInCase):
         response = self.sign_in(client)
         token = re.match(rf"{self.cookie}=([^;]+)", response.headers["Set-Cookie"]).group(1)
         self.assertNotIn(token, response.get_data(as_text=True))
-        for path in ("/api/signins", "/api/activity", "/api/settings"):
-            self.assertNotIn(token, client.get(path).get_data(as_text=True), path)
+        self.assertNotIn(token, client.get("/api/signins").get_data(as_text=True))
         for file in Path(self.manager.config_dir).rglob("*"):
             if file.is_file():
                 self.assertNotIn(token.encode(), file.read_bytes(), file)
@@ -259,63 +262,6 @@ class SignInTests(SignInCase):
         self.assertNotIn(line, self.browser().get("/login").get_data(as_text=True))
 
 
-class ChangedPasswordTests(SignInCase):
-    NEW = "another-harbor-friday"
-
-    def change(self, client, **access):
-        return client.post("/api/settings", json={"access": {"current_password": PASSWORD, **access}})
-
-    def test_the_tab_that_changed_it_goes_on_and_the_others_end(self):
-        for change in ({"password": self.NEW}, {"user": "dmitry"}):
-            with self.subTest(change):
-                self.write(PASSWORD)
-                mine, other = self.signed_in(), self.signed_in()
-                old, closed = mine.get_cookie(self.cookie).value, self.manager.events.closed
-                response = self.change(mine, **change)
-                self.assertEqual((response.status_code, response.get_json()["signed_in"]), (200, True))
-                self.assertNotEqual(mine.get_cookie(self.cookie).value, old)
-                self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
-                self.assertEqual(self.manager.events.closed, closed + 1)
-                thief = self.browser()
-                thief.set_cookie(self.cookie, old)
-                self.assertEqual(self.checked(thief), 401)
-
-    def test_a_name_changed_back_brings_no_sign_in_back(self):
-        mine, other = self.signed_in(), self.signed_in()
-        self.assertEqual(self.change(mine, user="dmitry").status_code, 200)
-        # `other` asks nothing meanwhile, and the hash is kept: the old line comes back exactly.
-        self.assertEqual(self.change(mine, user="admin").status_code, 200)
-        self.assertEqual((self.checked(mine), self.checked(other)), (204, 401))
-        self.assertIn("has ended", other.get("/login").get_data(as_text=True))
-
-    def test_without_a_ticket_none_is_given(self):
-        # A script, or a browser that still sends the password.
-        response = self.change(self.browser(), password=self.NEW)
-        self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (200, None))
-        self.assertFalse(response.get_json()["signed_in"])  # the page then leads to /login
-
-    def test_a_refused_change_leaves_everybody_in(self):
-        mine = self.signed_in()
-        for refused in (
-            {"current_password": "wrong", "password": self.NEW},
-            {"password": "short"},
-            {"password": "Password123"},
-        ):
-            response = self.change(mine, **refused)
-            self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (400, None))
-        self.assertEqual((self.checked(mine), self.manager.events.closed), (204, 0))
-
-    def test_the_monitor_s_password_and_the_settings_end_nothing(self):
-        mine = self.signed_in()
-        for body in (
-            {"monitor": {"current_password": PASSWORD, "password": "wall-screen-of-mine"}},
-            {"settings": {"geoip": False}},
-        ):
-            response = mine.post("/api/settings", json=body)
-            self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (200, None))
-        self.assertEqual(self.checked(mine), 204)
-
-
 class FirstPasswordTests(SignInCase):
     """While the password is `changeme` there is none yet: the page asks for the first one, and
     nothing else opens."""
@@ -344,7 +290,7 @@ class FirstPasswordTests(SignInCase):
         self.assertEqual((response.status_code, response.headers["Cache-Control"]), (200, "no-store"))
         self.assertNotIn("Set-Cookie", response.headers)
         text = response.get_data(as_text=True)
-        self.assertIn("This panel has no password yet.", text)
+        self.assertIn("has no password yet.", text)
         self.assertIn("You will sign in as admin.", text)
         self.assertRegex(text, r'<form[^>]*method="post"[^>]*action="/login"')
         self.assertEqual(text.count('autocomplete="new-password"'), 2)
@@ -356,15 +302,6 @@ class FirstPasswordTests(SignInCase):
         text = self.browser().get("/login").get_data(as_text=True)
         self.assertIn("You will sign in as &lt;b&gt;ops&lt;/b&gt;.", text)
 
-    def test_the_api_answers_403_and_the_summary_goes_on(self):
-        client = self.browser()
-        for method, path in (("GET", "/api/servers"), ("GET", "/api/events"), ("GET", "/api/settings"), ("POST", "/api/settings"),
-                             ("POST", "/api/logout"), ("DELETE", "/api/servers/x"), ("GET", "/api/nothing")):  # fmt: skip
-            response = client.open(path, method=method, json={})
-            self.assertEqual(response.status_code, 403, path)
-            self.assertIn("no password of its own", response.get_json()["error"])
-        self.assertEqual(client.get("/api/summary").status_code, 200)  # a credential of its own
-
     def test_choosing_opens_the_panel(self):
         client, other = self.browser(), self.browser()
         response = self.choose(client, self.NEW)
@@ -372,7 +309,7 @@ class FirstPasswordTests(SignInCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertTrue(self.access.verify(self.NEW))
         self.assertEqual((self.checked(client), self.checked(other)), (204, 401))
-        self.assertEqual(client.get("/api/servers").status_code, 200)
+        self.assertEqual(client.get("/api/signins").status_code, 200)
         self.assertIsNone(self.panel())
         # Who chose it is in Activity, as whoever signs in.
         signed_in = ("auth.ok", {"address": "192.0.2.7", "browser": "Chrome on Windows"})
@@ -385,7 +322,7 @@ class FirstPasswordTests(SignInCase):
             response = self.sign_in(self.browser(), password)
             self.assertEqual(response.status_code, 403)
             self.assertNotIn("Set-Cookie", response.headers)
-            self.assertIn("This panel has no password yet.", response.get_data(as_text=True))
+            self.assertIn("has no password yet.", response.get_data(as_text=True))
         self.assertEqual(self.events(), [])
 
     def test_a_form_on_another_site_chooses_nothing(self):
@@ -565,7 +502,7 @@ class OpenPageTests(SignInCase):
 
     def test_two_panels_on_one_host_keep_their_own_sign_ins(self):
         # A cookie ignores the port: with one name for both, each sign-in threw the other panel out.
-        manager = build_manager(settings=Settings({}))
+        manager = self.make_manager()
         other_access = Access(os.path.join(manager.config_dir, ".htpasswd"), environ={})
         Path(other_access.path).write_text(Path(self.access.path).read_text(encoding="utf-8"), encoding="utf-8")
         other, _ = build_app(manager=manager, access=other_access)
