@@ -48,7 +48,8 @@ def routes():
     """(method, path) of every route, from the app the tests build; `/` is app.py's own."""
     from tests.support import build_app, build_manager  # puts web-ui/ on sys.path
 
-    from core.settings import Access, Settings  # isort: skip
+    from core.access import Access  # isort: skip
+    from core.settings import Settings  # isort: skip
 
     app, _ = build_app(
         manager=build_manager(settings=Settings({})), access=Access(str(Path(tempfile.mkdtemp()) / ".htpasswd"), environ={})

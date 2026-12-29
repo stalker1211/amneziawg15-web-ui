@@ -21,8 +21,9 @@ from unittest import mock
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,wrong-import-order
 import tests.support  # noqa: F401 -- puts web-ui on the path
 
-from core.helpers import HttpsResponse  # isort: skip -- after tests.support
-from core.settings import Access, Settings  # isort: skip
+from core.access import Access  # isort: skip -- after tests.support
+from core.helpers import HttpsResponse  # isort: skip
+from core.settings import Settings  # isort: skip
 from services import telegram  # isort: skip
 from services.activity import LEVELS, Activity, utc_stamp  # isort: skip
 from services.telegram import Telegram, line, wanted  # isort: skip

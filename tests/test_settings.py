@@ -1,4 +1,4 @@
-"""Tests for panel settings (core/settings.py, routes/settings.py).
+"""Tests for panel settings (core/settings.py, core/access.py, routes/settings.py).
 
 The rule under test: a set, non-empty environment variable pins a setting and writes
 it through into web_config.json; otherwise the stored value; otherwise the built-in
@@ -17,8 +17,9 @@ from pathlib import Path
 from unittest import mock
 
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,wrong-import-order
+from core.access import Access
 from core.passwords import COMMON, weakness
-from core.settings import Access, Settings
+from core.settings import Settings
 
 from tests.support import build_app, build_manager
 

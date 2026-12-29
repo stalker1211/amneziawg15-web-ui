@@ -19,7 +19,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core.settings import Access, Settings
+from core.access import Access
+from core.settings import Settings
 
 from tests.support import HEADER_PROTECTION_KEY, WEB_UI_DIR, SystemPaths, build_app, build_manager, build_real_manager
 from tests.test_traffic_parsing import interface_line, peer_line

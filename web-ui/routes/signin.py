@@ -28,9 +28,9 @@ import time
 from collections import deque
 from contextlib import contextmanager
 
+from core.access import WrongPassword
 from core.helpers import sanitize_config_value
 from core.logging_setup import get_logger
-from core.settings import WrongPassword
 from core.tickets import END
 from flask import Blueprint, jsonify, make_response, redirect, render_template, request
 

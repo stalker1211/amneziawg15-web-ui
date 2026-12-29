@@ -5,12 +5,13 @@ import os
 import time
 from urllib.parse import quote
 
+from core.access import Access
 from core.events import EventBroadcaster
 from core.guards import install_guards
 from core.helpers import to_bool
 from core.logging_setup import configure_logging, get_logger
 from core.runtime import create_flask_app, install_stop_handler, run_web_ui
-from core.settings import Access, Settings, retired_variables
+from core.settings import Settings, retired_variables
 from core.tickets import Tickets
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes

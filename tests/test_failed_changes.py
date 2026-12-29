@@ -35,7 +35,8 @@ def full_volume():
 
 class _Base(unittest.TestCase):
     def setUp(self):
-        from core.settings import Access, Settings
+        from core.access import Access
+        from core.settings import Settings
 
         self.paths = SystemPaths().start(self)
         # No stdout file for the events: only the config and the .conf are of interest.

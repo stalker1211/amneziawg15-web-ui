@@ -31,11 +31,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "web-ui"))
 
+from core.access import Access
 from core.events import EventBroadcaster
 from core.guards import install_guards
 from core.helpers import to_bool
 from core.runtime import create_flask_app
-from core.settings import Access, Settings
+from core.settings import Settings
 from core.tickets import Tickets
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes

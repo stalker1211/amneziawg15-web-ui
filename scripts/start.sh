@@ -10,7 +10,7 @@ if [ -n "$NGINX_PORT" ] && [ "$NGINX_PORT" != "80" ]; then
 fi
 
 # The Basic Auth credential lives on the volume (/etc/amnezia/.htpasswd), where nginx
-# reads it and the panel's settings drawer changes it (core/settings.py Access). One
+# reads it and the panel's settings drawer changes it (core/access.py). One
 # rule, as for every setting: NGINX_PASSWORD, when set, writes through at every boot
 # (and doubles as recovery: set it, restart, remove it); otherwise the stored one
 # stays; with neither it is admin/changeme, by whose hash the panel knows that it has none yet: it
@@ -78,7 +78,7 @@ fi
 # and nothing else (config/nginx.conf). The same rule, with no default: MONITOR_PASSWORD
 # writes through, otherwise the stored one stays, and with neither there is none and
 # nginx refuses the summary. The settings drawer sets and removes it too
-# (core/settings.py Access).
+# (core/access.py).
 MONITOR_HTPASSWD=/etc/amnezia/.htpasswd-monitor
 if [ -n "${MONITOR_PASSWORD:-}" ]; then
     if ! hash=$(hash_password "$MONITOR_PASSWORD"); then
@@ -86,7 +86,7 @@ if [ -n "${MONITOR_PASSWORD:-}" ]; then
         exit 1
     fi
     write_htpasswd "$MONITOR_HTPASSWD" monitor "$hash" && echo "Monitor sign-in: on, password from MONITOR_PASSWORD"
-    # Settings refuses this (core/settings.py Access); a boot only says so.
+    # Settings refuses this (core/access.py); a boot only says so.
     if password_is "$MONITOR_PASSWORD" "$HTPASSWD"; then
         echo "WARNING: MONITOR_PASSWORD is the panel's own password: a dashboard that has it can sign in to everything" >&2
     fi

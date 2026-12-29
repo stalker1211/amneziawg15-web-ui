@@ -14,7 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core.settings import Access, Settings, WrongPassword
+from core.access import Access, WrongPassword
+from core.settings import Settings
 from core.tickets import END
 from routes.signin import TRIES, browser_name
 

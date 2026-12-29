@@ -5,8 +5,8 @@ import ipaddress
 import os
 import re
 
+from core.access import Access
 from core.logging_setup import get_logger
-from core.settings import Access
 from flask import Blueprint, abort, jsonify, request, send_file
 from services.activity import field_changes
 from services.countries import check_warning, warning_of

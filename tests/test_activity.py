@@ -430,7 +430,8 @@ class ChangeEventTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class SettingsEventTests(unittest.TestCase):
     def setUp(self):
-        from core.settings import Access, Settings
+        from core.access import Access
+        from core.settings import Settings
 
         path = os.path.join(tempfile.mkdtemp(prefix="awg-activity-"), "events.log")
         manager = build_manager(settings=Settings({}), activity_path=path)
