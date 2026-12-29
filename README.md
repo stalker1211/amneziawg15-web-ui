@@ -110,7 +110,8 @@ kept every 5 s for an hour, per minute for a day and per hour for 7 days. A rest
 container leaves only a gap in it, and the clients keep their Last seen and place; a crash or a
 power cut takes at most the last hour. A server's totals, beside its
 graph, are its interface's kernel counters since it started, so clients deleted since still
-count.
+count. A server's Traffic graph marks what changed on it (a restart, new parameters, a new IP);
+**Events** hides the marks, and the browser remembers it.
 
 Under **Egress** a card shows where the clients' traffic leaves, and under **DNS** the
 address they are given and who really answers it. *Leak*: their names go to your own

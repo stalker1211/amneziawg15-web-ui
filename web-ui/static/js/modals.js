@@ -17,6 +17,25 @@ class ModalUi {
         'server.stop', 'server.start'];
     static CLIENT_MARKS = new Set(['client.keys', 'client.params', 'client.suspend', 'client.resume']);
 
+    // The Traffic dialog's Events checkbox, remembered in this browser; on until unticked.
+    static EVENTS_KEY = 'amnezia_traffic_events';
+
+    static eventsShown() {
+        try {
+            return localStorage.getItem(ModalUi.EVENTS_KEY) !== 'off';
+        } catch (_) {
+            return true;
+        }
+    }
+
+    static keepEventsShown(shown) {
+        try {
+            localStorage.setItem(ModalUi.EVENTS_KEY, shown ? 'on' : 'off');
+        } catch (_) {
+            // ignore
+        }
+    }
+
     // A client.params event of nothing but its country warning, which is the panel's alone: no
     // config changed with it, nor any traffic.
     static PANEL_FIELDS = new Set(['Country warning', 'Countries']);
@@ -307,7 +326,7 @@ class ModalUi {
         if (!server) return;
         const safe = (v) => this.escapeHtml(v ?? '');
         const { C } = window.Charts;
-        const view = { serverId, range, laid: '', data: null, hover: null, emph: null, pinned: null, seq: 0, timer: null };
+        const view = { serverId, range, events: ModalUi.eventsShown(), laid: '', data: null, hover: null, emph: null, pinned: null, seq: 0, timer: null };
         this.trafficView = view;
         const count = (server.clients || []).length;
         const box = window.Ui.openDialog(`
@@ -321,6 +340,7 @@ class ModalUi {
                     <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs ${C.text2}">
                         <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-0.5 rounded-full ${C.dKey}"></span>Download, to the devices</span>
                         <span class="inline-flex items-center gap-1.5"><span class="w-3.5 h-0.5 rounded-full ${C.uKey}"></span>Upload, from the devices</span>
+                        <label class="inline-flex items-center gap-1.5 py-1 cursor-pointer" title="Mark on the graph what changed on the server"><input id="trafficEvents" type="checkbox" class="w-3.5 h-3.5 accent-purple-600 dark:accent-[#a78bfa] cursor-pointer" ${view.events ? 'checked' : ''}>Events</label>
                     </div>
                 </div>
                 <p id="trafficSummary" class="text-sm text-gray-900 dark:text-[#e5e7eb]">Loading…</p>
@@ -343,6 +363,12 @@ class ModalUi {
             this.renderTrafficRange(view);
             this.loadServerTraffic(view);
         }));
+        const events = /** @type {HTMLInputElement} */ (document.getElementById('trafficEvents'));
+        events.addEventListener('change', () => {
+            view.events = events.checked;
+            ModalUi.keepEventsShown(view.events);
+            this.drawTrafficPlot(view);
+        });
         view.timer = setInterval(() => this.loadServerTraffic(view), 60000);
         this.renderTrafficRange(view);
         this.loadServerTraffic(view);
@@ -580,7 +606,7 @@ class ModalUi {
             emph: emphRow ? { down: gapped.series[2], up: gapped.series[3] } : null,
             dTop, uTop, grid: gridY, width: 2, split,
         });
-        const marks = this.trafficMarks(view, xOf, t0, t1, w);
+        const marks = view.events ? this.trafficMarks(view, xOf, t0, t1, w) : [];
         view.geo = { g: m.g, xOf, w, down, up, rows, marks };
         plot.innerHTML = m.svg + marks.map((mark) => this.trafficMarkHtml(mark)).join('');
 

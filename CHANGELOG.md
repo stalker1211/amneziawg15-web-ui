@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Version 2.15.3 (unreleased)
+
+No device has to re-import its config.
+
+- **Events** in the Traffic dialog shows or hides the event marks on the graph. On by default; the browser
+  remembers it.
+
 ## Version 2.15.2 (2026-12-29)
 
 No device has to re-import its config.

@@ -1360,6 +1360,20 @@ function check(label, condition, detail) {
         out.since = /^Kept since \d+ [A-Z][a-z]{2} \d\d:\d\d: /.test(document.getElementById('trafficSince').textContent);
         out.noPoints = /started/.test(hover(at('12'))) && /No data/.test(document.getElementById('trafficTip').textContent) && hover(5) === '';
         view.data = data;
+        amneziaApp.drawTrafficPlot(view);
+        // Events unticked: no mark and none in the readout, also when opened again; ticked: back.
+        const events = () => /** @type {HTMLInputElement} */ (document.getElementById('trafficEvents'));
+        const x = at('16 17 18');
+        out.onByDefault = events().checked && localStorage.getItem('amnezia_traffic_events') === null;
+        events().click();
+        out.unticked = shown() === '' && hover(x) === '';
+        window.Ui.closeDialog();
+        amneziaApp.showServerTraffic(server.id, '1h');
+        await pause(900);
+        out.remembered = !events().checked && shown() === '';
+        events().click();
+        out.tickedAgain = shown() !== '' && localStorage.getItem('amnezia_traffic_events') === 'on';
+        localStorage.removeItem('amnezia_traffic_events');
         amneziaApp.recentActivity = ring;
         window.Ui.closeDialog();
         return out;
