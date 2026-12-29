@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Version 2.15.3 (unreleased)
+## Version 2.15.3 (2026-12-29)
 
 No device has to re-import its config.
 

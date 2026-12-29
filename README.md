@@ -9,7 +9,7 @@ Docker container.
 
 New: a [sign-in page](#security) that password managers fill, on iPhone and iPad too, and a list of who is signed in. Coming from an older version? Read [what changes](CHANGELOG.md) first.
 
-Current version: **2.15.2**
+Current version: **2.15.3**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -236,7 +236,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.15.2` and so on pin a release; the version under the page heading shows
+newest build, `:2.15.3` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables
