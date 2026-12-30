@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Version 2.15.6 (unreleased)
+## Version 2.15.6 (2026-12-29)
 
 No device has to re-import its config.
 
@@ -8,6 +8,7 @@ No device has to re-import its config.
   panel's ⚙ → About. One line says "9 of 9 in place" and unfolds them in columns, with the verdicts in colour; hover the
   line for the whole list as iptables has it, or a row for its own line. They are read again after each switch, and a
   wrong count opens by itself.
+- A server's settings: even lines in the Overview, and a shorter notice over Protocol and transport.
 
 ## Version 2.15.5 (2026-12-29)
 

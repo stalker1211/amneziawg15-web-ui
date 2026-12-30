@@ -9,7 +9,7 @@ Docker container.
 
 **New: [passkeys](#passkeys).** Sign in with Face ID, Touch ID or your device's PIN instead of the password. Coming from an older version? Read [what changes](CHANGELOG.md) first.
 
-Current version: **2.15.5**
+Current version: **2.15.6**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -237,7 +237,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.15.5` and so on pin a release; the version under the page heading shows
+newest build, `:2.15.6` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables
