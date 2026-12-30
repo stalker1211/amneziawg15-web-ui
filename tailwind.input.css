@@ -135,6 +135,15 @@
     /* Shown here, changed elsewhere (what a client takes from its server): a grey edge and quiet text. */
     .read-only { @apply rounded-[3px] border-l-[3px] border-gray-400 bg-gray-100 px-3 py-[7px] text-xs leading-[18px] text-gray-600
         dark:border-[#64748b] dark:bg-[#232e3f] dark:text-[#98a6ba]; }
+    /* iptables rules, in a server's settings and in their tips: only the verdict and the addresses coloured. */
+    .rules { @apply overflow-x-auto font-mono text-[11.5px] leading-[19px] whitespace-nowrap; }
+    .rules td { @apply p-0 pr-3.5; }
+    .rules td:last-child { @apply pr-0; }
+    .rule-drop { @apply text-red-700 dark:text-[#f87171]; }
+    .rule-accept { @apply text-green-700 dark:text-[#4ade80]; }
+    .rule-nat { @apply text-purple-700 dark:text-[#c084fc]; }
+    .rule-option { @apply text-gray-500 dark:text-[#8b9ab0]; }
+    .tip .rules { @apply whitespace-normal; }
     .drawer-body .btn { @apply px-[9px]; }
     /* The title of a disabled field (the label comes right before it) is muted too. */
     .label:has(+ .field:disabled) { @apply text-gray-500 dark:text-[#7b8aa1]; }

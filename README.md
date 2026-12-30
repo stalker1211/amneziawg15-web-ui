@@ -488,7 +488,7 @@ at once (100, then 5 a second from an address).
 | GET | `/api/system/status` | health, counts, public IP and its last check, the running build |
 | GET | `/api/system/awg-log` | tail the daemon log (`?interface=&lines=`) |
 | POST | `/api/system/refresh-ip` | re-detect the public IP (`502`, nothing changed, when detection fails) |
-| GET | `/api/system/iptables-test` | a server's firewall rules as they are now (`?server_id=`); every server's under **⚙ → About → Firewall rules** |
+| GET | `/api/system/iptables-test` | a server's firewall rules as they are now (`?server_id=`), as its own **⚙ → Networking → Firewall rules** shows them |
 | GET | `/status` | container uptime, plain text (localhost only); a 503 with a line per problem — a server that should be running but is down, a running server whose peers differ from its clients, or whose firewall rules differ from its switches — which the Docker health check turns into `unhealthy` |
 
 ```bash

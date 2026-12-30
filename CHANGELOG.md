@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Version 2.15.6 (unreleased)
+
+No device has to re-import its config.
+
+- **Firewall rules are in each server's own ⚙ → Networking**, under NAT and Block LAN, which make them; they were in the
+  panel's ⚙ → About. One line says "9 of 9 in place" and unfolds them in columns, with the verdicts in colour; hover the
+  line for the whole list as iptables has it, or a row for its own line. They are read again after each switch, and a
+  wrong count opens by itself.
+
 ## Version 2.15.5 (2026-12-29)
 
 Passkeys. No device has to re-import its config; the password and the sign-ins stay. There is no 2.15.4.

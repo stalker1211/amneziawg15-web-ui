@@ -254,6 +254,25 @@ const scenarios = {
             return [Object.values(out).every(Boolean), out];
         },
     },
+    'the firewall rules read twice: the later answer stays, and a switch reads them again': async (page) => {
+        const out = await page.evaluate(async () => {
+            const { id } = running(), words = () => el('s-rules').innerText;
+            amneziaApp.openServerSettings(await amneziaApp.getJson(`/api/servers/${id}/info`));
+            await wait(500);
+            rule('iptables-test', { delay: 900, change: (b) => ({ ...b, running: true, errors: ['the old one'] }) });
+            const old = amneziaApp.readRules(id);
+            await wait(100);
+            await amneziaApp.readRules(id);
+            await old;
+            const late = words();
+            const before = asked.filter((a) => a.includes('iptables-test')).length;
+            rule('/networking', { method: 'POST', status: 200, body: { iptables: 'applied' } });
+            el('s-nat').click();
+            await wait(800);
+            return { late, again: asked.filter((a) => a.includes('iptables-test')).length - before };
+        });
+        return [!/the old one/.test(out.late) && out.again === 1, out];
+    },
     'the password dialog: an answer about what was typed before does not arm it': async (page) => {
         const out = await page.evaluate(async () => {
             await amneziaApp.openPasswordDialog();

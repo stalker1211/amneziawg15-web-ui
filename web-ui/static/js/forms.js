@@ -972,9 +972,9 @@ class FormUi {
                     <div class="flex flex-col">
                         ${networking('s-nat', 'NAT (masquerade)', 'Clients reach the internet through this host.', 'enable_nat')}
                         ${networking('s-lan', 'Block private LAN ranges', 'Clients cannot reach private networks behind the server, nor this panel.', 'block_lan_cidrs')}
+                        <div id="s-rules" data-server="${safe(info.id)}">${this.formRow('Firewall rules', this.rowLine('reading…'), '')}</div>
                         ${networking('s-analyzer', 'Connection analyzer (experimental)', 'Detects clients that cannot connect: wrong config or blocked. Uses some CPU.', 'connection_analyzer')}
-                    </div>
-                    <p class="hint">NAT and LAN are applied to iptables immediately while the server is running.</p>`)}
+                    </div>`)}
                 ${this.formSection('Endpoint and DNS', `
                     ${this.formField('s-endpoint_host', 'Endpoint host', info.endpoint_host || '', { mono: true, placeholder: `detected: ${info.public_ip || ''}`,
                         hint: 'What client configs dial: a DNS name (e.g. dynamic DNS) or IPv4; empty uses the detected public IP. Changing it means every client re-imports; with a name, a new public IP needs none.'
@@ -991,6 +991,8 @@ class FormUi {
             left: `<button type="button" class="btn btn-ghost" data-action="raw-config" data-server="${safe(info.id)}">${window.Ui.icon('code')}Full config</button>`,
             ctx,
         });
+        this.rules = this.rulesOpen = null;
+        this.readRules(info.id);
     }
 
     // NAT, Block LAN and the analyzer save themselves, one at a time: each rewrites the
@@ -1023,6 +1025,7 @@ class FormUi {
         });
         if (focused && el.isConnected && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true });
         if (switches().length) this.runDrawerCheck();
+        this.readRules(id);
     }
 
     // --- add and edit client ------------------------------------------------------------
@@ -1369,8 +1372,6 @@ class FormUi {
             foot: '',
             onClose: () => this.savePending(),
         });
-        this.rulesOpen.clear();
-        this.checkIptables();
     }
 
     // Draws a section again. The focus stays on its control, which is a new element.
@@ -1439,12 +1440,7 @@ class FormUi {
         return this.formSection('About', `
             <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-[3px] text-[13px]">
                 ${fact('Panel', about.build_label)}${fact('Daemon', about.daemon)}${fact('Tools', about.tools)}
-            </dl>
-            <div class="mt-1.5 flex items-center justify-between gap-3">
-                <span class="row-name">Firewall rules</span>
-                <button type="button" class="btn btn-ghost" data-action="iptables-check">${window.Ui.icon('refresh', 'w-3.5 h-3.5')}Reload</button>
-            </div>
-            <div id="s-iptables" class="flex flex-col gap-1 text-xs"></div>`);
+            </dl>`);
     }
 
     // A setting as its control shows it: the value just picked while that is being saved.
@@ -2385,52 +2381,75 @@ class FormUi {
         this.loadServers();
     }
 
-    // About → Firewall rules: each server's tagged iptables rules as they are now, a line
-    // each with its count; Show opens the rules. A server whose count is wrong opens by itself.
+    // A server's ⚙ → Networking → Firewall rules: its tagged iptables rules as they are now, read as the
+    // drawer opens and after what changes them (NAT, Block LAN, a start or a stop). Folded behind their
+    // count until clicked; a wrong count opens by itself.
     /** @this {AmneziaApp} */
-    async checkIptables() {
-        const box = document.getElementById('s-iptables');
-        if (!box) return;
-        const servers = this.lastServers || [];
-        if (!servers.length) {
-            box.innerHTML = '<p class="text-gray-900 dark:text-[#e5e7eb]">No servers yet.</p>';
-            return;
-        }
+    async readRules(serverId) {
+        const box = () => /** @type {HTMLElement | null} */ (document.querySelector(`#s-rules[data-server="${CSS.escape(serverId)}"]`));
+        if (!box()) return;
         const asked = ++this.rulesAsked;
-        box.innerHTML = '<p class="text-gray-700 dark:text-[#bac5d4]">Reading the rules…</p>';
-        const safe = (v) => this.escapeHtml(v ?? '');
-        const blocks = await Promise.all(servers.map(async (server) => {
-            try {
-                const data = await this.getJson(`/api/system/iptables-test?server_id=${encodeURIComponent(server.id)}`);
-                const n = data.rules.length;
-                // A stopped server has none, by design; a running one should have them all.
-                const ok = data.running ? n === data.expected && !data.errors.length : n === 0;
-                const state = data.running ? `${n} of ${data.expected} rules` : (n ? `stopped, but ${n} rules left` : 'stopped, no rules');
-                const id = `rules-of-${safe(server.id)}`;
-                const open = n > 0 && (!ok || this.rulesOpen.has(id));
-                return `<div>
-                    <div class="flex items-center justify-between gap-3 min-h-[26px]">
-                        <p class="min-w-0"><span class="font-medium text-gray-900 dark:text-[#e5e7eb]">${safe(server.name)}</span>
-                            <span class="font-mono text-gray-700 dark:text-[#bac5d4]">${safe(data.interface)}</span>
-                            · <span class="${this.toneClass(ok ? 'good' : 'bad')}">${safe(state)}</span>${data.errors.length ? ` · <span class="${this.toneClass('bad')}">${safe(data.errors.join('; '))}</span>` : ''}</p>
-                        ${n ? `<button type="button" class="flex-none px-1 font-medium text-gray-700 hover:underline dark:text-[#bac5d4]" data-action="toggle-rules" aria-expanded="${open}" aria-controls="${id}" aria-label="Rules of ${safe(server.name)}">${open ? 'Hide' : 'Show'}</button>` : ''}
-                    </div>
-                    ${n ? `<div id="${id}"${open ? '' : ' hidden'}>${this.codeBoxHtml(data.rules.map((r) => r.replace(/ -m comment --comment "awg:[^"]+"/, '')).join('\n'), `rules-${safe(server.id)}`)}</div>` : ''}
-                </div>`;
-            } catch (error) {
-                return `<p class="${this.toneClass('bad')}">${safe(server.name)}: ${safe(error.message)}</p>`;
-            }
-        }));
-        if (asked === this.rulesAsked) box.innerHTML = blocks.join('');
+        let rules;
+        try {
+            const data = await this.getJson(`/api/system/iptables-test?server_id=${encodeURIComponent(serverId)}`);
+            // The tag every rule has says only whose it is.
+            rules = { ...data, lines: data.rules.map((r) => r.replace(/ -m comment --comment "awg:[^"]+"/, '')) };
+        } catch (error) {
+            rules = { errors: [error.message], lines: [], running: true, expected: 0 };
+        }
+        if (asked !== this.rulesAsked || !box()) return; // read again since, or closed
+        this.rules = rules;
+        this.paintRules();
+    }
+
+    /** @this {AmneziaApp} */
+    paintRules() {
+        const box = document.getElementById('s-rules');
+        if (!box || !this.rules) return;
+        const { lines, running, expected, errors } = this.rules;
+        const n = lines.length, ok = !errors.length && n === (running ? expected : 0);
+        const open = n > 0 && (this.rulesOpen ?? !ok);
+        const words = errors.length ? errors.join('; ') : !running ? (n ? `${n} left, though the server is stopped` : 'none while the server is stopped')
+            : n > expected ? `${n} in place, ${expected} expected` : `${n} of ${expected} in place`;
+        const text = this.escapeHtml(words);
+        // Folded, its tip is the whole list; open, the list is there.
+        const count = !n ? text : `<button type="button" id="s-rules-fold" class="underline decoration-dotted underline-offset-2" data-action="toggle-rules" aria-expanded="${open}" aria-controls="s-rules-list"${open ? '' : ` data-tip="rules" title="${text}"`}>${text}</button>`;
+        const focused = document.activeElement?.id === 's-rules-fold';
+        box.innerHTML = this.formRow('Firewall rules', [this.rowLine(count, { tone: !ok ? 'bad' : running ? 'good' : '' }),
+            !ok && running && !errors.length && this.rowLine('Restart the server to set them again.')], '')
+            + `<div id="s-rules-list" class="read-only rules mb-1.5"${open ? '' : ' hidden'}><table><tbody>${lines.map((line, i) => {
+                const rule = FormUi.ruleParts(line);
+                return `<tr data-tip="rule" data-rule="${i}" title="${this.escapeHtml(line)}">${rule
+                    ? `<td>${this.ruleWord(rule.chain)}</td><td>${this.ruleWord(rule.target)}</td><td>${this.ruleHtml(rule.rest)}</td>`
+                    : `<td colspan="3">${this.ruleHtml(line)}</td>`}</tr>`;
+            }).join('')}</tbody></table></div>`;
+        if (focused) document.getElementById('s-rules-fold')?.focus({ preventScroll: true });
     }
 
     /** @this {AmneziaApp} */
     toggleRules(button) {
-        const open = button.getAttribute('aria-expanded') !== 'true';
-        this.rulesOpen[open ? 'add' : 'delete'](button.getAttribute('aria-controls'));
-        button.setAttribute('aria-expanded', String(open));
-        button.textContent = open ? 'Hide' : 'Show';
-        document.getElementById(button.getAttribute('aria-controls')).hidden = !open;
+        this.rulesOpen = button.getAttribute('aria-expanded') !== 'true';
+        this.paintRules();
+    }
+
+    // "-A FORWARD -s 10.0.0.0/24 -j DROP" → its chain, its target and what it matches; null for a line
+    // of another shape, which is shown as it is.
+    static ruleParts(line) {
+        const m = /^-A (\S+)((?: \S+)*?) -j (\S+)((?: \S+)*)$/.exec(line);
+        return m && { chain: m[1], target: m[3], rest: `${m[2]}${m[4]}`.trim() };
+    }
+
+    // A word of a rule in its colour: what becomes of a packet, an address, an option.
+    /** @this {AmneziaApp} */
+    ruleWord(word) {
+        const cls = { DROP: 'rule-drop', ACCEPT: 'rule-accept', MASQUERADE: 'rule-nat' }[word]
+            || (/^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(word) ? 'addr-lan' : word.startsWith('-') ? 'rule-option' : '');
+        return cls ? `<span class="${cls}">${this.escapeHtml(word)}</span>` : this.escapeHtml(word);
+    }
+
+    /** @this {AmneziaApp} */
+    ruleHtml(line) {
+        return line.split(' ').map((word) => this.ruleWord(word)).join(' ');
     }
 
     // Privacy → Test: ask the provider as typed (saved or not; empty for ipapi.co) where

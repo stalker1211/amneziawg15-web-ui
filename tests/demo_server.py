@@ -201,7 +201,33 @@ class DemoManager(AmneziaManager):
             self.running.discard(args[2])
         elif args == ["/usr/bin/awg", "show", "all", "dump"]:
             return self.awg_dump()
+        elif args[:2] == ["iptables", "-t"] and args[-1] == "-S":
+            return self.iptables_rules(args[2])
         return ""
+
+    def iptables_rules(self, table):
+        """What scripts/setup_iptables.sh sets for the servers that run, as `iptables -S` prints it."""
+        lines = []
+        for server in self.config["servers"]:
+            name, net = server["interface"], server["subnet"]
+            if name not in self.running:
+                continue
+            lan = server.get("block_lan_cidrs")
+            tag = f'-m comment --comment "awg:{name}"'
+            if table == "nat":
+                lines += [f"-A POSTROUTING -s {net} -o eth0 {tag} -j MASQUERADE"] * bool(server.get("enable_nat"))
+                continue
+            lines += [f"-A INPUT -i {name} -p tcp -m tcp --dport 80 {tag} -j DROP"] * bool(lan)
+            lines += [f"-A INPUT -i {name} {tag} -j ACCEPT"]
+            lines += [
+                f"-A FORWARD -s {net} -d {to} {tag} -j DROP" for to in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12") if lan
+            ]
+            lines += [f"-A FORWARD -s {net} -i {name} -o eth0 {tag} -j ACCEPT"]
+            lines += [
+                f"-A FORWARD -m state --state RELATED,ESTABLISHED {tag} -j ACCEPT",
+                f"-A OUTPUT -o {name} {tag} -j ACCEPT",
+            ]
+        return "\n".join(lines)
 
     def interface_state(self, interface):
         return "unknown" if interface in self.running else None

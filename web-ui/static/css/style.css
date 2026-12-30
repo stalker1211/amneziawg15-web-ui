@@ -33,6 +33,7 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
     pointer-events: none;
     max-width: min(380px, calc(100vw - 16px));
 }
+#tip:has(.rules) { max-width: min(560px, calc(100vw - 16px)); } /* a firewall rule on one line, but on a phone */
 /* A list as a table (Ui.registerTip): wider, its own cells deciding where lines break. */
 #tip:has(table) {
     max-width: min(640px, calc(100vw - 16px));

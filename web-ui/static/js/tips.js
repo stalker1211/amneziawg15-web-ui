@@ -43,6 +43,7 @@ class TipUi {
             server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip, band: this.bandTip,
             events: this.eventsTip, egress: this.egressTip, 'egress-part': this.egressPart, 'dns-part': this.dnsPart, 'public-ip': this.publicIpTip,
             diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip, signin: this.signinTip, passkey: this.passkeyTip,
+            rules: this.rulesTip, rule: this.ruleTip,
             servers: this.serversTip, clients: this.clientsTip, traffic: this.trafficTip,
         };
         Object.entries(tips).forEach(([name, tip]) => window.Ui.registerTip(name, (el) => tip.call(this, el)));
@@ -434,6 +435,18 @@ class TipUi {
             ['added', `${safe(S.stamp(passkey.added))}, in ${safe(passkey.browser)}`],
             ['last used', passkey.used ? `${safe(S.stamp(passkey.used))}${this.tipFrom(passkey.address)}` : 'never'],
         ]);
+    }
+
+    // A server's firewall rules as iptables has them: all, over their count, or the one of a row.
+    /** @this {AmneziaApp} */
+    rulesTip() {
+        return `<div class="rules">${(this.rules?.lines || []).map((line) => `<div>${this.ruleHtml(line)}</div>`).join('')}</div>`;
+    }
+
+    /** @this {AmneziaApp} */
+    ruleTip(el) {
+        const line = this.rules?.lines[Number(el.dataset.rule)];
+        return line ? `<div class="rules">${this.ruleHtml(line)}</div>` : '';
     }
 
     // --- the strip --------------------------------------------------------------------------

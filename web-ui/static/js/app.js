@@ -84,8 +84,11 @@ class AmneziaApp {
         this.settingsQueue = Promise.resolve();
         // A list's value picked with the keys, until it is saved (settingPicked): {el, timer}.
         this.settingPending = null;
-        // ⚙ → Firewall rules: the servers whose rules are open, and the reads asked for.
-        this.rulesOpen = new Set();
+        // An open server drawer's firewall rules (readRules), whether they are folded out, and the reads asked for.
+        /** @type {{lines: string[], running: boolean, expected: number, errors: string[]} | null} */
+        this.rules = null;
+        /** @type {boolean | null} */
+        this.rulesOpen = null; // null: as their count says
         this.rulesAsked = 0;
         // A server's networking switch being saved: server id → {key, value} (saveNetworking).
         this.networkingWaiting = new Map();
@@ -288,7 +291,6 @@ class AmneziaApp {
             'toggle-monitor': (el) => this.toggleMonitor(el),
             'open-activity': () => this.showActivity(),
             'server-activity': (el) => this.showActivity(el.dataset.server),
-            'iptables-check': () => this.checkIptables(),
             'toggle-rules': (el) => this.toggleRules(el),
             'change-proxies': () => this.openProxiesDialog(),
             'change-geoip': () => this.openGeoipDialog(),
@@ -1465,6 +1467,7 @@ class AmneziaApp {
         if (!word || word.textContent === text) return;
         word.textContent = text;
         this.drawerCtx?.onStateChange?.();
+        this.readRules(serverId);
     }
 
     async copyText(text, what = 'Text') {

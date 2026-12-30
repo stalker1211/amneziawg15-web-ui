@@ -2442,7 +2442,7 @@ function check(label, condition, detail) {
 
         await Promise.all([amneziaApp.openSettings(), amneziaApp.openSettings()]);
         await pause(700);
-        out.settingsTwice = window.Ui.isDrawerOpen() && !el('s-telegram').checked && el('s-iptables').childElementCount > 0 && document.querySelectorAll('#settings-access').length === 1;
+        out.settingsTwice = window.Ui.isDrawerOpen() && !el('s-telegram').checked && document.querySelectorAll('#settings-access').length === 1;
         window.Ui.closeDrawer();
         return out;
     });
@@ -2509,36 +2509,43 @@ function check(label, condition, detail) {
     });
     check('⚙ how often the IPs are checked: one list, and the page follows', ipCheck.options === 'off,15m,30m,1h,6h,12h,1d'
         && (ipCheck.pinned || (ipCheck.hour === 3600 && ipCheck.back === ipCheck.was)), ipCheck);
-    // Firewall rules: a line a server; Show opens its rules and Reload keeps them open; a
-    // server whose count is wrong is open by itself.
+    // A server's firewall rules: folded behind their count, read again after a switch; a wrong count
+    // opens by itself, and a stopped server has none.
     const rules = await page.evaluate(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const { getJson } = amneziaApp;
-        const [first, second] = amneziaApp.lastServers;
-        amneziaApp.getJson = async (url, ...rest) => {
-            const s = amneziaApp.lastServers.find((x) => url.includes(`iptables-test?server_id=${encodeURIComponent(x.id)}`));
-            return s ? { interface: s.interface, running: true, rules: ['-A FORWARD -m comment --comment "awg:x" -j ACCEPT'], expected: s === second ? 5 : 1, errors: [] } : getJson.call(amneziaApp, url, ...rest);
-        };
-        await amneziaApp.openSettings();
+        const server = amneziaApp.lastServers.find((s) => s.status === 'running') || amneziaApp.lastServers[0];
+        let answer = { running: true, expected: 2, errors: [], rules: ['-A FORWARD -s 10.9.0.0/24 -d 10.0.0.0/8 -m comment --comment "awg:x" -j DROP', '-A INPUT -i <b> -m comment --comment "awg:x" -j ACCEPT'] };
+        amneziaApp.getJson = async (url, ...rest) => (url.includes('iptables-test?server_id=') ? answer : getJson.call(amneziaApp, url, ...rest));
+        const row = () => document.getElementById('s-rules'), list = () => document.getElementById('s-rules-list'), fold = () => document.getElementById('s-rules-fold');
+        const read = async (next) => { answer = { ...answer, ...next }; await amneziaApp.readRules(server.id); await wait(50); };
+        amneziaApp.openServerSettings(await getJson.call(amneziaApp, `/api/servers/${server.id}/info`));
         await wait(500);
-        const button = (s) => document.querySelector(`[aria-controls="rules-of-${s.id}"]`);
-        const shown = (s) => !document.getElementById(`rules-of-${s.id}`).hidden;
-        const seen = { folded: !shown(first) && button(first).textContent === 'Show', wrong: !second || (shown(second) && /1 of 5 rules/.test(document.getElementById('s-iptables').textContent)) };
-        button(first).click();
-        seen.show = shown(first) && button(first).textContent === 'Hide' && /-j ACCEPT/.test(document.getElementById(`rules-of-${first.id}`).textContent)
-            && !/awg:x/.test(document.getElementById(`rules-of-${first.id}`).textContent);
-        // Pressed twice: the second read starts before the first one's rows are back.
-        document.querySelector('[data-action="iptables-check"]').click();
-        document.querySelector('[data-action="iptables-check"]').click();
-        await wait(400);
-        seen.reload = shown(first);
-        button(first).click();
-        seen.hide = !shown(first);
+        const seen = { folded: /2 of 2 in place/.test(row().textContent) && list().hidden && fold().dataset.tip === 'rules' };
+        const all = amneziaApp.rulesTip();
+        seen.all = /-A<\/span> FORWARD/.test(all) && !/awg:x|<b>/.test(all);
+        fold().click();
+        const cells = [...list().querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => td.textContent).join('|'));
+        seen.open = !list().hidden && !fold().dataset.tip && cells.join('\n') === 'FORWARD|DROP|-s 10.9.0.0/24 -d 10.0.0.0/8\nINPUT|ACCEPT|-i <b>';
+        seen.line = amneziaApp.ruleTip(list().querySelector('tr')).replace(/<[^>]+>/g, '') === '-A FORWARD -s 10.9.0.0/24 -d 10.0.0.0/8 -j DROP';
+        await read({});
+        seen.kept = !list().hidden;
+        fold().click();
+        seen.hide = list().hidden;
+        amneziaApp.rulesOpen = null;
+        await read({ expected: 5 });
+        seen.wrong = !list().hidden && /2 of 5 in place/.test(row().textContent) && /Restart the server/.test(row().textContent);
+        await read({ expected: 1 });
+        seen.more = /2 in place, 1 expected/.test(row().textContent);
+        await read({ running: false, rules: [] });
+        seen.stopped = /none while the server is stopped/.test(row().textContent) && !fold();
+        await read({ running: true, errors: ['could not list the nat table'] });
+        seen.failed = /could not list the nat table/.test(row().textContent);
         delete amneziaApp.getJson;
         window.Ui.closeDrawer();
         return seen;
     });
-    check('⚙ firewall rules: a line a server, Show and Hide, kept by Reload, a wrong count open by itself', Object.values(rules).every(Boolean), rules);
+    check('a server\'s firewall rules: folded behind their count, in columns, the real lines in the tips, a wrong count open by itself', Object.values(rules).every(Boolean), rules);
     // With NGINX_PASSWORD set (the container command in CLAUDE.md) there is nothing to
     // type into: the field must be read-only instead.
     const passwordPinned = await page.evaluate(async () => (await amneziaApp.getJson('/api/settings')).access.password_source === 'env');
