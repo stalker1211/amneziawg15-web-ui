@@ -24,7 +24,8 @@ set -euo pipefail
 
 REMOTE="${REMOTE:-github}"
 BRANCH="${BRANCH:-master}"
-PRIVATE_FILES=(CLAUDE.md DEVELOPMENT.md GUI_REDESIGN_PLAN.md)
+# GUI_REDESIGN_PLAN.md is gone from the tree, but old commits have it.
+PRIVATE_FILES=(CLAUDE.md DEVELOPMENT.md GUI_REDESIGN_PLAN.md nas_deploy.sh)
 
 PUBLISH=0
 PUSH_FLAGS=()

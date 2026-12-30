@@ -21,6 +21,7 @@ screenshot*.png
 run.sh
 publish_dockerhub.sh
 publish_github.sh
+nas_deploy.sh
 
 # Host-side build state: the image builds its own tailwind.css in the css_builder
 # stage, and a host .cache/ holds a CLI for the wrong platform.
