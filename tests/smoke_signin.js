@@ -1,6 +1,6 @@
 // Signing in, in a real browser: the page and its own script, the first password, a changed
 // one, the list of sign-ins, passkeys (Chrome's own software authenticator, at localhost, where browsers
-// make them over http), the monitor sign-in and the way out. At no point may
+// make them over http), the password removed and set again, the monitor sign-in and the way out. At no point may
 // an answer carry a challenge: that is what brings up the browser's own prompt.
 //
 // It CHANGES THE PASSWORD, twice: run it against a throwaway container on a fresh volume, which
@@ -341,7 +341,44 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await own.goto(`${HOME}/login`);
     check('elsewhere the browser offers it in the name\'s field', await arrives(own, '/') && Boolean((await now()).noted), own.url());
     await access();
+
+    // --- no password -----------------------------------------------------------------------------
+    const bySecond = async () => (await fetch(`${BASE}/api/servers`, { headers: { Authorization: `Basic ${Buffer.from(`${USER}:${SECOND}`).toString('base64')}` } })).status;
+    const accessSays = () => own.$eval('#settings-access', (e) => /** @type {HTMLElement} */ (e).innerText);
+    const before = await bySecond();
+    await own.click('#s-password-remove');
+    const locked = await now();
+    const warned = /lock yourself out/.test(await own.$eval('#proofForm', (e) => e.textContent));
+    await own.click('#proofAgree');
+    await own.click('#proofKey');
+    await own.waitForFunction(() => document.getElementById('s-password-change')?.textContent.includes('Set a password'));
+    await now();
+    check('the password is removed by a passkey, once the warning is ticked; a script with it is refused', before === 200 && locked.off === 'proofKey'
+        && warned && /Passkeys only/.test(await accessSays()) && !await own.$('#s-password-remove') && await bySecond() === 401, { before, locked });
+    check('the other browser is out, and its page at a plain address asks for nothing', await arrives(page, '/login') && !await page.$('.field') && !await page.$('.lg-form button')
+        && /Open its https address/.test(await page.$eval('.lg-form', (e) => e.textContent)), page.url());
     await own.click('#s-passkeys-fold');
+    await own.click('[data-action="end-passkey"]');
+    await own.click('#proofKey');
+    const last = await now();
+    check('the last passkey stays, and no dialog asks for a password', /The last passkey stays/.test(last.error) && last.shown === 'Remove with a passkey,Cancel', last);
+    await own.keyboard.press('Escape');
+    await cdp.send('Network.clearBrowserCookies');
+    await button();
+    const keyed = await own.evaluate(() => ({ fields: document.querySelectorAll('.lg-form .field-box').length, buttons: [...document.querySelectorAll('.lg-form button')].map((e) => e.textContent.trim()).join(), none: Boolean(document.getElementById('passkeyNone')) }));
+    check('the page has the passkey alone, and it signs in', keyed.fields === 0 && keyed.buttons === 'Sign in with a passkey' && !keyed.none && await enter() === '', keyed);
+    await access();
+    await own.click('#s-password-change');
+    await own.waitForSelector('#pw-password');
+    const asksCurrent = Boolean(await own.$('#pw-current'));
+    await own.type('#pw-password', SECOND);
+    await own.type('#pw-password2', SECOND);
+    await own.waitForSelector('#pwSave:not([disabled])');
+    await own.click('#pwSave');
+    await own.waitForFunction(() => document.getElementById('s-password-change')?.textContent.includes('Change password'));
+    check('a password is set again by the passkey, and opens the panel to a script', !asksCurrent && await bySecond() === 200);
+
+    if (await own.$eval('#s-passkeys', (e) => /** @type {HTMLElement} */ (e).hidden)) await own.click('#s-passkeys-fold');
     await own.click('[data-action="end-passkey"]');
     await own.click('#proofKey');
     const gone = await now();
@@ -350,6 +387,8 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     check('no button without a passkey', !(await button()));
     await own.close();
     await page.bringToFront();
+    await page.goto(`${BASE}/login`);
+    await signIn(page, SECOND);
 
     // --- the way out ---------------------------------------------------------------------------
     const second = await open(mine); // another tab of the same browser

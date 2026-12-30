@@ -674,11 +674,11 @@ class DemoAccess(Access):
     """admin with any password but "wrong", on /login and in ⚙'s dialogs, as in lan-dash's demo."""
 
     def confirm(self, password):
-        if password in (None, "", "wrong"):
+        if self.removed() or password in (None, "", "wrong"):
             raise WrongPassword
 
     def signs_in(self, user, password):
-        return user == self.user() and password not in ("", "wrong")
+        return not self.removed() and user == self.user() and password not in ("", "wrong")
 
 
 def seed_passkeys(path):

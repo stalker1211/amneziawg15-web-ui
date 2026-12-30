@@ -7,6 +7,7 @@ import grp
 import hashlib
 import hmac
 import os
+import secrets
 import subprocess
 import tempfile
 
@@ -39,6 +40,9 @@ class Access:
     DEFAULT_PASSWORD = "changeme"
     MONITOR_USER = "monitor"
     MAX_PASSWORD_BYTES = 256
+    # After the hash, where nginx takes a third field for a comment: the password was removed. The hash
+    # is of one that nobody has seen, so nginx refuses them all, and no other can equal the line.
+    REMOVED = ":removed"
 
     def __init__(self, htpasswd_path, environ=None):
         self.path = htpasswd_path
@@ -79,6 +83,10 @@ class Access:
             self._default_checked = (key, self.verify(self.DEFAULT_PASSWORD))
         return self._default_checked[1]
 
+    def removed(self):
+        """Whether there is no password, and only passkeys sign in."""
+        return self._entry()[1].endswith(self.REMOVED)
+
     def payload(self):
         stored = self._entry()[0] is not None
         return {
@@ -87,6 +95,7 @@ class Access:
             "password_source": "env" if self.pinned("NGINX_PASSWORD") else "panel",
             # Nothing to change in the drawer when both come from the environment.
             "editable": not (self.pinned("NGINX_USER") and self.pinned("NGINX_PASSWORD")),
+            "removed": self.removed(),
             "monitor": self.monitor(),
         }
 
@@ -99,13 +108,13 @@ class Access:
         if self.pinned("MONITOR_PASSWORD"):
             raise ValueError("The monitor sign-in is set by MONITOR_PASSWORD; remove the variable to change it here")
 
-    def set_monitor(self, current_password, password):
-        """Switch the monitor sign-in on with a new password, the main one required."""
+    def set_monitor(self, confirm, password):
+        """Switch the monitor sign-in on with a new password. `confirm`: as in change."""
         self._monitor_unpinned()
         errors = self.check_new(None, password or "")
         if errors:
             raise ValueError(errors[0])
-        self.confirm(current_password)
+        confirm()
         if self.verify(password):
             # A dashboard would hold the main password again, which this is there to avoid.
             raise ValueError("The monitor's password must differ from the main one")
@@ -182,9 +191,10 @@ class Access:
                 errors.append(f"The new password {weak}")
         return errors
 
-    def change(self, current_password, user=None, password=None):
-        """Change the user name and/or password, the current password required. Returns the new
-        line's fingerprint, for a ticket of whoever changed it."""
+    def change(self, confirm, user=None, password=None):
+        """Change the user name and/or password. `confirm` raises unless whoever asks has shown who they
+        are, by the current password or a passkey. Returns the new line's fingerprint, for a ticket of
+        whoever changed it."""
         if user is not None and self.pinned("NGINX_USER"):
             raise ValueError("The user name is set by NGINX_USER; remove the variable to change it here")
         if password is not None and self.pinned("NGINX_PASSWORD"):
@@ -192,15 +202,25 @@ class Access:
         errors = self.check_new(user, password)
         if errors:
             raise ValueError(errors[0])
-        self.confirm(current_password)
+        confirm()
         if password is not None and self.verify(password, self.monitor_path):
             # As in set_monitor: a dashboard would hold the main password.
             raise ValueError("The new password must differ from the monitor sign-in's")
         _old_user, old_hash = self._entry()
         new_hash = self.hash_password(password) if password is not None else old_hash
-        name = user if user is not None else self.user()
-        self._write(name, new_hash)
-        return hashlib.sha256(f"{name}:{new_hash}".encode()).hexdigest()
+        return self._store(user if user is not None else self.user(), new_hash)
+
+    def remove(self, confirm):
+        """No password from now on: scripts are refused, and on the page only a passkey signs in.
+        NGINX_PASSWORD and a restart bring one back (scripts/start.sh). Returns as change does."""
+        if self.pinned("NGINX_PASSWORD"):
+            raise ValueError("The password is set by NGINX_PASSWORD; remove the variable first")
+        confirm()
+        return self._store(self.user(), self.hash_password(secrets.token_urlsafe(32)) + self.REMOVED)
+
+    def _store(self, user, password_hash):
+        self._write(user, password_hash)
+        return hashlib.sha256(f"{user}:{password_hash}".encode()).hexdigest()
 
     def _write(self, user, password_hash, path=None):
         """Atomically, root:nginx 640: nginx's workers run as nginx (a root-only file is a 500)."""

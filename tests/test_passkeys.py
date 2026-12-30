@@ -12,10 +12,12 @@ from unittest import mock
 
 from core import passkeys as checks
 from core.passkeys import ADD, ASKED_FOR, CONFIRM, MAKERS, MAX_ASKED, MAX_PASSKEYS, SIGN_IN, Passkeys, Refused, encoded
+from core.settings import Settings
 from routes.passkey import has_passkeys
 from routes.signin import TRIES
 
 from tests.authenticator import APPLE, Passkey
+from tests.support import build_manager
 from tests.test_signin import PASSWORD, SignInCase
 
 NAME = "lan.example.net"
@@ -499,6 +501,115 @@ class ConfirmTests(PasskeyCase):
     def test_it_is_not_a_sign_in_in_the_list(self):
         self.end(self.answer())
         self.assertEqual([(k["used"], k["address"]) for k in self.listed()], [(None, "")])
+
+
+class RemovedPasswordTests(PasskeyCase):
+    """No password (Access.remove): a passkey is the one way in, and confirms what the password did."""
+
+    def make_manager(self):
+        return build_manager(settings=Settings({}))
+
+    def setUp(self):
+        super().setUp()
+        self.passkey, self.client = self.added()
+
+    def proof(self, what, which="", client=None):
+        asked = (client or self.client).post("/api/passkeys/confirm", json={"what": what, "id": which})
+        return self.passkey.answer(asked.get_json(), HERE)
+
+    def save(self, client=None, **body):
+        return (client or self.client).post("/api/settings", json=body)
+
+    def remove(self):
+        got = self.save(access={"remove": True, "passkey": self.proof("password.remove")})
+        self.assertEqual(got.status_code, 200, got.get_data(as_text=True))
+        return got.get_json()
+
+    def test_it_is_removed_with_a_passkey(self):
+        other = self.signed_in()
+        got = self.remove()
+        self.assertEqual((got["access"]["removed"], got["signed_in"]), (True, True))
+        self.assertEqual((self.checked(self.client), self.checked(other)), (204, 401))
+        self.assertEqual((self.events()[-1], self.manager.events.closed), (("access.change", {"removed": True}), 1))
+        self.assertEqual(self.sign_in(self.browser()).status_code, 403)
+        client = self.browser()
+        asked = client.post("/login/passkey/ask", json={}).get_json()
+        self.assertEqual(client.post("/login/passkey", json=self.passkey.answer(asked, HERE)).status_code, 200)
+        self.assertEqual(self.checked(client), 204)
+
+    def test_only_a_passkey_removes_it(self):
+        """It has to work before it is the one way in; and one for another action does not do."""
+        before = self.access.fingerprint()
+        for sent in ({}, {"current_password": PASSWORD}, {"password": PASSWORD}):
+            got = self.save(access={"remove": True, **sent})
+            self.assertEqual((got.status_code, got.get_json()["error"]), (400, "Confirm it with a passkey"))
+        for proof in (self.proof("password.change"), self.proof("passkey.add"), {}, None, "x"):
+            with self.assertLogs("routes.passkey", "WARNING"):
+                self.assertEqual(self.save(access={"remove": True, "passkey": proof}).status_code, 400)
+        used = self.proof("password.remove")
+        other = self.signed_in()
+        with self.assertLogs("routes.passkey", "WARNING"):  # of another browser
+            self.assertEqual(self.save(other, access={"remove": True, "passkey": used}).status_code, 400)
+        self.assertEqual((self.access.fingerprint(), self.access.removed()), (before, False))
+
+    def test_anything_but_true_removes_nothing(self):
+        for value in (False, None, 1, "true"):
+            self.save(access={"remove": value, "passkey": {}})
+        self.assertFalse(self.access.removed())
+
+    def test_a_password_is_set_again(self):
+        self.remove()
+        new = "three quiet words"
+        for sent in ({}, {"current_password": PASSWORD}, {"current_password": ""}):
+            got = self.save(access={"password": new, **sent})
+            self.assertEqual((got.status_code, self.access.removed()), (400, True))
+        got = self.save(access={"password": new, "passkey": self.proof("password.change")}).get_json()
+        self.assertEqual((got["access"]["removed"], got["signed_in"]), (False, True))
+        self.assertEqual(self.sign_in(self.browser(), new).status_code, 303)
+        self.assertEqual(len(self.client.get("/api/passkeys").get_json()["passkeys"]), 1)
+
+    def test_a_passkey_changes_a_password_too(self):
+        got = self.save(access={"password": "three quiet words", "passkey": self.proof("password.change")})
+        self.assertEqual((got.status_code, self.access.verify("three quiet words")), (200, True))
+
+    def test_the_monitor_sign_in(self):
+        self.remove()
+        self.assertEqual(self.save(monitor={"password": "watch-the-wall-1", "current_password": PASSWORD}).status_code, 400)
+        self.assertFalse(self.access.monitor()["enabled"])
+        got = self.save(monitor={"password": "watch-the-wall-1", "passkey": self.proof("monitor.on")})
+        self.assertEqual((got.status_code, self.access.monitor()["enabled"]), (200, True))
+
+    def test_the_last_passkey_stays(self):
+        self.remove()
+        which = encoded(self.passkey.id)
+        body = {"id": which, "passkey": self.proof("passkey.end", which)}
+        got = self.client.post("/api/passkeys/end", json=body)
+        self.assertEqual(got.status_code, 400)
+        self.assertIn("The last passkey stays", got.get_json()["error"])
+        asked = self.client.post("/api/passkeys/ask", json={"passkey": self.proof("passkey.add")}).get_json()
+        self.assertEqual(self.client.post("/api/passkeys", json=Passkey().make(asked, HERE)).status_code, 200)
+        self.assertTrue(self.client.post("/api/passkeys/end", json=body).get_json()["ended"])  # with one more it goes
+
+    def test_no_word_of_a_password_that_is_not_there(self):
+        self.remove()
+        with self.assertLogs("routes.passkey", "WARNING"):
+            got = self.client.post("/api/passkeys/signin", json={"id": "x", "passkey": {}})
+        self.assertEqual(got.get_json()["error"], "The passkey was refused. Try again.")
+
+    def test_the_sign_in_page(self):
+        self.remove()
+        text = self.browser().get("/login").get_data(as_text=True)
+        self.assertIn("Sign in with a passkey", text)
+        self.assertIn('id="passkeyNone"', text)  # until the script knows that this browser can
+        for origin in (f"http://{NAME}", "http://192.168.1.7", OTHER):
+            elsewhere = self.browser(origin=origin).get("/login").get_data(as_text=True)
+            self.assertIn("Open its https address", elsewhere)
+            self.assertNotIn(NAME, elsewhere)  # a stranger is not told which
+            self.assertNotIn('<button type="button" class="btn', elsewhere)
+            text += elsewhere
+        text += self.browser().get("/signin/slow").get_data(as_text=True)
+        for gone in ('type="password"', 'name="user"', "Use the password instead"):
+            self.assertNotIn(gone, text)
 
 
 class ButtonTests(PasskeyCase):

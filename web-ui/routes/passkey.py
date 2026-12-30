@@ -32,7 +32,7 @@ from routes.signin import client_address
 
 logger = get_logger(__name__)
 
-ACTIONS = ("signin.end", "passkey.add", "passkey.end")
+ACTIONS = ("signin.end", "passkey.add", "passkey.end", "password.change", "password.remove", "monitor.on")
 
 
 def page_address():
@@ -75,10 +75,17 @@ def register_passkey_routes(app, signin, title):
             except Refused as error:
                 logger.warning("A passkey was refused in a dialog: %s", error)
                 signin.manager.auth_log.count(client_address(), "")
-                raise ValueError("The passkey was refused. Try again, or use the password.") from None
+                raise ValueError(
+                    "The passkey was refused. Try again" + ("." if access.removed() else ", or use the password.")
+                ) from None
             except OSError as error:
                 logger.error("A passkey could not be checked: %s", error)
-                raise ValueError("The passkey could not be checked. Use the password.") from None
+                raise ValueError(unchecked()) from None
+
+    def unchecked():
+        return "The passkey could not be checked." + ("" if access.removed() else " Use the password.")
+
+    signin.confirm = confirm  # for POST /api/settings
 
     @app.context_processor
     def button():
@@ -120,7 +127,7 @@ def register_passkey_routes(app, signin, title):
             return jsonify({"error": "This passkey does not sign in here."}), 403
         except OSError as error:  # openssl, or the folder it reads from: for the log, not for a stranger
             logger.error("A passkey could not be checked: %s", error)
-            return jsonify({"error": "The passkey could not be checked. Use the password."}), 500
+            return jsonify({"error": unchecked()}), 500
         response = signin.give(jsonify({"signed_in": True}), line)
         signin.record("auth.ok", signin.browser(), client_address())
         if signin.tokens():
@@ -176,6 +183,8 @@ def register_passkey_routes(app, signin, title):
 
     @passkey_bp.post("/api/passkeys/end")
     def end():
+        if access.removed() and [passkey["id"] for passkey in passkeys.list()] == [sent().get("id")]:
+            raise ValueError("The last passkey stays while there is no password. Set a password first.")
         confirm(sent(), f"passkey.end {sent().get('id')}")
         ended = passkeys.end(sent().get("id"))
         if ended:

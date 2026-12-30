@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from core.access import Access
+
 from tests.support import (
     PRESHARED_KEY,
     PUBLIC_IP,
@@ -423,6 +425,22 @@ class StartScriptTests(unittest.TestCase):
         changed, _ = self._boot(volume, NGINX_PASSWORD="another one")
         self.assertNotEqual(changed, renamed)
         self.assertNotIn("another one", changed)
+
+    def test_a_removed_password_stays_so_until_the_variable_brings_one_back(self):
+        volume = Path(tempfile.mkdtemp(prefix="awg-boot-"))
+        self._boot(volume, NGINX_PASSWORD="the first one")
+        access = Access(str(volume / ".htpasswd"), environ={})
+        access.remove(lambda: None)
+        removed = (volume / ".htpasswd").read_text(encoding="utf-8")
+        stored, ran = self._boot(volume)
+        self.assertEqual(stored, removed)
+        self.assertIn("only passkeys sign in", ran.stdout)
+        renamed, _ = self._boot(volume, NGINX_USER="ops")
+        self.assertEqual((renamed.partition(":")[0], access.removed()), ("ops", True))
+        back, ran = self._boot(volume, NGINX_PASSWORD="the way back in")
+        self.assertRegex(back, r"^ops:\$6\$[^$\n]+\$[^:\n]+\n$")
+        self.assertEqual((access.removed(), access.verify("the way back in")), (False, True))
+        self.assertEqual(self._boot(volume)[0], back)  # the variable removed: the password stays
 
     def test_a_second_line_counts_for_nothing(self):
         # Both names became the user, the first line had no hash, and NGINX_PASSWORD let nobody back in.

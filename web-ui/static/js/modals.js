@@ -954,6 +954,7 @@ class ModalUi {
             'settings.save': ['gear', tones.change, 'Panel settings saved'],
             'access.change': ['key', tones.warn, d.monitor === true ? 'Monitor sign-in switched on, with a new password'
                 : d.monitor === false ? 'Monitor sign-in switched off'
+                : d.removed ? 'Sign-in password removed: only passkeys sign in'
                 : d.user_changed ? 'Sign-in user and password changed' : 'Sign-in password changed'],
             'client.online': ['activity', tones.good, `${client} came online${onServer}`,
                 where ? `from ${where}` : ''],

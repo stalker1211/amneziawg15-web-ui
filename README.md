@@ -2,19 +2,28 @@
 
 A web panel for [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go): WireGuard with obfuscation that DPI cannot
 easily recognise. Run your own VPN servers, add devices and hand out their configs from the browser. One Docker
-container, light and dark, on a phone too.
+container, light and dark, on a tablet or phone too.
 
-- **A device in a minute**: name it, scan the QR code. Also as a `.conf` file or a `vpn://` link
+- **Add device in a minute**: name it, scan the QR code. Also as a `.conf` file or a `vpn://` link
 - **[AWG 1.5 to 3.1](#-obfuscation-parameters)**, with random parameters for every server
-- **[Passkeys](#passkeys)**: sign in with Face ID, Touch ID or a PIN (over https), or with a password
+- **[Protocol mimicry](#i1i5-custom-signature-packets)** built in: a connection can open with packets shaped like QUIC or
+  DNS, generated in the panel
+- **[Passkeys](#passkeys)**: sign in with Face ID, Touch ID or a PIN (over https), beside a password or
+  [without any](#without-a-password)
+- **[Monitor sign-in](#https)**: a read-only login for a dashboard or a status script, which then needs no admin password
 - **Leaked configs**: a [country warning](#country-warning) when a client connects from somewhere unexpected, and
   **New keys** to stop the old config at once
 - **[Why a device cannot connect](#-connection-analyzer-experimental)** (experimental), and a mark on each one whose config
   is out of date
 - **[Live traffic](#-traffic-and-activity)** per client, graphs up to 7 days, and a log of what happened
-- **[Telegram alerts](#-telegram)**, a check of where the traffic leaves and whether DNS leaks
+- **[GeoIP, egress and DNS checks](#-traffic-and-activity)**: where clients are, where traffic leaves, whether DNS leaks.
+  GeoIP asks ipapi.co and ipinfo.io, or your own service first (if configured)
+- **[Telegram messages](#-telegram)** through your own bot (paste its token): alerts only, changes too, or everything
 
 Current version: **2.15.6**. Updating from an older one? Read [what changed](CHANGELOG.md) first.
+
+Reachable from the internet? Read [Before you open it to the internet](#-before-you-open-it-to-the-internet): https, passkeys
+and [no password at all](#without-a-password).
 
 <p>
   <picture>
@@ -65,7 +74,7 @@ From outside your network, the router has to forward the server's UDP port to th
 | Change DNS, NAT or access to your LAN | Click the server's name |
 | Fix a **Re-import** mark | Click it and scan the new code on that device |
 | Get alerts on the phone | **⚙ → Telegram** ([how](#-telegram)) |
-| Change the password, add a passkey, see who is signed in | **⚙ → Access** |
+| Change or remove the password, add a passkey, see who is signed in | **⚙ → Access** |
 | Feed a dashboard | **⚙ → Access → Monitor sign-in**: it reads one summary, no keys |
 
 **Update** (servers, clients and settings stay in the volume):
@@ -105,8 +114,11 @@ address while **Block private LAN ranges** is on.
 - **Add the proxy** to **⚙ → Access → Trusted proxies**, or every visitor looks the same to the log and to the limits on
   guessing.
 - **Add a [passkey](#passkeys)**: it works only over https.
+- **Then [remove the password](#without-a-password)**, if you can do without it: nobody can guess or steal one that is not
+  there. Signing in over `http://` and scripts that send it stop working. A dashboard uses the [monitor sign-in](#https).
 
-**Forgot the password?** Delete its file and restart, then open the page at once and choose a new one:
+**Forgot the password, or locked out without one?** Delete its file and restart, then open the page at once and choose a new
+one (or set `NGINX_PASSWORD` and restart, so that nobody can be faster):
 
 ```bash
 docker exec amnezia-web-ui rm /etc/amnezia/.htpasswd
@@ -155,10 +167,20 @@ could take from you. The panel keeps its public key alone, which signs nobody in
 
 - **It belongs to one name.** One made at `https://awg.example.com` does nothing at `http://192.168.1.10:8080`, where
   browsers have no passkeys at all: there the password signs in.
-- **The password stays**, for scripts, for plain http and for the day the phone is lost. A new password leaves the passkeys.
+- **The password stays** until you remove it, for scripts, for plain http and for the day the phone is lost. A new password
+  leaves the passkeys.
 - **⚙ → Access** lists them, with where and when each last signed in; **×** removes one. A passkey also confirms that, or
   ending a sign-in, in place of the password.
 - They are in `/etc/amnezia/passkeys.json`, up to 20.
+
+#### Without a password
+
+**⚙ → Access → Remove the password** leaves passkeys as the only way in, so there is no password to guess or steal. It is for
+a panel that the internet reaches. Signing in over `http://` and scripts that send the password **stop working**: if you need
+either, keep it. The monitor sign-in stays.
+
+**Locked out** (the passkey is lost, or the https name is down)? Set `NGINX_PASSWORD`, restart the container and sign in with
+it, over `http://` too. Remove the variable afterwards: the password stays, and can be changed or removed again in ⚙.
 
 ### Sign-ins
 
@@ -191,7 +213,7 @@ until you do, and every visitor has the proxy's address.
 
 **A dashboard does not need that password**, which creates clients and downloads their
 configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
-it on asks for its password, which must differ from yours, and for yours, to confirm;
+it on asks for its password, which must differ from yours, and for yours (or a passkey, when there is none), to confirm;
 user `monitor` then reads `GET /api/summary` and nothing else.
 Switching it off removes the password, and the summary answers `403`. It is stored hashed in
 `/etc/amnezia/.htpasswd-monitor`, so a backup carries it. `MONITOR_PASSWORD` can set it
@@ -665,7 +687,7 @@ at once (100, then 5 a second from an address).
 | GET | `/api/passkeys` | the passkeys: where each is kept, the browser it was added in, the name it is for, since when, last used and from where |
 | POST | `/api/passkeys/end` | `{"password", "id"}` removes one of them |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
-| POST | `/api/settings` | one of three: `{"settings": {...}}`; `{"access": {"current_password", "user", "password"}}`, the user name, the password or both; `{"monitor": {...}}`: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off. Nothing applies unless all of it is valid |
+| POST | `/api/settings` | one of three: `{"settings": {...}}`; `{"access": {"current_password", "user", "password"}}`, the user name, the password or both, or `{"access": {"remove": true, "passkey"}}`, no password; `{"monitor": {...}}`: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off. Nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
 | POST | `/api/settings/geoip-test` | `{"provider"}`: ask a GeoIP provider, as typed, where the public IP is (once, no fallback; saves nothing) |
 | POST | `/api/settings/telegram-test` | `{"token", "chat"}`, each the stored one when left out: one message, or with an empty chat the chats that wrote to the bot; saves nothing |

@@ -282,6 +282,7 @@ class AmneziaApp {
             'reload-page': () => window.location.reload(),
             'open-settings': () => this.openSettings(),
             'change-password': () => this.openPasswordDialog(),
+            'remove-password': () => this.openRemovePasswordDialog(),
             'sign-out': (el) => this.signOut(el),
             'end-signin': (el) => this.openEndSigninDialog(el.dataset.signin),
             'toggle-signins': () => this.toggleSignins(),

@@ -80,7 +80,10 @@ const Passkey = (() => {
     // The sign-in page: #passkey is the button and what is under it, #passkeySays what went wrong.
     const box = document.getElementById('passkey');
     if (box && !can()) box.remove();
-    else if (box) page();
+    else if (box) {
+        document.getElementById('passkeyNone')?.remove(); // said where there is no password either
+        page();
+    }
     function page() {
         const form = box.closest('form'), button = box.querySelector('button'), says = document.getElementById('passkeySays');
         const redraw = () => window.dispatchEvent(new Event('resize')); // login.js: the digits behind go by what is there
@@ -114,7 +117,8 @@ const Passkey = (() => {
             if (apart) box.after(...apart);
             apart = null;
         }
-        box.querySelector('.lg-else').addEventListener('click', () => {
+        const other = box.querySelector('.lg-else'); // not there when the password was removed
+        other?.addEventListener('click', () => {
             withPassword();
             redraw();
             document.getElementById('user').focus();
@@ -143,6 +147,7 @@ const Passkey = (() => {
             }
         }
         const typed = 'typed' in box.dataset; // a password, a moment ago: it was wrong, or one too many
+        if (!other) return;
         if (known() && !typed) {
             form.classList.add('lg-alone');
             // Out of the page once login.js has seen to its eye: a hidden field would spoil the digits.

@@ -67,7 +67,10 @@ elif [ -s "$HTPASSWD" ]; then
         write_htpasswd "$HTPASSWD" "$NGINX_USER" "$(hash_in "$HTPASSWD")"
     fi
     for_nginx "$HTPASSWD"
-    echo "Basic Auth: user '$(user_in "$HTPASSWD")', the stored password"
+    case "$(hash_in "$HTPASSWD")" in
+        *:removed) echo "Basic Auth: no password (removed in the panel), only passkeys sign in. Locked out? Set NGINX_PASSWORD and restart" ;;
+        *) echo "Basic Auth: user '$(user_in "$HTPASSWD")', the stored password" ;;
+    esac
 else
     user="${NGINX_USER:-admin}"
     write_htpasswd "$HTPASSWD" "$user" "$(hash_password changeme)" \

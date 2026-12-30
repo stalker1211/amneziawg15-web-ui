@@ -88,6 +88,7 @@ class SignIn:
         # that has it refuses a plain one of the same name, and signing in over http would never end.
         self.cookie = f"awg_ticket_{tickets.panel}"
         self.secure_cookie = f"__Host-{self.cookie}"
+        self.confirm = None  # by routes/passkey.py: (data, action), the password or a passkey
         self._lock = threading.Lock()
         self._tries = {}  # a ticket's id -> when its last TRIES were
 
@@ -156,7 +157,9 @@ def register_signin_routes(app, signin):
         """The page, never kept: `note_name` is one of login.html's messages, `user` the name typed.
         The password typed is never sent back."""
         encrypted = request.headers.get("X-Forwarded-Proto") == "https"
-        response = make_response(render_template("login.html", encrypted=encrypted, **context), status)
+        response = make_response(
+            render_template("login.html", encrypted=encrypted, removed=access.removed(), **context), status
+        )
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -221,7 +224,7 @@ def register_signin_routes(app, signin):
         if password != request.form.get("repeat", ""):
             return choose(400, "The password and its repeat differ.")
         try:
-            line = access.change(access.DEFAULT_PASSWORD, password=password)
+            line = access.change(lambda: access.confirm(access.DEFAULT_PASSWORD), password=password)
         except WrongPassword:  # somebody chose one this very moment
             return redirect("/login", 303)
         except ValueError as error:

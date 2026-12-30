@@ -193,6 +193,10 @@ class AccessTests(unittest.TestCase):
         self.access = Access(os.path.join(self.dir, ".htpasswd"), environ={})
         Path(self.access.path).write_text(f"admin:{Access.hash_password('changeme')}\n", encoding="utf-8")
 
+    def typed(self, password):
+        """The current password as typed into a dialog, for what asks who is here."""
+        return lambda: self.access.confirm(password)
+
     def test_the_default_credential(self):
         self.assertTrue(self.access.verify("changeme"))
         self.assertFalse(self.access.verify("wrong"))
@@ -203,6 +207,7 @@ class AccessTests(unittest.TestCase):
                 "user_source": "panel",
                 "password_source": "panel",
                 "editable": True,
+                "removed": False,
                 "monitor": {"enabled": False, "pinned": False},
             },
         )
@@ -210,16 +215,16 @@ class AccessTests(unittest.TestCase):
     def test_a_change_needs_the_current_password(self):
         before = Path(self.access.path).read_text(encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "current password is wrong"):
-            self.access.change("nope", password="n3w-secret-of-mine")
+            self.access.change(self.typed("nope"), password="n3w-secret-of-mine")
         self.assertEqual(Path(self.access.path).read_text(encoding="utf-8"), before)
 
-        self.access.change("changeme", password="n3w-secret-of-mine")
+        self.access.change(self.typed("changeme"), password="n3w-secret-of-mine")
         self.assertTrue(self.access.verify("n3w-secret-of-mine"))
         self.assertFalse(self.access.is_default())
         self.assertTrue(Path(self.access.path).read_text(encoding="utf-8").startswith("admin:$6$"))
         self.assertEqual(stat.S_IMODE(os.stat(self.access.path).st_mode), 0o640)
 
-        self.access.change("n3w-secret-of-mine", user="dmitry")
+        self.access.change(self.typed("n3w-secret-of-mine"), user="dmitry")
         self.assertEqual(self.access.user(), "dmitry")
         self.assertTrue(self.access.verify("n3w-secret-of-mine"))
 
@@ -233,7 +238,7 @@ class AccessTests(unittest.TestCase):
             (None, "a NUL\0 cuts the rest"),
         ):
             with self.assertRaises(ValueError, msg=(user, password)):
-                self.access.change("changeme", user=user, password=password)
+                self.access.change(self.typed("changeme"), user=user, password=password)
 
     def test_a_password_that_openssl_would_cut_is_wrong(self):
         # It hashes the first line, up to a NUL, and 256 bytes: what it dropped was let through.
@@ -249,7 +254,7 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(self.access.fingerprint(), first)
         for change in ({"user": "dmitry"}, {"password": "n3w-secret-of-mine"}):
             before = self.access.fingerprint()
-            self.assertEqual(self.access.change("changeme", **change), self.access.fingerprint())
+            self.assertEqual(self.access.change(self.typed("changeme"), **change), self.access.fingerprint())
             self.assertNotEqual(self.access.fingerprint(), before)
         for broken in ("", "admin", "admin:\n"):
             Path(self.access.path).write_text(broken, encoding="utf-8")
@@ -271,12 +276,44 @@ class AccessTests(unittest.TestCase):
             self.assertFalse(self.access.is_default(), other)
             self.assertFalse(self.access.verify("changeme"), other)
 
+    def test_a_removed_password(self):
+        def refuse():
+            raise ValueError("not here")
+
+        path, before = Path(self.access.path), self.access.fingerprint()
+        with self.assertRaisesRegex(ValueError, "not here"):
+            self.access.remove(refuse)
+        self.assertEqual((self.access.fingerprint(), self.access.removed()), (before, False))
+
+        line = self.access.remove(lambda: None)
+        stored = path.read_text(encoding="utf-8")
+        # The mark is a third field, a comment to nginx; the hash before it is whole.
+        self.assertRegex(stored, r"^admin:\$6\$[^$:]+\$[^$:]{86}:removed\n$")
+        self.assertEqual((line, self.access.removed(), self.access.is_default()), (self.access.fingerprint(), True, False))
+        self.assertNotEqual(line, before)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o640)
+        for password in ("changeme", "", ":removed", "removed", None):
+            self.assertFalse(self.access.verify(password), password)
+        self.access.remove(lambda: None)
+        self.assertNotEqual(path.read_text(encoding="utf-8"), stored)  # another password nobody knows
+
+        self.access.change(lambda: None, user="dmitry")
+        self.assertEqual((self.access.user(), self.access.removed()), ("dmitry", True))
+        self.access.change(lambda: None, password="n3w-secret-of-mine")
+        self.assertEqual((self.access.removed(), self.access.verify("n3w-secret-of-mine")), (False, True))
+
+    def test_a_pinned_password_is_not_removed(self):
+        pinned, before = Access(self.access.path, environ={"NGINX_PASSWORD": "x"}), self.access.fingerprint()
+        with self.assertRaisesRegex(ValueError, "set by NGINX_PASSWORD"):
+            pinned.remove(lambda: None)
+        self.assertEqual(self.access.fingerprint(), before)
+
     def test_an_env_pinned_credential_is_read_only(self):
         pinned = Access(self.access.path, environ={"NGINX_PASSWORD": "x", "NGINX_USER": "ops"})
         with self.assertRaisesRegex(ValueError, "set by NGINX_PASSWORD"):
-            pinned.change("changeme", password="whatever-is-long")
+            pinned.change(self.typed("changeme"), password="whatever-is-long")
         with self.assertRaisesRegex(ValueError, "set by NGINX_USER"):
-            pinned.change("changeme", user="other")
+            pinned.change(self.typed("changeme"), user="other")
         self.assertEqual(pinned.payload()["password_source"], "env")
         # Pinned to changeme it is still the default: the panel must stay shut.
         self.assertTrue(pinned.is_default())
@@ -290,16 +327,16 @@ class AccessTests(unittest.TestCase):
             (("wrong", "watch-the-wall-1"), "current password is wrong"),
         ):
             with self.assertRaisesRegex(ValueError, why):
-                self.access.set_monitor(*args)
+                self.access.set_monitor(self.typed(args[0]), args[1])
         self.assertFalse(path.exists())
         self.assertFalse(self.access.remove_monitor())  # there was none
         long_one = Access(os.path.join(tempfile.mkdtemp(), ".htpasswd"), environ={})
         Path(long_one.path).write_text(f"admin:{Access.hash_password('plum-harbor-tuesday')}\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "must differ from the main"):
-            long_one.set_monitor("plum-harbor-tuesday", "plum-harbor-tuesday")
+            long_one.set_monitor(lambda: long_one.confirm("plum-harbor-tuesday"), "plum-harbor-tuesday")
 
         for password in ("watch-the-wall-1", "watch-the-wall-2"):
-            self.access.set_monitor("changeme", password)
+            self.access.set_monitor(self.typed("changeme"), password)
             user, _, stored = path.read_text(encoding="utf-8").strip().partition(":")
             self.assertEqual((user, Access.hash_password(password, salt=stored.split("$")[2])), ("monitor", stored))
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o640)
@@ -308,18 +345,18 @@ class AccessTests(unittest.TestCase):
 
         pinned = Access(self.access.path, environ={"MONITOR_PASSWORD": "x"})
         self.assertEqual(pinned.monitor(), {"enabled": True, "pinned": True})
-        for change in (lambda: pinned.set_monitor("changeme", "watch-the-wall-3"), pinned.remove_monitor):
+        for change in (lambda: pinned.set_monitor(self.typed("changeme"), "watch-the-wall-3"), pinned.remove_monitor):
             with self.assertRaisesRegex(ValueError, "set by MONITOR_PASSWORD"):
                 change()
 
         # Nor may the main password become the monitor's: a dashboard would hold it again.
         with self.assertRaisesRegex(ValueError, "must differ from the monitor"):
-            self.access.change("changeme", password="watch-the-wall-2")
+            self.access.change(self.typed("changeme"), password="watch-the-wall-2")
         self.assertTrue(self.access.verify("changeme"))
 
         self.assertTrue(self.access.remove_monitor())
         self.assertEqual(self.access.monitor(), {"enabled": False, "pinned": False})
-        self.access.change("changeme", password="watch-the-wall-2")  # no monitor sign-in: free again
+        self.access.change(self.typed("changeme"), password="watch-the-wall-2")  # no monitor sign-in: free again
 
 
 class ManagerSettingsTests(unittest.TestCase):

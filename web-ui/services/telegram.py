@@ -102,6 +102,8 @@ def _moved(detail):
 def _access(detail):
     if "monitor" in detail:
         return "Monitor sign-in switched on, with a new password" if detail["monitor"] else "Monitor sign-in switched off"
+    if detail.get("removed"):
+        return "Sign-in password removed: only passkeys sign in"
     return "Sign-in user and password changed" if detail.get("user_changed") else "Sign-in password changed"
 
 

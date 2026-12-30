@@ -3,9 +3,10 @@
 GET  /api/settings                  values, where each comes from, the credential's state, About,
                                     how the GeoIP source has done (geoip_status)
 POST /api/settings                  one of {"settings": {...partial}}, {"access": {current_password, user?,
-                                    password?}} and {"monitor": {current_password, password} |
-                                    {"enabled": false}}: the monitor sign-in on, with a password
-                                    (current_password is the main one), or off
+                                    password?} | {passkey, remove: true}} and {"monitor":
+                                    {current_password, password} | {"enabled": false}}: the monitor
+                                    sign-in on, with a password (current_password is the main one), or
+                                    off. A `passkey` (routes/passkey.py) does in current_password's place
 POST /api/settings/restart-servers  restart the running servers (a new daemon log level needs it)
 POST /api/settings/geoip-test       {"provider"}: ask it, as typed, where the public IP is; saves nothing
 POST /api/settings/telegram-test    {"token"?, "chat"?}: one message with the fields as typed, or, without a
@@ -68,6 +69,10 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
             "telegram_status": amnezia_manager.telegram.status(),
         }
 
+    def proof(sent, action):
+        """What Access asks before it changes anything: the current password or a passkey, as sent."""
+        return lambda: signin.confirm({**sent, "password": sent.get("current_password")}, action)
+
     @settings_bp.route("/api/settings", methods=["GET"])
     def get_settings():
         return jsonify(payload())
@@ -91,13 +96,13 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
                 raise ValueError("Set the monitor sign-in in a request of its own")
             on = monitor.get("enabled") is not False
             if on:
-                with signin.confirming():
-                    access.set_monitor(monitor.get("current_password"), monitor.get("password"))
+                access.set_monitor(proof(monitor, "monitor.on "), monitor.get("password"))
             if on or access.remove_monitor():
                 logger.info("The monitor sign-in was switched %s in Settings", "on" if on else "off")
                 amnezia_manager.activity.record("change", "access.change", detail={"monitor": on})
 
-        access_changed = bool(credential.get("user") is not None or credential.get("password") is not None)
+        remove = credential.get("remove") is True
+        access_changed = remove or credential.get("user") is not None or credential.get("password") is not None
         if access_changed and changes:
             # Two files: with the config unwritable (a full volume) the answer was an error, the
             # password changed all the same, and everybody signed out.
@@ -105,13 +110,20 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
         ticket = line = None
         if access_changed:
             old_user, ticket = access.user(), signin.ticket()
-            with signin.confirming():
+            if remove:
+                if "passkey" not in credential:  # it has to work before it is the only way in
+                    raise ValueError("Confirm it with a passkey")
+                line = access.remove(proof(credential, "password.remove "))
+                logger.info("The panel's password was removed in Settings: only passkeys sign in")
+                detail = {"removed": True}
+            else:
                 line = access.change(
-                    credential.get("current_password"), user=credential.get("user"), password=credential.get("password")
+                    proof(credential, "password.change "), user=credential.get("user"), password=credential.get("password")
                 )
-            logger.info("The panel's credential was changed in Settings")
-            # Whether the name changed, never what to: the user name is half the credential.
-            amnezia_manager.activity.record("change", "access.change", detail={"user_changed": access.user() != old_user})
+                logger.info("The panel's credential was changed in Settings")
+                # Whether the name changed, never what to: the user name is half the credential.
+                detail = {"user_changed": access.user() != old_user}
+            amnezia_manager.activity.record("change", "access.change", detail=detail)
             signin.close_streams()  # let in by a sign-in or a password of before
 
         stored = amnezia_manager.config.setdefault("settings", {})

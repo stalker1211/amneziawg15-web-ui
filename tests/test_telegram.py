@@ -170,6 +170,7 @@ class WordsTests(unittest.TestCase):
             (an_event("passkey.add", browser="Safari on iPhone", address="192.0.2.4"), "• Passkey added: Safari on iPhone, from 192.0.2.4"),
             (an_event("passkey.end", browser="Safari on iPhone", address="192.0.2.4"), "• Passkey removed: Safari on iPhone, from 192.0.2.4"),
             (an_event("access.change", monitor=True), "• Monitor sign-in switched on, with a new password"),
+            (an_event("access.change", removed=True), "• Sign-in password removed: only passkeys sign in"),
             (an_event("something.new"), "• something.new"),  # no words yet: its name
             (an_event("client.rename", changes=None, client="a\nb"), "• home: client a b renamed"),
         ):  # fmt: skip

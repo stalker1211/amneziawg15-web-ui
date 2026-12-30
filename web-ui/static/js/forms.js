@@ -1400,8 +1400,8 @@ class FormUi {
         if (name === 'access') {
             const pins = [access.user_source === 'env' && 'NGINX_USER', access.password_source === 'env' && 'NGINX_PASSWORD'].filter(Boolean).join(', ');
             return this.formSection('Access', rows(
-                this.formRow('Sign-in', [line(mono(access.user), { id: 's-user-name' }), pins && this.pinnedLine('', pins)],
-                    `<button type="button" id="s-password-change" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>`),
+                this.formRow('Sign-in', [line(mono(access.user), { id: 's-user-name' }), pins && this.pinnedLine('', pins), access.removed && line('Passkeys only, no password.')],
+                    `<button type="button" id="s-password-change" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}${access.removed ? 'Set a password' : 'Change password'}</button>`),
                 this.passkeyRows(),
                 this.signinRows(),
                 this.formSwitch('s-monitor', 'Monitor sign-in', access.monitor.pinned ? this.pinnedHint('MONITOR_PASSWORD')
@@ -1768,7 +1768,7 @@ class FormUi {
         const { chatPinned } = this.telegramState();
         const ok = await window.Ui.confirm({
             title: 'Remove the bot?',
-            body: `Its token${chatPinned ? '' : ' and the chat'} are deleted from the panel, and nothing more is sent to Telegram.`,
+            body: `Its token${chatPinned ? '' : ' and the chat'} are deleted from the panel, and nothing more is sent to Telegram. The bot itself stays there; @BotFather deletes it.`,
             confirmLabel: 'Remove bot',
         });
         if (!ok) return;
@@ -1965,7 +1965,11 @@ class FormUi {
             <span class="${quiet} hidden sm:block"${tip(k)}>added ${safe(S.stamp(k.added))}</span>
             <span class="${quiet}"${tip(k)}>${k.used ? safe(S.ago(k.used)) : 'unused'}</span>
             <button type="button" id="s-unkey-${safe(k.id)}" class="icon-btn icon-btn-sm" data-action="end-passkey" data-passkey="${safe(k.id)}" aria-label="Remove the passkey of ${safe(this.passkeyName(k))}" title="Remove this passkey">${window.Ui.icon('x', 'w-3.5 h-3.5')}</button>`);
-        return `${this.formRow('Passkeys', this.rowLine(fold, { title: 'Passkeys\nFace ID, Touch ID or a PIN instead of the password.\nChanging the password keeps them.' }),
+        // Offered where a passkey works, since it is the only way in afterwards.
+        const { removed, password_source: source } = this.settings.access;
+        const only = !removed && source !== 'env' && this.passkeys.confirms && can && this.rowLine(
+            '<button type="button" id="s-password-remove" class="underline decoration-dotted underline-offset-2" data-action="remove-password">Remove the password</button> and sign in with passkeys only.');
+        return `${this.formRow('Passkeys', [this.rowLine(fold, { title: 'Passkeys\nFace ID, Touch ID or a PIN instead of the password.\nChanging the password keeps them.' }), only],
             `<button type="button" id="s-passkey-add" class="btn btn-secondary" data-action="add-passkey"${can ? '' : ' disabled title="A passkey needs the https address"'}>${window.Ui.icon('passkey', 'w-3.5 h-3.5')}Add a passkey</button>`)}
             <div id="s-passkeys"${open && list.length ? '' : ' hidden'}><div class="grid grid-cols-[auto_minmax(7rem,1fr)_auto_auto] sm:grid-cols-[auto_minmax(7rem,1fr)_auto_auto_auto] items-center gap-x-2 sm:gap-x-3 max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]">${rows.join('')}</div></div>`;
     }
@@ -1995,30 +1999,36 @@ class FormUi {
     // first then; where one has worked in this browser it stands alone, and "Use the password instead"
     // or a failure brings the password back. `send(proof, steps)` resolves true once it is done. A dialog
     // closed before the last request goes out does nothing more: the steps answer null then.
+    // `keyOnly`: a passkey alone will do, as for everything once the password is removed. `more`: HTML
+    // under the heading. `agree`: words to tick before the passkey's button works, with `keyOnly`.
     /** @this {AmneziaApp} */
-    proofDialog({ title, sub, hint, button, keyButton, tone = 'primary', confirms, send }) {
+    proofDialog({ title, sub, hint = '', button = '', keyButton, tone = 'primary', confirms, send, keyOnly = this.settings.access.removed, more = '', agree = '' }) {
         const withKey = this.passkeys.confirms && Passkey.can();
         const { box, form } = this.formDialog(`
             ${window.Ui.dialogHeader(title, this.escapeHtml(sub))}
             <form id="proofForm" class="proof px-5 pb-5 flex flex-col gap-3${withKey && Passkey.known() ? ' is-alone' : ''}" novalidate>
-                ${withKey ? `<button type="button" id="proofKey" class="btn btn-${tone} proof-key" data-autofocus>${window.Ui.icon('passkey', 'w-[17px] h-[17px]')}${keyButton}</button>
-                <span class="or-line">or with the password</span>` : ''}
-                ${this.formField('proof-current', 'Your password', '', { type: 'password', attrs: `autocomplete="current-password"${withKey ? '' : ' data-autofocus'}`, hint })}
+                ${more}${withKey && agree ? `<label class="flex items-start gap-2 text-[13px] leading-[18px] cursor-pointer"><input id="proofAgree" type="checkbox" class="mt-px w-4 h-4 shrink-0 accent-purple-600 dark:accent-[#a78bfa] cursor-pointer" data-tool data-autofocus><span>${agree}</span></label>` : ''}
+                ${withKey ? `<button type="button" id="proofKey" class="btn btn-${tone} proof-key" ${agree ? 'disabled' : 'data-autofocus'}>${window.Ui.icon('passkey', 'w-[17px] h-[17px]')}${keyButton}</button>
+                ${keyOnly ? '' : '<span class="or-line">or with the password</span>'}` : ''}
+                ${keyOnly ? `${withKey ? '' : '<p class="text-xs">There is no password, and no passkey works at this address. Open the panel at its https address.</p>'}${hint ? `<p class="hint">${hint}</p>` : ''}`
+        : this.formField('proof-current', 'Your password', '', { type: 'password', attrs: `autocomplete="current-password"${withKey ? '' : ' data-autofocus'}`, hint })}
                 <p id="proofChecks" class="text-xs text-red-700 dark:text-[#f87171] empty:hidden" role="alert"></p>
                 <div class="flex items-center justify-end gap-2">
-                    ${withKey ? '<button type="button" id="proofElse" class="proof-else">Use the password instead</button>' : ''}
+                    ${withKey && !keyOnly ? '<button type="button" id="proofElse" class="proof-else">Use the password instead</button>' : ''}
                     <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
-                    <button type="submit" id="proofSave" class="btn btn-${withKey ? 'secondary' : tone}" disabled>${button}</button>
+                    ${keyOnly ? '' : `<button type="submit" id="proofSave" class="btn btn-${withKey ? 'secondary' : tone}" disabled>${button}</button>`}
                 </div>
             </form>`);
         const checks = box.querySelector('#proofChecks');
-        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#proofSave'));
+        const save = /** @type {HTMLButtonElement | null} */ (box.querySelector('#proofSave'));
         const key = /** @type {HTMLButtonElement | null} */ (box.querySelector('#proofKey'));
         const field = this.control('proof-current');
+        const agreed = /** @type {HTMLInputElement | null} */ (box.querySelector('#proofAgree'));
+        agreed?.addEventListener('change', () => busy(false));
         const withPassword = () => form.classList.remove('is-alone');
         const busy = (on) => {
-            if (key) key.disabled = on;
-            save.disabled = on || !field.value;
+            if (key) key.disabled = on || Boolean(agreed && !agreed.checked);
+            if (save) save.disabled = on || !field.value;
         };
         const steps = {
             // A request for what the browser is asked next.
@@ -2063,10 +2073,10 @@ class FormUi {
                 (prove === byPasskey ? key : field).focus();
             }
         };
-        form.addEventListener('input', () => { save.disabled = !field.value; });
+        form.addEventListener('input', () => { if (save) save.disabled = !field.value; });
         form.addEventListener('submit', (event) => {
             event.preventDefault();
-            if (!save.disabled) act(async () => ({ password: field.value }));
+            if (save && !save.disabled) act(async () => ({ password: field.value }));
         });
         key?.addEventListener('click', () => act(byPasskey));
         box.querySelector('#proofElse')?.addEventListener('click', () => {
@@ -2083,7 +2093,8 @@ class FormUi {
         this.proofDialog({
             title: 'End this sign-in?',
             sub: `${signin.browser}, from ${signin.address}, signed in since ${window.ServerUi.stamp(signin.issued)}. It has to sign in again.`,
-            hint: 'If a sign-in is not yours, change the password too: that ends them all.',
+            hint: this.settings.access.removed ? 'If it is not yours, also remove any passkey you do not know.'
+                : 'If it is not yours, also change the password, which ends every sign-in, and remove any passkey you do not know.',
             button: 'End sign-in',
             keyButton: 'End with a passkey',
             tone: 'danger',
@@ -2107,7 +2118,7 @@ class FormUi {
         let asked = null, until = 0;
         this.proofDialog({
             title: 'Add a passkey',
-            sub: 'To sign in here with Face ID, Touch ID or the device\'s PIN. The password keeps working.',
+            sub: `To sign in here with Face ID, Touch ID or the device's PIN.${this.settings.access.removed ? '' : ' The password keeps working.'}`,
             hint: 'The browser then asks where to keep it.',
             button: 'Add a passkey',
             keyButton: 'Continue with a passkey',
@@ -2139,7 +2150,8 @@ class FormUi {
         this.proofDialog({
             title: 'Remove this passkey?',
             sub: `${this.passkeyName(passkey)}, added ${window.ServerUi.stamp(passkey.added)}. It signs in no more; who is signed in stays so.`,
-            hint: 'Delete it on the device too, in its passwords.',
+            more: '<p class="text-[13px] leading-[18px]"><strong>This does not delete it from your device.</strong> The panel only stops accepting it. '
+                + 'Delete it there yourself, in the app that keeps your passwords, or the device goes on offering it.</p>',
             button: 'Remove passkey',
             keyButton: 'Remove with a passkey',
             tone: 'danger',
@@ -2154,6 +2166,40 @@ class FormUi {
                 return true;
             },
         });
+    }
+
+    // ⚙ → Access: only passkeys from now on. By a passkey alone: it has to work before it is the one way in.
+    /** @this {AmneziaApp} */
+    openRemovePasswordDialog() {
+        const here = this.escapeHtml(window.location.origin);
+        this.proofDialog({
+            title: 'Remove the password?',
+            sub: 'Then only a passkey signs in. This signs other browsers out; this one keeps working.',
+            more: `<div class="callout-red border rounded-lg px-3 py-2.5 text-[13px] leading-[18px]"><p class="font-bold text-sm">⚠\uFE0E You can lock yourself out</p>
+                <p class="mt-1"><strong>Signing in over http:// stops working.</strong> You sign in at <span class="break-words">${here}</span>, with a passkey.</p>
+                <p class="mt-1">Lose that address or your passkeys, and <strong>nobody can sign in</strong>. The only way back is on the host: set <span class="font-mono">NGINX_PASSWORD</span> and restart the container.</p></div>
+                <p class="text-[13px] leading-[18px]">Scripts that send the password <strong>stop working</strong>. The monitor sign-in stays.</p>`,
+            agree: 'I can set <span class="font-mono">NGINX_PASSWORD</span> and restart the container.',
+            keyButton: 'Remove with a passkey',
+            tone: 'danger',
+            keyOnly: true,
+            confirms: { what: 'password.remove', id: '' },
+            send: async (prove) => {
+                const proof = await prove();
+                if (!proof) return false;
+                const saved = await this.postJson('/api/settings', { access: { remove: true, ...proof } });
+                this.applySettings(saved, 'access');
+                this.reloadSignins();
+                this.showTempMessage('Password removed: only passkeys sign in now', 'success');
+                return true;
+            },
+        });
+    }
+
+    // What a form with a new password sends to show who is here, once there is no password to type.
+    /** @this {AmneziaApp} */
+    async passkeyProof(what) {
+        return { passkey: await Passkey.use(await this.postJson('/api/passkeys/confirm', { what, id: '' })) };
     }
 
     // ⚙ → Access: the monitor sign-in (GET /api/summary only). On asks for a password, off
@@ -2184,18 +2230,19 @@ class FormUi {
     // Over the drawer: the monitor's password, its repeat, and the panel's own.
     /** @this {AmneziaApp} */
     openMonitorDialog() {
+        const { removed } = this.settings.access;
         const { box, form, state } = this.formDialog(`
             ${window.Ui.dialogHeader('Monitor password', 'For the user monitor, who can read /api/summary and nothing else.')}
             <form id="monForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${this.formField('mon-password', 'Monitor password', '', { type: 'password', attrs: 'autocomplete="new-password" data-autofocus',
-                    hint: 'At least 8 characters, not your own password. Only a hash is stored, so give it to the dashboard now.' })}
+                    hint: `At least 8 characters${removed ? '' : ', not your own password'}. Only a hash is stored, so give it to the dashboard now.` })}
                 ${this.formField('mon-password2', 'Repeat monitor password', '', { type: 'password', attrs: 'autocomplete="new-password"' })}
-                ${this.formField('mon-current', 'Your own password', '', { type: 'password', attrs: 'autocomplete="current-password"',
+                ${removed ? '' : this.formField('mon-current', 'Your own password', '', { type: 'password', attrs: 'autocomplete="current-password"',
                     hint: 'The one you sign in to this panel with.' })}
                 <p id="monChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">
                     <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
-                    <button type="submit" id="monSave" class="btn btn-primary" disabled>Switch on</button>
+                    <button type="submit" id="monSave" class="btn btn-primary" disabled>${removed ? `${window.Ui.icon('passkey', 'w-3.5 h-3.5')}Switch on with a passkey` : 'Switch on'}</button>
                 </div>
             </form>`);
         const value = (id) => this.control(id)?.value || '';
@@ -2220,7 +2267,7 @@ class FormUi {
             }
             if (value('mon-password2') && password !== value('mon-password2')) errors.push('The password and its repeat differ.');
             checks.textContent = [unchecked, ...errors].filter(Boolean).join(' ');
-            save.disabled = errors.length > 0 || !password || !value('mon-password2') || !value('mon-current');
+            save.disabled = errors.length > 0 || !password || !value('mon-password2') || (!removed && !value('mon-current'));
         };
         let timer = 0;
         form.addEventListener('input', () => {
@@ -2236,7 +2283,8 @@ class FormUi {
             let saved;
             state.saving = true;
             try {
-                saved = await this.postJson('/api/settings', { monitor: { password: value('mon-password'), current_password: value('mon-current') } });
+                const proof = removed ? await this.passkeyProof('monitor.on') : { current_password: value('mon-current') };
+                saved = await this.postJson('/api/settings', { monitor: { password: value('mon-password'), ...proof } });
             } catch (error) {
                 state.saving = false;
                 save.disabled = false; // it may go through the next time
@@ -2272,20 +2320,23 @@ class FormUi {
         const access = data.access;
         const userPinned = access.user_source === 'env';
         const passwordPinned = access.password_source === 'env';
+        const { removed } = access;
         const { box, form, state } = this.formDialog(`
-            ${window.Ui.dialogHeader('Change password', 'Saving signs other browsers out; this one keeps working.')}
+            ${window.Ui.dialogHeader(removed ? 'Set a password' : 'Change password', removed
+        ? 'It signs in beside the passkeys, and for scripts. Saving signs other browsers out; this one keeps working.'
+        : 'Saving signs other browsers out; this one and the passkeys keep working.')}
             <form id="pwForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
                 ${this.formField('pw-user', 'User name', access.user, { attrs: `autocomplete="username" ${userPinned ? 'disabled' : ''}`,
                     hint: userPinned ? this.pinnedHint('NGINX_USER') : '' })}
-                ${this.formField('pw-current', 'Current password', '', { type: 'password',
+                ${removed ? '' : this.formField('pw-current', 'Current password', '', { type: 'password',
                     attrs: `autocomplete="current-password" data-autofocus ${access.editable ? '' : 'disabled'}` })}
-                ${this.formField('pw-password', 'New password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}`,
+                ${this.formField('pw-password', 'New password', '', { type: 'password', attrs: `autocomplete="new-password" ${removed ? 'data-autofocus' : ''} ${passwordPinned ? 'disabled' : ''}`,
                     hint: passwordPinned ? this.pinnedHint('NGINX_PASSWORD') : 'At least 8 characters; longer is better, and a few words are fine.' })}
                 ${this.formField('pw-password2', 'Repeat new password', '', { type: 'password', attrs: `autocomplete="new-password" ${passwordPinned ? 'disabled' : ''}` })}
                 <p id="pwChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
                 <div class="flex justify-end gap-2">
                     <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
-                    <button type="submit" id="pwSave" class="btn btn-primary" disabled>Change password</button>
+                    <button type="submit" id="pwSave" class="btn btn-primary" disabled>${removed ? `${window.Ui.icon('passkey', 'w-3.5 h-3.5')}Save with a passkey` : 'Change password'}</button>
                 </div>
             </form>`);
         const value = (id) => this.control(id)?.value || '';
@@ -2305,7 +2356,7 @@ class FormUi {
             const changes = credential();
             const errors = [];
             if (value('pw-password') && value('pw-password') !== value('pw-password2')) errors.push('The new password and its repeat differ.');
-            if (Object.keys(changes).length && !value('pw-current')) errors.push('Enter the current password.');
+            if (!removed && Object.keys(changes).length && !value('pw-current')) errors.push('Enter the current password.');
             const ask = ++asked;
             let unchecked = '';
             if (Object.keys(changes).length && !errors.length) {
@@ -2319,7 +2370,7 @@ class FormUi {
                 }
             }
             checks.textContent = [unchecked, ...errors].filter(Boolean).join(' ');
-            save.disabled = !Object.keys(changes).length || errors.length > 0;
+            save.disabled = !Object.keys(changes).length || errors.length > 0 || (removed && !value('pw-password2'));
         };
         let timer = 0;
         form.addEventListener('input', () => {
@@ -2336,7 +2387,8 @@ class FormUi {
             let saved;
             state.saving = true;
             try {
-                saved = await this.postJson('/api/settings', { access: { ...changes, current_password: current } });
+                const proof = removed ? await this.passkeyProof('password.change') : { current_password: current };
+                saved = await this.postJson('/api/settings', { access: { ...changes, ...proof } });
             } catch (error) {
                 state.saving = false;
                 save.disabled = false; // it may go through the next time
