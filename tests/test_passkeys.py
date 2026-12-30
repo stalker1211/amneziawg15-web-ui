@@ -542,9 +542,10 @@ class RemovedPasswordTests(PasskeyCase):
         super().setUp()
         self.passkey, self.client = self.added()
 
-    def proof(self, what, which="", client=None):
+    def proof(self, what, which="", client=None, by=None):
+        """`by`: the passkey that answers, self.passkey unless another is named."""
         asked = (client or self.client).post("/api/passkeys/confirm", json={"what": what, "id": which})
-        return self.passkey.answer(asked.get_json(), HERE)
+        return (by or self.passkey).answer(asked.get_json(), HERE)
 
     def save(self, client=None, **body):
         return (client or self.client).post("/api/settings", json=body)
@@ -608,20 +609,39 @@ class RemovedPasswordTests(PasskeyCase):
         got = self.save(monitor={"password": "watch-the-wall-1", "passkey": self.proof("monitor.on")})
         self.assertEqual((got.status_code, self.access.monitor()["enabled"]), (200, True))
 
-    def end(self, passkey, client=None):
+    def end(self, passkey, by=None):
         which = encoded(passkey.id)
-        return (client or self.client).post(
-            "/api/passkeys/end", json={"id": which, "passkey": self.proof("passkey.end", which)}
-        )
+        return self.client.post("/api/passkeys/end", json={"id": which, "passkey": self.proof("passkey.end", which, by=by)})
 
     def test_the_last_passkey_stays(self):
         self.remove()
         got = self.end(self.passkey)
         self.assertEqual(got.status_code, 400)
         self.assertIn("The last passkey for this address stays", got.get_json()["error"])
-        asked = self.client.post("/api/passkeys/ask", json={"passkey": self.proof("passkey.add")}).get_json()
-        self.assertEqual(self.client.post("/api/passkeys", json=Passkey().make(asked, HERE)).status_code, 200)
-        self.assertTrue(self.end(self.passkey).get_json()["ended"])  # with one more it goes
+        asked, more = self.client.post("/api/passkeys/ask", json={"passkey": self.proof("passkey.add")}).get_json(), Passkey()
+        self.assertEqual(self.client.post("/api/passkeys", json=more.make(asked, HERE)).status_code, 200)
+        self.assertTrue(self.end(self.passkey, by=more).get_json()["ended"])  # with one more it goes
+
+    def test_none_removes_itself(self):
+        """The other in the list may be gone from its device: only one that answers is known to work."""
+        other = self.added(client=self.client)[0]
+        one, two = encoded(self.passkey.id), encoded(other.id)
+
+        def offered(which):
+            return self.client.post("/api/passkeys/confirm", json={"what": "passkey.end", "id": which}).get_json()["ids"]
+
+        self.assertEqual(offered(one), [one, two])  # the password is another way in
+        self.remove()
+        self.assertEqual((offered(one), offered(two)), ([two], [one]))
+        got = self.end(self.passkey)
+        self.assertEqual((got.status_code, self.app.extensions["passkeys"].ids()), (400, [one, two]))
+        self.assertIn("Remove this one with another passkey", got.get_json()["error"])
+        self.assertTrue(self.end(other).get_json()["ended"])
+        self.assertEqual((self.app.extensions["passkeys"].ids(), offered(one)), ([one], [one]))
+
+    def test_with_a_password_one_removes_itself(self):
+        self.added(client=self.client)
+        self.assertTrue(self.end(self.passkey).get_json()["ended"])
 
     def test_one_for_another_address_does_not_do(self):
         """It signs nobody in here: of another name, or of this one at another port."""
@@ -655,9 +675,13 @@ class RemovedPasswordTests(PasskeyCase):
         return sorted(codes)
 
     def test_two_removed_at_once_leave_one(self):
-        both = [encoded(self.passkey.id), encoded(self.added(client=self.client)[0].id)]
+        """Each by the other."""
+        both = [self.passkey, self.added(client=self.client)[0]]
         self.remove()
-        codes = self.at_once(*(("/api/passkeys/end", {"id": w, "passkey": self.proof("passkey.end", w)}) for w in both))
+        ends = [(encoded(gone.id), by) for gone, by in (both, both[::-1])]
+        codes = self.at_once(
+            *(("/api/passkeys/end", {"id": w, "passkey": self.proof("passkey.end", w, by=by)}) for w, by in ends)
+        )
         self.assertEqual((codes, len(self.app.extensions["passkeys"].ids())), ([200, 400], 1))
 
     def test_the_password_and_the_last_passkey_do_not_go_together(self):

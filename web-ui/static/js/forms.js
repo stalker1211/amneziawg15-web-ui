@@ -2152,6 +2152,7 @@ class FormUi {
             sub: `${this.passkeyName(passkey)}, added ${window.ServerUi.stamp(passkey.added)}. It signs in no more; who is signed in stays so.`,
             more: '<p class="text-[13px] leading-[18px]"><strong>This does not delete it from your device.</strong> The panel only stops accepting it. '
                 + 'Delete it there yourself, in the app that keeps your passwords, or the device goes on offering it.</p>',
+            hint: this.settings.access.removed ? 'Use another passkey for this: while there is no password, one that works has to stay.' : '',
             button: 'Remove passkey',
             keyButton: 'Remove with a passkey',
             tone: 'danger',

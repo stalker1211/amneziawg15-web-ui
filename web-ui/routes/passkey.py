@@ -65,11 +65,11 @@ def register_passkey_routes(app, signin, title):
     def confirm(data, action):
         """What a dialog sent to show whose browser this is: a passkey's answer for this very `action`,
         or the password. Raises ValueError for anything else; the words for the log are not in it.
-        Returns the address the passkey was given at, None for the password."""
+        Returns the passkey's id and the address it was given at, (None, None) for the password."""
         with signin.confirming():
             if "passkey" not in data:
                 access.confirm(data.get("password"))
-                return None
+                return None, None
             answer = data["passkey"]
             try:
                 return passkeys.confirm(answer if isinstance(answer, dict) else {}, (signin.ticket(), action))
@@ -154,7 +154,10 @@ def register_passkey_routes(app, signin, title):
             raise ValueError("Sign in on the page first")
         name = page_address()[1]
         challenge = passkeys.ask(CONFIRM, (ticket, f"{what} {which}"))
-        return jsonify({"challenge": challenge, "name": name, "ids": passkeys.ids(name), "seconds": ASKED_FOR})
+        ids = passkeys.ids(name)
+        if what == "passkey.end" and access.removed():  # another one has to do it, when there is one: see end()
+            ids = [i for i in ids if i != which] or ids
+        return jsonify({"challenge": challenge, "name": name, "ids": ids, "seconds": ASKED_FOR})
 
     @passkey_bp.post("/api/passkeys/ask")
     def ask_new():
@@ -184,12 +187,17 @@ def register_passkey_routes(app, signin, title):
 
     @passkey_bp.post("/api/passkeys/end")
     def end():
-        """Without a password the last one for this address stays: one made for another signs nobody in here."""
+        """Without a password none removes itself: the one that confirms has just worked here, and it stays.
+        Another in the list may be gone from its device, or made for another address."""
         which = sent().get("id")
         with signin.ways_in:
-            here = confirm(sent(), f"passkey.end {which}")
-            if access.removed() and not passkeys.left(here, without=which):
-                raise ValueError("The last passkey for this address stays while there is no password. Set a password first.")
+            used, here = confirm(sent(), f"passkey.end {which}")
+            if access.removed() and used == which:
+                raise ValueError(
+                    "There is no password, so a passkey that works has to stay. Remove this one with another passkey."
+                    if passkeys.left(here, without=which)
+                    else "The last passkey for this address stays while there is no password. Set a password first."
+                )
             ended = passkeys.end(which)
         if ended:
             signin.record("passkey.end", ended["browser"], client_address())

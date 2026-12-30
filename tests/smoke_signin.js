@@ -361,7 +361,8 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await own.click('[data-action="end-passkey"]');
     await own.click('#proofKey');
     const last = await now();
-    check('the last passkey stays, and no dialog asks for a password', /The last passkey for this address stays/.test(last.error) && last.shown === 'Remove with a passkey,Cancel', last);
+    check('the last passkey stays, and no dialog asks for a password', /The last passkey for this address stays/.test(last.error) && last.shown === 'Remove with a passkey,Cancel'
+        && /Use another passkey for this/.test(await own.$eval('#proofForm', (e) => /** @type {HTMLElement} */ (e).innerText)), last);
     await own.keyboard.press('Escape');
     await cdp.send('Network.clearBrowserCookies');
     await button();

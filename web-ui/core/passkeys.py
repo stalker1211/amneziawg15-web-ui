@@ -228,8 +228,9 @@ class Passkeys:
 
     def confirm(self, sent, whose):
         """As sign_in, for a challenge given to `whose` alone. Nobody signs in, so nothing is kept. Returns
-        the address it was given at, for `left`."""
-        return self._signed_by(sent, CONFIRM, whose)["origin"]
+        whose answer it was, (the passkey's id, the address it was given at)."""
+        passkey = self._signed_by(sent, CONFIRM, whose)
+        return passkey["id"], passkey["origin"]
 
     def _signed_by(self, sent, what, whose=None):
         """The passkey of ours that signed the challenge asked for `what`."""
