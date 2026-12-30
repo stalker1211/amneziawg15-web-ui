@@ -870,8 +870,7 @@ class FormUi {
         // Live: the Running switch above the form may have changed it.
         const runsNow = () => (this.lastServers || []).find((s) => s.id === info.id)?.status === 'running';
         const clients = server.clients || [];
-        const defaultImpact = 'Changing anything here rewrites every client config, and a running server restarts. '
-            + 'Each client then has to re-import its QR code or .conf.';
+        const defaultImpact = 'A change here restarts a running server, and every client has to re-import.';
         // A switch being saved, by a drawer closed meanwhile, shows the value on its way.
         const waiting = this.networkingWaiting.get(info.id);
         const networking = (id, title, text, key) => this.formSwitch(id, title, text, waiting?.key === key ? waiting.value : info[key], !!waiting,
@@ -965,7 +964,7 @@ class FormUi {
                         ${row('Port', `${safe(info.port)}/udp`)}${row('MTU', safe(info.mtu))}${row('Clients', safe(info.clients_count))}
                         ${row('Subnet', window.ServerUi.addr(info.subnet, safe), 'truncate')}${row('Server IP', window.ServerUi.addr(info.server_ip, safe), 'truncate min-[390px]:col-span-3')}
                         ${row('Public key', `<span id="s-publicKey" class="font-mono truncate">${safe(info.public_key)}</span>
-                            <button type="button" class="icon-btn icon-btn-sm" aria-label="Copy public key"
+                            <button type="button" class="icon-btn icon-btn-sm -my-1.5" aria-label="Copy public key"
                                 data-action="copy-public-key">${window.Ui.icon('copy', 'w-3.5 h-3.5')}</button>`, 'flex items-center gap-1 min-[390px]:col-span-5')}
                     </dl>`)}
                 ${this.formSection('Networking', `
