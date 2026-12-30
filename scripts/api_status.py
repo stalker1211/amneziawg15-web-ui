@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""AmneziaWG Web UI status viewer.
+"""AmneziaWG Web UI status viewer: GET /api/summary, with the panel's monitor sign-in.
 
 Standard library only (since 2.5), so the uv shebang has nothing to install.
 """
@@ -51,26 +51,25 @@ def _handshake_color(handshake):
     return _Ansi.RED if "never" in s else (_Ansi.DIM if not s or s == "-" else _Ansi.YELLOW)
 
 
-def _call(method, url, credentials, timeout):
-    """One call to the panel's API, returning (payload, error).
+# What a refusal of the summary means: it takes the monitor sign-in, not the main password.
+REFUSED = {
+    401: "the panel's monitor sign-in is needed, not its main password",
+    403: "no monitor sign-in is set on the panel (Settings, Access)",
+    404: "no /api/summary: the panel is older than 2.11",
+}
 
-    The Basic Auth credential goes with the request itself, as nginx wants it on
-    every one. A POST carries an empty JSON body: the panel refuses a mutation without
-    a JSON content type (415), which is what the old POST without one got.
-    """
+
+def _get(url, credentials, timeout):
+    """One GET, returning (payload, error). The Basic Auth credential goes with the request."""
     headers = {"Accept": "application/json"}
     if credentials:
         headers["Authorization"] = "Basic " + base64.b64encode(credentials.encode()).decode()
-    data = None
-    if method == "POST":
-        headers["Content-Type"] = "application/json"
-        data = b"{}"
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response), None
     except urllib.error.HTTPError as e:
-        return None, f"HTTP {e.code}"
+        return None, f"HTTP {e.code}" + (f", {REFUSED[e.code]}" if e.code in REFUSED else "")
     except (OSError, ValueError) as e:
         return None, f"invalid response: {e}"
 
@@ -128,8 +127,7 @@ def _print_client(client, traffic, color_enabled):
     geo_str = _colorize(f" ({geo})", _Ansi.GRAY, enabled=color_enabled) if geo != "-" else ""
     print(f"\t  ip = {client.get('client_ip', '-')}  endpoint = {endpoint}{geo_str}")
 
-    # No telemetry for this client (its server is stopped, or the panel predates 2.4):
-    # "-", not a made-up 0 B.
+    # No telemetry for this client (its server is stopped): "-", not a made-up 0 B.
     hs_val = _since(tinfo.get("latest_handshake_seconds")) if tinfo else "-"
     hs = _colorize(hs_val, _handshake_color(hs_val), enabled=color_enabled)
     rx = _colorize(_bytes(tinfo.get("received_bytes")) if tinfo else "-", _Ansi.MAGENTA, enabled=color_enabled)
@@ -137,32 +135,26 @@ def _print_client(client, traffic, color_enabled):
     print(f"\t  last handshake: {hs}  rx = {rx}  tx = {tx}")
 
 
-REFRESH_TIMEOUT_SECONDS = 30
-
-
 def main():
     """Main entry point."""
     p = argparse.ArgumentParser(description="Show AmneziaWG Web UI server/client status")
     p.add_argument("--base-url", required=True, help="Base URL (e.g. http://192.168.1.3:8080)")
     p.add_argument("--timeout", type=float, default=5.0, help="HTTP timeout (default: 5s)")
-    p.add_argument("--user", default=os.getenv("AMNEZIA_API_USER"), help="Basic auth user (or AMNEZIA_API_USER)")
-    p.add_argument(
-        "--password", default=os.getenv("AMNEZIA_API_PASSWORD"), help="Basic auth password (or AMNEZIA_API_PASSWORD)"
-    )
-    p.add_argument("--refresh-egress", action="store_true", help="Refresh per-server egress IP before showing status")
+    p.add_argument("--user", default=os.getenv("AMNEZIA_API_USER"), help="Monitor user (or AMNEZIA_API_USER)")
+    p.add_argument("--password", default=os.getenv("AMNEZIA_API_PASSWORD"), help="Monitor password (or AMNEZIA_API_PASSWORD)")
     args = p.parse_args()
 
     color_enabled = sys.stdout.isatty()
     credentials = f"{args.user}:{args.password}" if args.user and args.password else None
 
-    base = args.base_url.rstrip("/")
-    servers, err = _call("GET", f"{base}/api/servers", credentials, args.timeout)
+    summary, err = _get(f"{args.base_url.rstrip('/')}/api/summary", credentials, args.timeout)
     if err:
         print(f"Failed to fetch servers: {err}", file=sys.stderr)
         return 2
 
+    servers = summary.get("servers") if isinstance(summary, dict) else None
     if not isinstance(servers, list):
-        print(f"Unexpected /api/servers payload: {type(servers)}", file=sys.stderr)
+        print("Unexpected /api/summary payload: no list of servers", file=sys.stderr)
         return 2
 
     if not servers:
@@ -174,16 +166,6 @@ def main():
             continue
 
         sid = server.get("id")
-        if args.refresh_egress and sid:
-            # A dead exit is the slow one: two services and the DNS check, each with its own wait.
-            timeout = max(args.timeout, REFRESH_TIMEOUT_SECONDS)
-            refreshed_probe, refresh_err = _call("POST", f"{base}/api/servers/{sid}/egress-ip", credentials, timeout)
-            if refresh_err or not isinstance(refreshed_probe, dict):
-                print(f"The egress IP of {server.get('name', sid)} was not refreshed, the last one follows: {refresh_err}",
-                      file=sys.stderr)  # fmt: skip
-            else:
-                server["egress_probe"] = refreshed_probe  # the whole probe, geo label included
-
         sname = _colorize(server.get("name", "-"), _Ansi.BOLD, _Ansi.CYAN, enabled=color_enabled)
         sstatus = _colorize(
             server.get("status", "-"), _status_color(server.get("status", "")), _Ansi.BOLD, enabled=color_enabled
@@ -203,18 +185,14 @@ def main():
         print(f"\tServer IP = {server_public}  port = {server_port}{server_geo_str}")
         print(f"\tEgress IP = {egress}{egress_geo_str}")
 
-        # /api/servers carries each server's clients and, since 2.4, its last telemetry
-        # snapshot. A panel from before has no `traffic` at all: say so.
-        clients, traffic = server.get("clients") or [], server.get("traffic")
+        clients, traffic = server.get("clients") or [], server.get("traffic") or {}
         if not clients:
             print("\t<no clients>")
             continue
-        if traffic is None:
-            print("\t<no traffic: this panel is older than 2.4>")
 
         for client in clients:
             if isinstance(client, dict):
-                _print_client(client, traffic or {}, color_enabled)
+                _print_client(client, traffic, color_enabled)
 
         print()
 

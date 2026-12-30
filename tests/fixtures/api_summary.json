@@ -1,0 +1,349 @@
+{
+  "health": {
+    "checked_at": null,
+    "problems": []
+  },
+  "servers": [
+    {
+      "clients": [
+        {
+          "client_ip": "10.10.0.2",
+          "config_outdated": false,
+          "id": "b9ad6b",
+          "name": "iPhone",
+          "status": "active",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.10.0.3",
+          "config_outdated": true,
+          "id": "ded94f",
+          "name": "MacBook",
+          "status": "active",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.10.0.4",
+          "config_outdated": false,
+          "id": "d7761b",
+          "name": "iPad",
+          "status": "inactive",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.10.0.5",
+          "config_outdated": false,
+          "id": "3f1fa5",
+          "name": "Router",
+          "status": "inactive",
+          "suspended": true
+        },
+        {
+          "client_ip": "10.10.0.6",
+          "config_outdated": false,
+          "id": "84f5cd",
+          "name": "Tablet",
+          "status": "inactive",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.10.0.7",
+          "config_outdated": false,
+          "id": "2d3188",
+          "name": "Grandma living room tablet",
+          "status": "active",
+          "suspended": false
+        }
+      ],
+      "connection_analyzer": true,
+      "dns": [
+        "1.1.1.1",
+        "9.9.9.9"
+      ],
+      "egress_probe": {
+        "checked_at": 1798653837,
+        "external_ip": "198.51.100.23",
+        "external_ip_geo": "Netherlands / Rotterdam, South Holland",
+        "external_ip_geo_country_code": "NL"
+      },
+      "enable_nat": true,
+      "id": "4005fc",
+      "name": "Home NL",
+      "port": 51820,
+      "protocol": "AWG 2.0",
+      "public_ip": "203.0.113.24",
+      "public_ip_geo": "Amsterdam",
+      "public_ip_geo_country_code": "NL",
+      "server_ip": "10.10.0.1",
+      "should_run": true,
+      "status": "running",
+      "subnet": "10.10.0.0/24",
+      "totals": {
+        "received_bytes": 27224476980,
+        "sent_bytes": 244872368663,
+        "since": 1798380235
+      },
+      "traffic": {
+        "2d3188": {
+          "active": true,
+          "diagnosis": null,
+          "endpoint": "203.0.113.212:61544",
+          "geo": "United States / Winston-Salem, North Carolina",
+          "geo_country_code": "US",
+          "geo_owner": "Example Cable Communications of North Carolina",
+          "latest_handshake_at": 1798653735,
+          "latest_handshake_seconds": 102,
+          "received_bps": 25160,
+          "received_bytes": 5017523636,
+          "sent_bps": 167736,
+          "sent_bytes": 146639569506
+        },
+        "3f1fa5": {
+          "active": false,
+          "diagnosis": null,
+          "endpoint": null,
+          "geo": null,
+          "geo_country_code": null,
+          "geo_owner": null,
+          "latest_handshake_at": null,
+          "latest_handshake_seconds": null,
+          "received_bps": 0,
+          "received_bytes": 0,
+          "sent_bps": 0,
+          "sent_bytes": 0
+        },
+        "84f5cd": {
+          "active": false,
+          "diagnosis": {
+            "attempts": 47,
+            "country": "RU",
+            "endpoint": "203.0.113.140:41822",
+            "last_attempt": 1798653835,
+            "last_handshake": 1798652276,
+            "mismatch": [],
+            "params_changed_at": 1798651376,
+            "since": 1798653596,
+            "verdict": "maybe_blocked"
+          },
+          "endpoint": "203.0.113.140:41822",
+          "geo": "Moscow",
+          "geo_country_code": "RU",
+          "geo_owner": "Sample Mobile",
+          "latest_handshake_at": 1798652275,
+          "latest_handshake_seconds": 1562,
+          "received_bps": 0,
+          "received_bytes": 2202009,
+          "sent_bps": 0,
+          "sent_bytes": 16148070
+        },
+        "b9ad6b": {
+          "active": true,
+          "diagnosis": null,
+          "endpoint": "198.51.100.40:53412",
+          "geo": "Amsterdam",
+          "geo_country_code": "NL",
+          "geo_owner": "Demo Mobile Netherlands",
+          "latest_handshake_at": 1798653834,
+          "latest_handshake_seconds": 3,
+          "received_bps": 12666,
+          "received_bytes": 5120670096,
+          "sent_bps": 84446,
+          "sent_bytes": 37613856574
+        },
+        "d7761b": {
+          "active": false,
+          "diagnosis": null,
+          "endpoint": "198.51.100.40:50112",
+          "geo": "Amsterdam",
+          "geo_country_code": "NL",
+          "geo_owner": "Demo Mobile Netherlands",
+          "latest_handshake_at": 1798387375,
+          "latest_handshake_seconds": 266462,
+          "received_bps": 0,
+          "received_bytes": 40789606,
+          "sent_bps": 0,
+          "sent_bytes": 432327884
+        },
+        "ded94f": {
+          "active": true,
+          "diagnosis": null,
+          "endpoint": "203.0.113.88:61022",
+          "geo": "Berlin",
+          "geo_country_code": "DE",
+          "geo_owner": "Sample Telekom GmbH",
+          "latest_handshake_at": 1798653615,
+          "latest_handshake_seconds": 222,
+          "received_bps": 211346,
+          "received_bytes": 17043291633,
+          "sent_bps": 906146,
+          "sent_bytes": 60170466629
+        }
+      }
+    },
+    {
+      "clients": [
+        {
+          "client_ip": "10.20.0.2",
+          "config_outdated": false,
+          "id": "e7527c",
+          "name": "Pixel",
+          "status": "active",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.20.0.3",
+          "config_outdated": false,
+          "id": "2a21d8",
+          "name": "Work laptop",
+          "status": "inactive",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.20.0.4",
+          "config_outdated": false,
+          "id": "14fce8",
+          "name": "Galaxy",
+          "status": "inactive",
+          "suspended": false
+        },
+        {
+          "client_ip": "10.20.0.5",
+          "config_outdated": false,
+          "id": "99206f",
+          "name": "Galaxy S26 Ultra of my brother",
+          "status": "inactive",
+          "suspended": false
+        }
+      ],
+      "connection_analyzer": true,
+      "dns": [
+        "1.1.1.1"
+      ],
+      "egress_probe": {
+        "checked_at": 1798653837,
+        "external_ip": "198.51.100.61",
+        "external_ip_geo": "Germany / Frankfurt am Main, Hesse",
+        "external_ip_geo_country_code": "DE"
+      },
+      "enable_nat": true,
+      "id": "cafbad",
+      "name": "Travel 443",
+      "port": 443,
+      "protocol": "AWG 3.1",
+      "public_ip": "203.0.113.24",
+      "public_ip_geo": "Amsterdam",
+      "public_ip_geo_country_code": "NL",
+      "server_ip": "10.20.0.1",
+      "should_run": true,
+      "status": "running",
+      "subnet": "10.20.0.0/24",
+      "totals": {
+        "received_bytes": 4252742986,
+        "sent_bytes": 35018621374,
+        "since": 1798635835
+      },
+      "traffic": {
+        "14fce8": {
+          "active": false,
+          "diagnosis": {
+            "attempts": 5,
+            "country": "DE",
+            "endpoint": "203.0.113.150:31784",
+            "last_attempt": 1798653835,
+            "last_handshake": 1798631696,
+            "mismatch": [
+              "S1",
+              "H1"
+            ],
+            "params_changed_at": null,
+            "since": 1798653696,
+            "verdict": "old_config"
+          },
+          "endpoint": "198.51.100.40:50991",
+          "geo": "Amsterdam",
+          "geo_country_code": "NL",
+          "geo_owner": "Demo Mobile Netherlands",
+          "latest_handshake_at": 1798631695,
+          "latest_handshake_seconds": 22142,
+          "received_bps": 0,
+          "received_bytes": 64172851,
+          "sent_bps": 0,
+          "sent_bytes": 770493644
+        },
+        "2a21d8": {
+          "active": false,
+          "diagnosis": null,
+          "endpoint": "203.0.113.88:52044",
+          "geo": "Berlin",
+          "geo_country_code": "DE",
+          "geo_owner": "Sample Telekom GmbH",
+          "latest_handshake_at": 1798620835,
+          "latest_handshake_seconds": 33002,
+          "received_bps": 499987,
+          "received_bytes": 0,
+          "sent_bps": 733230,
+          "sent_bytes": 0
+        },
+        "99206f": {
+          "active": false,
+          "diagnosis": null,
+          "endpoint": "[2001:db8:85a3:1f2c:9d4e:8a2e:370:7334]:41822",
+          "geo": "Argentina / San Fernando del Valle de Catamarca, Catamarca",
+          "geo_country_code": "AR",
+          "geo_owner": "Sample Telecom Argentina",
+          "latest_handshake_at": 1798633375,
+          "latest_handshake_seconds": 20462,
+          "received_bps": 0,
+          "received_bytes": 707998515,
+          "sent_bps": 0,
+          "sent_bytes": 14753212661
+        },
+        "e7527c": {
+          "active": true,
+          "diagnosis": null,
+          "endpoint": "203.0.113.201:40211",
+          "geo": "Warsaw",
+          "geo_country_code": "PL",
+          "geo_owner": "Sample Net Polska",
+          "latest_handshake_at": 1798653769,
+          "latest_handshake_seconds": 68,
+          "received_bps": 0,
+          "received_bytes": 3480571620,
+          "sent_bps": 0,
+          "sent_bytes": 19494915069
+        }
+      }
+    },
+    {
+      "clients": [
+        {
+          "client_ip": "10.30.0.2",
+          "config_outdated": false,
+          "id": "aba2e3",
+          "name": "test-peer",
+          "status": "inactive",
+          "suspended": false
+        }
+      ],
+      "connection_analyzer": false,
+      "dns": [
+        "9.9.9.9"
+      ],
+      "egress_probe": null,
+      "enable_nat": true,
+      "id": "500c53",
+      "name": "Lab",
+      "port": 51830,
+      "protocol": "AWG 1.5",
+      "public_ip": "203.0.113.24",
+      "public_ip_geo": "Amsterdam",
+      "public_ip_geo_country_code": "NL",
+      "server_ip": "10.30.0.1",
+      "should_run": false,
+      "status": "stopped",
+      "subnet": "10.30.0.0/24",
+      "totals": null,
+      "traffic": {}
+    }
+  ]
+}

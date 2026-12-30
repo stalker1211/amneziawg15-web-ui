@@ -1,15 +1,14 @@
 """Tests for scripts/api_status.py, the status viewer that check_awg.sh runs.
 
 It is a standalone uv script, not part of the app, so nothing else notices when the
-API changes under it. These run it against a recorded /api/servers payload
-(tests/fixtures/api_servers_2.5.json, recorded from tests/demo_server.py) with
-urlopen replaced.
+API changes under it. These run it against a recorded /api/summary payload
+(tests/fixtures/api_summary.json, recorded from tests/demo_server.py) with urlopen
+replaced.
 """
 
 import ast
 import base64
 import contextlib
-import copy
 import email.message
 import importlib.util
 import io
@@ -23,14 +22,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "api_status.py"
-PAYLOAD = json.loads((REPO / "tests" / "fixtures" / "api_servers_2.5.json").read_text(encoding="utf-8"))
-PROBE = {
-    "external_ip": "198.51.100.99",
-    "external_ip_geo": "Sweden / Stockholm",
-    "external_ip_geo_country_code": "SE",
-    "service": "https://ident.me",
-    "error": None,
-}
+PAYLOAD = json.loads((REPO / "tests" / "fixtures" / "api_summary.json").read_text(encoding="utf-8"))
 
 
 def _load_script():
@@ -44,23 +36,19 @@ def _load_script():
 class ApiStatusTests(unittest.TestCase):
     def setUp(self):
         self.script = _load_script()
-        self.requests, self.timeouts, self.fail_refresh = [], [], False
+        self.requests = []
 
-    def run_script(self, *args, payload=PAYLOAD, error=None):
-        """main() with these arguments against the payload: (exit code, stdout, stderr)."""
+    def run_script(self, *, payload=PAYLOAD, error=None):
+        """main() against the payload: (exit code, stdout, stderr)."""
 
         def urlopen(request, timeout):
             self.requests.append(request)
-            self.timeouts.append((request.get_method(), timeout))
             if error:
                 raise error
-            if self.fail_refresh and request.get_method() == "POST":
-                raise urllib.error.URLError("timed out")
-            body = PROBE if request.get_method() == "POST" else payload
-            return io.BytesIO(json.dumps(body).encode())
+            return io.BytesIO(json.dumps(payload).encode())
 
         out, err = io.StringIO(), io.StringIO()
-        argv = ["api_status.py", "--base-url", "http://panel.test:8080/", "--user", "admin", "--password", "pw", *args]
+        argv = ["api_status.py", "--base-url", "http://panel.test:8080/", "--user", "monitor", "--password", "pw"]
         with (
             mock.patch.object(urllib.request, "urlopen", side_effect=urlopen),
             mock.patch.object(sys, "argv", argv),
@@ -73,72 +61,57 @@ class ApiStatusTests(unittest.TestCase):
     def test_servers_and_clients_from_a_recorded_payload(self):
         code, out, _ = self.run_script()
         self.assertEqual(code, 0)
-        self.assertIn("Home NL (93f3e4) : running\n\tServer IP = 203.0.113.24  port = ", out)
-        self.assertIn("\tEgress IP = 198.51.100.17", out)
+        self.assertIn("Home NL (4005fc) : running\n\tServer IP = 203.0.113.24  port = ", out)
+        self.assertIn("\tEgress IP = 198.51.100.23", out)
         self.assertRegex(
             out,
-            r"\tiPhone \(913064\) : active\n"
+            r"\tiPhone \(b9ad6b\) : active\n"
             r"\t  ip = 10\.10\.0\.2  endpoint = 198\.51\.100\.40:53412 \(NL / [^)]+\)\n"
-            r"\t  last handshake: 33 s ago  rx = 1\.39 GiB  tx = ",
+            r"\t  last handshake: 3 s ago  rx = 4\.77 GiB  tx = ",
         )
 
     def test_no_telemetry_is_a_dash_and_a_real_zero_stays_zero(self):
         _, out, _ = self.run_script()
         # The stopped server's client has no telemetry at all.
         self.assertIn(
-            "\ttest-peer (d5c62e) : inactive\n\t  ip = 10.30.0.2  endpoint = -\n\t  last handshake: -  rx = -  tx = -", out
+            "\ttest-peer (aba2e3) : inactive\n\t  ip = 10.30.0.2  endpoint = -\n\t  last handshake: -  rx = -  tx = -", out
         )
         # This one has telemetry: it never connected.
         self.assertIn(
-            "\tRouter (2e112b) : inactive\n\t  ip = 10.10.0.5  endpoint = -\n\t  last handshake: never  rx = 0 B  tx = 0 B", out
+            "\tRouter (3f1fa5) : inactive\n\t  ip = 10.10.0.5  endpoint = -\n\t  last handshake: never  rx = 0 B  tx = 0 B", out
         )
-
-    def test_a_panel_older_than_2_4_says_so(self):
-        # The 2.4 script printed 0 B for every client against a 2.3 panel.
-        payload = copy.deepcopy(PAYLOAD)
-        for server in payload:
-            del server["traffic"]
-        _, out, _ = self.run_script(payload=payload)
-        self.assertEqual(out.count("<no traffic: this panel is older than 2.4>"), 3)
-        self.assertNotIn("0 B", out)
 
     def test_basic_auth_goes_with_the_request(self):
         self.run_script()
         request = self.requests[0]
-        self.assertEqual(request.full_url, "http://panel.test:8080/api/servers")
-        self.assertEqual(request.get_header("Authorization"), "Basic " + base64.b64encode(b"admin:pw").decode())
+        self.assertEqual(request.full_url, "http://panel.test:8080/api/summary")
+        self.assertEqual(request.get_header("Authorization"), "Basic " + base64.b64encode(b"monitor:pw").decode())
 
-    def test_refresh_egress_posts_json(self):
-        # Without a JSON content type the panel answers a POST with 415 (anti-CSRF).
-        _, out, _ = self.run_script("--refresh-egress")
-        posts = [r for r in self.requests if r.get_method() == "POST"]
-        self.assertEqual([r.full_url.rsplit("/", 2)[-2] for r in posts], [s["id"] for s in PAYLOAD])
-        for request in posts:
-            self.assertEqual((request.get_header("Content-type"), request.data), ("application/json", b"{}"))
-        self.assertEqual(out.count("Egress IP = 198.51.100.99 (SE / Sweden / Stockholm)"), 3)
-
-    def test_an_egress_that_was_not_refreshed_is_said(self):
-        # A dead exit takes the panel longer than the script's own 5 s to find.
-        self.fail_refresh = True
-        code, out, err = self.run_script("--refresh-egress")
-        self.assertEqual(code, 0)
-        self.assertEqual(err.count("was not refreshed, the last one follows: "), len(PAYLOAD))
-        self.assertIn("\tEgress IP = 198.51.100.17", out)
-        self.assertEqual({timeout for method, timeout in self.timeouts if method == "POST"}, {30})
+    def test_it_only_reads(self):
+        # The monitor sign-in opens this one GET and nothing else.
+        self.run_script()
+        self.assertEqual([(r.get_method(), r.data) for r in self.requests], [("GET", None)])
 
     def test_errors_are_reported(self):
+        def refused(code):
+            return urllib.error.HTTPError("http://panel.test:8080/api/summary", code, "", email.message.Message(), None)
+
         cases = (
-            (
-                urllib.error.HTTPError(
-                    "http://panel.test:8080/api/servers", 401, "Unauthorized", email.message.Message(), None
-                ),
-                "HTTP 401",
-            ),
+            (refused(401), "HTTP 401, the panel's monitor sign-in is needed, not its main password"),
+            (refused(403), "HTTP 403, no monitor sign-in is set on the panel (Settings, Access)"),
+            (refused(404), "HTTP 404, no /api/summary: the panel is older than 2.11"),
+            (refused(500), "HTTP 500"),
             (urllib.error.URLError("refused"), "invalid response: <urlopen error refused>"),
         )
         for error, message in cases:
-            code, out, err = self.run_script(error=error)
-            self.assertEqual((code, out, err), (2, "", f"Failed to fetch servers: {message}\n"))
+            with self.subTest(message):
+                code, out, err = self.run_script(error=error)
+                self.assertEqual((code, out, err), (2, "", f"Failed to fetch servers: {message}\n"))
+
+    def test_another_answer_is_said(self):
+        for payload in ([], {"health": {}}):
+            code, out, err = self.run_script(payload=payload)
+            self.assertEqual((code, out, err), (2, "", "Unexpected /api/summary payload: no list of servers\n"))
 
     def test_it_needs_no_dependency(self):
         # The uv shebang stays, with nothing to install.
