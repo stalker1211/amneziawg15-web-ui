@@ -1,20 +1,31 @@
 # AmneziaWG Web UI
 
-A web panel for [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go): WireGuard
-with obfuscation that DPI cannot easily recognise. Servers, clients and their configs
-are fully managed from the browser with a clean GUI: live traffic per client, history
-for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config is
-out of date, an activity log, and the reason a device cannot connect. All in one
-Docker container.
+A web panel for [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go): WireGuard with obfuscation that DPI cannot
+easily recognise. Run your own VPN servers, add devices and hand out their configs from the browser. One Docker
+container, light and dark, on a phone too.
 
-**New: [passkeys](#passkeys).** Sign in with Face ID, Touch ID or your device's PIN instead of the password. Coming from an older version? Read [what changes](CHANGELOG.md) first.
+- **A device in a minute**: name it, scan the QR code. Also as a `.conf` file or a `vpn://` link
+- **[AWG 1.5 to 3.1](#-obfuscation-parameters)**, with random parameters for every server
+- **[Passkeys](#passkeys)**: sign in with Face ID, Touch ID or a PIN (over https), or with a password
+- **Leaked configs**: a [country warning](#country-warning) when a client connects from somewhere unexpected, and
+  **New keys** to stop the old config at once
+- **[Why a device cannot connect](#-connection-analyzer-experimental)** (experimental), and a mark on each one whose config
+  is out of date
+- **[Live traffic](#-traffic-and-activity)** per client, graphs up to 7 days, and a log of what happened
+- **[Telegram alerts](#-telegram)**, a check of where the traffic leaves and whether DNS leaks
 
-Current version: **2.15.6**
+Current version: **2.15.6**. Updating from an older one? Read [what changed](CHANGELOG.md) first.
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
-  <img src="screenshot.png" alt="Web UI screenshot" width="50%"/>
-</picture>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
+    <img src="screenshot.png" alt="The main page" width="49%" align="top"/>
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="screenshot-login-light.png">
+    <img src="screenshot-login.png" alt="The sign-in page" width="49%" align="top"/>
+  </picture>
+</p>
 
 ## 🚀 Quick start
 
@@ -29,80 +40,171 @@ docker run -d --name amnezia-web-ui \
   stalker1211/amneziawg15-web-ui:latest
 ```
 
-Open `http://<host>:8080`, choose a password (the panel does nothing else until then; you will sign in as
-`admin`), add a server. The first server gets port 51820; publish a UDP port for each further one. Compose and variables: [Docker Deployment](#-docker-deployment).
+1. Open `http://<host>:8080` and **choose a password**, right after the install: whoever opens the panel first chooses it.
+   You then sign in as `admin`.
+2. **New server**: give it a name and pick a protocol. The first one gets port 51820; publish a UDP port (`-p`) for each
+   further one.
+3. **+ Client** on the server's card: give the device a name. Its QR code opens.
+4. Scan it with **AmneziaVPN**, or an AmneziaWG app that supports the protocol. The line under the code says which app
+   version it needs.
 
-## ✨ Features
+From outside your network, the router has to forward the server's UDP port to this host. With Compose:
+[Docker Deployment](#-docker-deployment).
 
-- Servers and clients: create, start/stop, rename, suspend, delete
-- New keys for one client: a leaked config or a lost phone stops at once, the client stays as it is
-- Configs as QR code, `.conf`, `vpn://` import link or text
-- AWG 1.5, 2.0, 3.0, 3.1; random parameters per server
-- I1–I5 packets shaped like QUIC or DNS
-- Live traffic per client; graphs for 1 h, 6 h, 24 h and 7 days, with what happened marked on them; server totals; a day at a glance in a client's or server's tip
-- Re-import marks for outdated configs
-- Old config / Maybe blocked: why a device can't connect (experimental)
-- A country warning per client: Activity says when it connects from a country you did not pick
-- What needs a look at the top; a verdict (✓ ⚠ ✗), the last event and the last alert on each server
-- The public IP and each server's egress checked on a schedule; a new public IP goes into the configs by itself
-- Which DNS resolver really answers the clients, and a warning when it gives them away
-- Activity log, also in `docker logs`
-- Alerts to a Telegram chat, or every change and session too
-- Docker health check on drift
-- **[Passkeys](#passkeys)**: sign in with Face ID, Touch ID or a PIN, beside the password
-- A sign-in page that password managers fill, and a list of who is signed in, each of whom you can sign out
-- A read-only sign-in for dashboards: one JSON summary, no keys
-- Split tunnelling, DNS endpoint, NAT, LAN blocking
-- Panel settings (sign-in, log levels, GeoIP and its provider, IP checks) in **⚙**; any can be pinned by a variable
-- Every Internet address: its flag, place and owner on hover or tap
-- On a touch screen, a first tap on a name, a warning or a card's last line explains it, a second opens it
-- No CDN, dark theme, phone width
+## 🧭 Everyday tasks
 
-## 🩺 Connection analyzer (experimental)
+| I want to… | Where |
+|---|---|
+| Add a device | **+ Client** on the server's card |
+| Show a config again | **QR** on the client's row: the code, the `.conf`, the `vpn://` link |
+| Pause a device | Click its name, switch **Enabled** off |
+| Stop a leaked config or a lost phone | The client's **⋯ → New keys**: the old config stops at once |
+| Be warned when a config leaks | Click the client's name, **Country warning** |
+| Send only some traffic through the VPN | Click the client's name, **AllowedIPs** |
+| Survive a changing public IP | Click the server's name, **Endpoint host**: a dynamic DNS name |
+| Change DNS, NAT or access to your LAN | Click the server's name |
+| Fix a **Re-import** mark | Click it and scan the new code on that device |
+| Get alerts on the phone | **⚙ → Telegram** ([how](#-telegram)) |
+| Change the password, add a passkey, see who is signed in | **⚙ → Access** |
+| Feed a dashboard | **⚙ → Access → Monitor sign-in**: it reads one summary, no keys |
 
-Says why a client's device cannot connect, on the client's row. Experimental: tested
-against real daemons in containers, not yet over time on real networks, so a verdict
-may be missed or wrong.
+**Update** (servers, clients and settings stay in the volume):
 
-- **Old config** (red): the device knocks with parameters the server no longer uses
-  (S1, H1, the header protection key, random trailers). The panel reads the handshake
-  with the server's key, so it names the client even when its Re-import mark was
-  cleared by a QR the device never scanned.
-- **Maybe blocked** (orange): the server reads and answers the device's handshakes,
-  and none completes, so packets are lost on the way.
+```bash
+docker pull stalker1211/amneziawg15-web-ui:latest
+docker stop amnezia-web-ui && docker rm amnezia-web-ui
+# then the same `docker run` as above
+```
 
-The pill opens the evidence: what the device sent against what the server expects,
-from where, since when. A verdict ends when the device connects.
+**Back up**: `docker cp amnezia-web-ui:/etc/amnezia ./amnezia-backup/`. It holds private keys, so keep it safe. To restore,
+put it back and restart the container.
 
-Off by default, per server: click the server's name, then **Networking → Connection
-analyzer**. The radar icon at the end of the server's facts shows whether it is on.
-It reads only a failing device's handshake packets (a capture of at most 10 s), never
-the tunnel's traffic; idle, it costs about 0.2 % of a CPU core. It needs `CAP_NET_RAW`,
-which Docker grants by default. A device whose packets never reach the server looks
-switched off, and is not detected.
+## 🩹 It does not connect
 
-### What it can and cannot see
+A device that never connects usually fails on the way to the server, where the panel sees
+nothing. In this order:
 
-The analyzer reads the device's **handshake initiation**, the first packet it sends,
-so it sees only the parameters that packet carries. The other server-side parameters
-pad or label packets it does not read: the server's response and cookie reply travel
-to the device, and data packets are not inspected. A device left on an old value of
-one of those is diagnosed less precisely, or not at all:
+1. **Docker publishes the port as UDP**: `-p 51820:51820/udp`. Without `/udp` it is TCP.
+   `docker port amnezia-web-ui` lists what is published; each server needs its own.
+2. **The router forwards that UDP port** to the Docker host.
+3. **The provider's firewall** (a cloud security group, the host's own) lets it in.
+4. **The configs dial the right address**: `Endpoint` in the client's config is the detected
+   public IP, or the server's endpoint host. Behind a provider's shared address (CGNAT) no port
+   forward helps.
+5. **The app reads the protocol**: the line under the QR code names the version. And the
+   device has the current config: a client marked **Re-import** does not.
 
-| Parameter on the device differs | What happens to the device | What the panel shows |
-| --- | --- | --- |
-| `S1`, `H1`, `HeaderProtectionKey`, `RandomTrailers` | The server cannot read its handshake and never answers | **Old config**, naming the parameter |
-| `S2`, `H2` | The server answers, the device cannot read the answer and keeps retrying | **Maybe blocked**; the dialog adds that the server's parameters changed after its last handshake |
-| `S4`, `H4` | The handshake completes on the device, but the server drops all its data, so nothing passes | **Nothing** (at most, rarely, Maybe blocked) |
-| `S3`, `H3` | Nothing while the server is idle: a cookie reply is sent only under a handshake flood | Nothing; under load the device may fail to connect undiagnosed |
-| `Jc`, `Jmin`, `Jmax`, `I1`–`I5`, 3.0's client timings and padding | Nothing: they live only in the client's config, and the server accepts any | Nothing (there is nothing to diagnose) |
+If the device's packets do reach the server, the [Connection
+analyzer](#-connection-analyzer-experimental) says why it still fails. If it connects and no
+site opens by name, look at the DNS line on the server's card: *Cut off* is a private
+address while **Block private LAN ranges** is on.
 
-In practice the gap is narrow: **Randomize** redraws S1–S4 and H1–H4 together, so a
-change made with it always moves S1 and H1, and a device left behind shows as **Old
-config**. Only a hand edit of S2–S4 or H2–H4 alone is diagnosed as above. In that case
-the client's **Re-import** mark still flags it, unless the config was shown again
-since (a QR displayed counts as issued, scanned or not). The Activity log keeps every
-parameter change, old → new.
+## 🔒 Before you open it to the internet
+
+- **Put https in front**, with a [reverse proxy](#https). Over plain `http://` the password can be read on the way.
+- **Add the proxy** to **⚙ → Access → Trusted proxies**, or every visitor looks the same to the log and to the limits on
+  guessing.
+- **Add a [passkey](#passkeys)**: it works only over https.
+
+**Forgot the password?** Delete its file and restart, then open the page at once and choose a new one:
+
+```bash
+docker exec amnezia-web-ui rm /etc/amnezia/.htpasswd
+docker restart amnezia-web-ui
+```
+
+Servers, clients and passkeys stay. If the container sets `NGINX_PASSWORD`, that is the password: look there instead. A
+passkey still signs you in without the password, and a lost one is removed in **⚙ → Access**.
+
+More: [Security](#security) · [Variables](#environment-variables) · [Parameters](#-obfuscation-parameters) ·
+[Logging](#-logging) · [API](#-api-endpoints) · [Debugging](#-logs-backup-and-debugging)
+
+---
+
+## Security
+
+People sign in on a page; scripts send the password with each request. There is one user and no accounts.
+
+> [!IMPORTANT]
+> Over plain `http://` the password and the sign-in's cookie can be read on the way, and the page says so. Use
+> it on a network you trust, and put a reverse proxy with HTTPS in front for any other.
+
+A new panel asks for a password as its page is first opened, and does nothing else until it has one. Whoever opens
+it first chooses it, so do that right after the install, or set `NGINX_PASSWORD`. It has 8 characters or more
+(longer is better, and a few words are fine) and is none of those that anybody tries first. Change it in
+**⚙ → Access → Change password**: that signs every other browser out.
+
+It is stored hashed in `/etc/amnezia/.htpasswd` and survives image updates; the page knows only that file's first line.
+`NGINX_PASSWORD` pins it instead (its fields turn read-only), which is also **the way back in**: set it, restart, sign
+in, remove it. So is [deleting that file](#-before-you-open-it-to-the-internet) and restarting: the page then asks for a new one.
+
+### Passkeys
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshot-passkeys-light.png">
+  <img src="screenshot-passkeys.png" alt="Passkeys in the panel's settings" width="50%"/>
+</picture>
+
+A passkey signs you in with Face ID, Touch ID or the device's PIN. There is nothing to type and nothing that a false page
+could take from you. The panel keeps its public key alone, which signs nobody in.
+
+1. Open the panel at its **https** name (a [proxy](#https) in front) and sign in with the password.
+2. **⚙ → Access → Add a passkey**, confirm, and pick where to keep it: Apple Passwords, Google, Windows Hello, 1Password
+   and so on. One that your devices share works on all of them.
+3. From then on the sign-in page has **Sign in with a passkey**.
+
+- **It belongs to one name.** One made at `https://awg.example.com` does nothing at `http://192.168.1.10:8080`, where
+  browsers have no passkeys at all: there the password signs in.
+- **The password stays**, for scripts, for plain http and for the day the phone is lost. A new password leaves the passkeys.
+- **⚙ → Access** lists them, with where and when each last signed in; **×** removes one. A passkey also confirms that, or
+  ending a sign-in, in place of the password.
+- They are in `/etc/amnezia/passkeys.json`, up to 20.
+
+### Sign-ins
+
+**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** says who is signed in,
+with **Sign out** for this browser and an **×** for any other, which asks for your password or a passkey. Each sign-in,
+sign-out and failed sign-in is an Activity event.
+
+**Guessing is slowed**: from one address (of an IPv6 one, its /64 network) 5 tries on the page, passkeys included, at once and then 10 a
+minute, and 5 a second for requests with a password after the first 100. Where every visitor has the same address to
+the container, as behind a proxy that is not listed under **Trusted proxies**, somebody guessing keeps you from signing
+in too, though not a browser that is signed in. A panel that the internet reaches belongs behind a proxy or a firewall
+of your own.
+
+### HTTPS
+
+HTTPS is the proxy's part. With Caddy:
+
+```
+awg.example.com {
+    # Tells browsers to use https for this name only. Leave it out while you also open
+    # http://awg.example.com:8080.
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    reverse_proxy 192.168.1.10:8080
+}
+```
+
+Caddy says by itself that the visitor came over https (`X-Forwarded-Proto`), which marks the cookie as secure
+and lets browsers use passkeys; another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**: none is trusted
+until you do, and every visitor has the proxy's address.
+
+**A dashboard does not need that password**, which creates clients and downloads their
+configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
+it on asks for its password, which must differ from yours, and for yours, to confirm;
+user `monitor` then reads `GET /api/summary` and nothing else.
+Switching it off removes the password, and the summary answers `403`. It is stored hashed in
+`/etc/amnezia/.htpasswd-monitor`, so a backup carries it. `MONITOR_PASSWORD` can set it
+instead (in a compose file a `$` is written `$$`) and pins it, as `NGINX_PASSWORD` does
+the main one.
+
+```bash
+curl -u monitor:pass http://localhost:8080/api/summary
+```
+
+> [!NOTE]
+> The built-in nginx cannot filter by client IP: in Docker's bridge mode the
+> container may not see the real address. Do it in a reverse proxy in front.
 
 ## 📈 Traffic and Activity
 
@@ -162,6 +264,55 @@ clients online and offline, sign-ins with their address, and a lost exit or DNS 
 and what was changed go to Telegram; S and H parameters go by name only. A panel that is down sends nothing, so watch the container by other
 means too. The token is stored in `web_config.json` beside the servers' private keys and is
 never shown again.
+
+## 🩺 Connection analyzer (experimental)
+
+Says why a client's device cannot connect, on the client's row. Experimental: tested
+against real daemons in containers, not yet over time on real networks, so a verdict
+may be missed or wrong.
+
+- **Old config** (red): the device knocks with parameters the server no longer uses
+  (S1, H1, the header protection key, random trailers). The panel reads the handshake
+  with the server's key, so it names the client even when its Re-import mark was
+  cleared by a QR the device never scanned.
+- **Maybe blocked** (orange): the server reads and answers the device's handshakes,
+  and none completes, so packets are lost on the way.
+
+The pill opens the evidence: what the device sent against what the server expects,
+from where, since when. A verdict ends when the device connects.
+
+Off by default, per server: click the server's name, then **Networking → Connection
+analyzer**. The radar icon at the end of the server's facts shows whether it is on.
+It reads only a failing device's handshake packets (a capture of at most 10 s), never
+the tunnel's traffic; idle, it costs about 0.2 % of a CPU core. It needs `CAP_NET_RAW`,
+which Docker grants by default. A device whose packets never reach the server looks
+switched off, and is not detected.
+
+<details>
+<summary>What it can and cannot see</summary>
+
+The analyzer reads the device's **handshake initiation**, the first packet it sends,
+so it sees only the parameters that packet carries. The other server-side parameters
+pad or label packets it does not read: the server's response and cookie reply travel
+to the device, and data packets are not inspected. A device left on an old value of
+one of those is diagnosed less precisely, or not at all:
+
+| Parameter on the device differs | What happens to the device | What the panel shows |
+| --- | --- | --- |
+| `S1`, `H1`, `HeaderProtectionKey`, `RandomTrailers` | The server cannot read its handshake and never answers | **Old config**, naming the parameter |
+| `S2`, `H2` | The server answers, the device cannot read the answer and keeps retrying | **Maybe blocked**; the dialog adds that the server's parameters changed after its last handshake |
+| `S4`, `H4` | The handshake completes on the device, but the server drops all its data, so nothing passes | **Nothing** (at most, rarely, Maybe blocked) |
+| `S3`, `H3` | Nothing while the server is idle: a cookie reply is sent only under a handshake flood | Nothing; under load the device may fail to connect undiagnosed |
+| `Jc`, `Jmin`, `Jmax`, `I1`–`I5`, 3.0's client timings and padding | Nothing: they live only in the client's config, and the server accepts any | Nothing (there is nothing to diagnose) |
+
+In practice the gap is narrow: **Randomize** redraws S1–S4 and H1–H4 together, so a
+change made with it always moves S1 and H1, and a device left behind shows as **Old
+config**. Only a hand edit of S2–S4 or H2–H4 alone is diagnosed as above. In that case
+the client's **Re-import** mark still flags it, unless the config was shown again
+since (a QR displayed counts as issued, scanned or not). The Activity log keeps every
+parameter change, old → new.
+
+</details>
 
 ## 📊 Obfuscation Parameters
 
@@ -302,6 +453,38 @@ volumes:
 `./run.sh` builds the image and (re)starts a local container. `BUILD=0` skips the
 build, `INTERACTIVE=1` runs it in the foreground, `ENTRYPOINT=/bin/sh INTERACTIVE=1`
 gives a shell.
+
+## 🔍 Logs, backup and debugging
+
+```bash
+# Web UI, nginx, supervisord and the Activity events, together
+docker logs -f amnezia-web-ui
+docker logs amnezia-web-ui 2>&1 | grep -E ' (ERROR|WARNING) |\[(error|warn)\]| (error|warning) [0-9]{3} '
+
+# The AWG daemon's log (also the AWG Logs icon on a card)
+docker exec amnezia-web-ui tail -f /var/log/amnezia/amneziawg-go.log
+
+# Backup: config plus every generated .conf
+docker cp amnezia-web-ui:/etc/amnezia ./amnezia-backup/
+
+# Live VPN state, straight from the daemon
+docker exec amnezia-web-ui awg show
+docker exec amnezia-web-ui awg showconf wg-<server-id>
+
+# Health and firewall checks
+docker inspect -f '{{range .State.Health.Log}}{{.Output}}{{end}}' amnezia-web-ui   # why unhealthy
+curl -u admin:pass http://localhost:8080/api/system/status
+curl -u admin:pass "http://localhost:8080/api/system/iptables-test?server_id=<server-id>"
+```
+
+Server ids are 6 characters (e.g. `a1b2c3`); the interface is `wg-<id>`. To restore,
+put `/etc/amnezia` back and restart the container: the servers that were running come
+back up. The backup holds the settings, the Telegram bot's token among them, and the hashed
+sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP addresses, and the first the
+user names typed at failed sign-ins, where a password lands now and then; without them the panel
+starts with an empty Activity and empty graphs. `web_tickets.json` signs nobody in by itself (it holds
+hashes), but an older copy of it brings back sign-ins that you ended since: change the password after
+restoring one. In the same way an older `passkeys.json` brings back passkeys that you removed: look at the list.
 
 ## 📝 Logging
 
@@ -445,6 +628,9 @@ the API as you.
 `401` is no sign-in or a wrong one, `403` a panel that has no password yet, `429` too many requests with a password
 at once (100, then 5 a second from an address).
 
+<details>
+<summary>All endpoints</summary>
+
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/servers` | everything the page shows: servers with live status, their clients and each client's traffic (bytes and bit/s over the last 5 s, endpoint, handshake age, `diagnosis`), and a running server's `totals` since its interface came up (`received_bytes`, `sent_bytes`, `since`) |
@@ -491,6 +677,8 @@ at once (100, then 5 a second from an address).
 | GET | `/api/system/iptables-test` | a server's firewall rules as they are now (`?server_id=`), as its own **⚙ → Networking → Firewall rules** shows them |
 | GET | `/status` | container uptime, plain text (localhost only); a 503 with a line per problem — a server that should be running but is down, a running server whose peers differ from its clients, or whose firewall rules differ from its switches — which the Docker health check turns into `unhealthy` |
 
+</details>
+
 ```bash
 curl -u admin:pass -H 'Content-Type: application/json' \
   -d '{"name":"My VPN","protocol":"AWG 3.0","subnet":"10.10.0.0/24","port":51820}' \
@@ -517,149 +705,7 @@ web-ui/
 └── static/js/      the page: state, forms, dialogs, charts
 ```
 
-## 🔍 Logs, backup and debugging
-
-```bash
-# Web UI, nginx, supervisord and the Activity events, together
-docker logs -f amnezia-web-ui
-docker logs amnezia-web-ui 2>&1 | grep -E ' (ERROR|WARNING) |\[(error|warn)\]| (error|warning) [0-9]{3} '
-
-# The AWG daemon's log (also the AWG Logs icon on a card)
-docker exec amnezia-web-ui tail -f /var/log/amnezia/amneziawg-go.log
-
-# Backup: config plus every generated .conf
-docker cp amnezia-web-ui:/etc/amnezia ./amnezia-backup/
-
-# Live VPN state, straight from the daemon
-docker exec amnezia-web-ui awg show
-docker exec amnezia-web-ui awg showconf wg-<server-id>
-
-# Health and firewall checks
-docker inspect -f '{{range .State.Health.Log}}{{.Output}}{{end}}' amnezia-web-ui   # why unhealthy
-curl -u admin:pass http://localhost:8080/api/system/status
-curl -u admin:pass "http://localhost:8080/api/system/iptables-test?server_id=<server-id>"
-```
-
-Server ids are 6 characters (e.g. `a1b2c3`); the interface is `wg-<id>`. To restore,
-put `/etc/amnezia` back and restart the container: the servers that were running come
-back up. The backup holds the settings, the Telegram bot's token among them, and the hashed
-sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP addresses, and the first the
-user names typed at failed sign-ins, where a password lands now and then; without them the panel
-starts with an empty Activity and empty graphs. `web_tickets.json` signs nobody in by itself (it holds
-hashes), but an older copy of it brings back sign-ins that you ended since: change the password after
-restoring one. In the same way an older `passkeys.json` brings back passkeys that you removed: look at the list.
-
-### It does not connect
-
-A device that never connects usually fails on the way to the server, where the panel sees
-nothing. In this order:
-
-1. **Docker publishes the port as UDP**: `-p 51820:51820/udp`. Without `/udp` it is TCP.
-   `docker port amnezia-web-ui` lists what is published; each server needs its own.
-2. **The router forwards that UDP port** to the Docker host.
-3. **The provider's firewall** (a cloud security group, the host's own) lets it in.
-4. **The configs dial the right address**: `Endpoint` in the client's config is the detected
-   public IP, or the server's endpoint host. Behind a provider's shared address (CGNAT) no port
-   forward helps.
-5. **The app reads the protocol**: the line under the QR code names the version. And the
-   device has the current config: a client marked **Re-import** does not.
-
-If the device's packets do reach the server, the [Connection
-analyzer](#-connection-analyzer-experimental) says why it still fails. If it connects and no
-site opens by name, look at the DNS line on the server's card: *Cut off* is a private
-address while **Block private LAN ranges** is on.
-
-# Security
-
-People sign in on a page; scripts send the password with each request. There is one user and no accounts.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshot-login-light.png">
-  <img src="screenshot-login.png" alt="The sign-in page" width="50%"/>
-</picture>
-
-> [!IMPORTANT]
-> Over plain `http://` the password and the sign-in's cookie can be read on the way, and the page says so. Use
-> it on a network you trust, and put a reverse proxy with HTTPS in front for any other.
-
-A new panel asks for a password as its page is first opened, and does nothing else until it has one. Whoever opens
-it first chooses it, so do that right after the install, or set `NGINX_PASSWORD`. It has 8 characters or more
-(longer is better, and a few words are fine) and is none of those that anybody tries first. Change it in
-**⚙ → Access → Change password**: that signs every other browser out.
-
-It is stored hashed in `/etc/amnezia/.htpasswd` and survives image updates; the page knows only that file's first line.
-`NGINX_PASSWORD` pins it instead (its fields turn read-only), which is also **the way back in**: set it, restart, sign
-in, remove it. So is deleting that file and restarting: the page then asks for a new one.
-
-## Passkeys
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshot-passkeys-light.png">
-  <img src="screenshot-passkeys.png" alt="Passkeys in the panel's settings" width="50%"/>
-</picture>
-
-A passkey signs you in with Face ID, Touch ID or the device's PIN. There is nothing to type and nothing that a false page
-could take from you. The panel keeps its public key alone, which signs nobody in.
-
-1. Open the panel at its **https** name (a [proxy](#https) in front) and sign in with the password.
-2. **⚙ → Access → Add a passkey**, confirm, and pick where to keep it: Apple Passwords, Google, Windows Hello, 1Password
-   and so on. One that your devices share works on all of them.
-3. From then on the sign-in page has **Sign in with a passkey**.
-
-- **It belongs to one name.** One made at `https://awg.example.com` does nothing at `http://192.168.1.10:8080`, where
-  browsers have no passkeys at all: there the password signs in.
-- **The password stays**, for scripts, for plain http and for the day the phone is lost. A new password leaves the passkeys.
-- **⚙ → Access** lists them, with where and when each last signed in; **×** removes one. A passkey also confirms that, or
-  ending a sign-in, in place of the password.
-- They are in `/etc/amnezia/passkeys.json`, up to 20.
-
-## Sign-ins
-
-**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** says who is signed in,
-with **Sign out** for this browser and an **×** for any other, which asks for your password or a passkey. Each sign-in,
-sign-out and failed sign-in is an Activity event.
-
-**Guessing is slowed**: from one address (of an IPv6 one, its /64 network) 5 tries on the page, passkeys included, at once and then 10 a
-minute, and 5 a second for requests with a password after the first 100. Where every visitor has the same address to
-the container, as behind a proxy that is not listed under **Trusted proxies**, somebody guessing keeps you from signing
-in too, though not a browser that is signed in. A panel that the internet reaches belongs behind a proxy or a firewall
-of your own.
-
-## HTTPS
-
-HTTPS is the proxy's part. With Caddy:
-
-```
-awg.example.com {
-    # Tells browsers to use https for this name only. Leave it out while you also open
-    # http://awg.example.com:8080.
-    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
-    reverse_proxy 192.168.1.10:8080
-}
-```
-
-Caddy says by itself that the visitor came over https (`X-Forwarded-Proto`), which marks the cookie as secure
-and lets browsers use passkeys; another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**: none is trusted
-until you do, and every visitor has the proxy's address.
-
-**A dashboard does not need that password**, which creates clients and downloads their
-configs. Give it the monitor sign-in instead: **⚙ → Access → Monitor sign-in**. Switching
-it on asks for its password, which must differ from yours, and for yours, to confirm;
-user `monitor` then reads `GET /api/summary` and nothing else.
-Switching it off removes the password, and the summary answers `403`. It is stored hashed in
-`/etc/amnezia/.htpasswd-monitor`, so a backup carries it. `MONITOR_PASSWORD` can set it
-instead (in a compose file a `$` is written `$$`) and pins it, as `NGINX_PASSWORD` does
-the main one.
-
-```bash
-curl -u monitor:pass http://localhost:8080/api/summary
-```
-
-> [!NOTE]
-> The built-in nginx cannot filter by client IP: in Docker's bridge mode the
-> container may not see the real address. Do it in a reverse proxy in front.
-
-# Support
+## Support
 
 No support is provided and no regular updates are planned. Issues may be fixed if time
 permits.
