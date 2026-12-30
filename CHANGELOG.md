@@ -6,9 +6,9 @@ What changed in each version, in short. The entries in full: [2.10 to 2.15.6](ht
 **Updating:** nothing since 2.14.7 makes a working device re-import its config. From 2.14.8 or older, read
 [Before you update](#before-you-update) first.
 
-## Version 2.15.7 (not released)
+## Version 2.15.7 (2026-12-30)
 
-- **Remove the password** (⚙ → Access) and sign in with passkeys only. Signing in over http:// and scripts that send the
+- **Passwordless login** (⚙ → Access) click "Remove the password" and sign in with passkeys only (link available only if this browser https:// signed and at least one passkey is registred). Signing in over http:// and scripts that send the
   password stop working then; `NGINX_PASSWORD` and a restart are the way back.
 - `scripts/api_status.py` reads `/api/summary` with the **monitor sign-in**, no longer with the main password: change the user
   and the password it is given. `--refresh-egress` is gone.
