@@ -11,6 +11,8 @@ import re
 import unittest
 from pathlib import Path
 
+from core.passkeys import ASKED_FOR, MAX_ASKED
+
 from tests.support import build_app
 
 NGINX_CONF = Path(__file__).resolve().parent.parent / "config" / "nginx.conf"
@@ -67,7 +69,7 @@ class NginxAuthConfigTests(unittest.TestCase):
     """The gate: Flask trusts that anything reaching it passed it."""
 
     GATED = ("/", "/api/")
-    OPEN = ("= /login",)
+    OPEN = ("= /login", "= /login/passkey", "= /login/passkey/ask")
     INTERNAL = ("= /signin/slow", "= /signin/check")
     NO_PROXY = ("/static/", "@signin", "@refused", "@slow")
 
@@ -128,14 +130,20 @@ class NginxAuthConfigTests(unittest.TestCase):
             self.assertEqual(found.group(1).split(), counted, key)
         self.assertIn("limit_req_zone $awg_guess zone=awg_basic:1m rate=5r/s;", text)
         self.assertIn("limit_req_zone $awg_login_try zone=awg_login:1m rate=10r/m;", text)
+        # A passkey's question has a limit of its own, below what the panel keeps of them: nobody alone
+        # pushes out another's.
+        self.assertIn("limit_req_zone $awg_login_try zone=awg_asked:1m rate=30r/m;", text)
+        self.assertLess(1 + 20 + 30 * ASKED_FOR / 60, MAX_ASKED)
         self.assertIn("limit_req_status 429;", text)
         for path, limit in (("/", "awg_basic burst=100"), ("/api/", "awg_basic burst=100"),
-                            ("= /api/summary", "awg_basic burst=100"), ("= /login", "awg_login burst=5")):  # fmt: skip
+                            ("= /api/summary", "awg_basic burst=100"), ("= /login", "awg_login burst=5"),
+                            ("= /login/passkey", "awg_login burst=5"), ("= /login/passkey/ask", "awg_asked burst=20")):  # fmt: skip
             self.assertIn(f"limit_req zone={limit} nodelay;", self.locations[path])
 
     def test_an_open_page_hands_flask_its_own_path(self):
         # As written by the visitor, /api/x/../../login is open here and a gated route there.
-        for path, location in (("/login", "= /login"), ("/api/summary", "= /api/summary"), ("/status", "/status")):
+        for location in (*self.OPEN, "= /api/summary", "/status"):
+            path = location.removeprefix("= ")
             self.assertIn(f"proxy_pass http://127.0.0.1:5000{path};", self.locations[location])
 
     def test_a_location_with_headers_of_its_own_says_so(self):

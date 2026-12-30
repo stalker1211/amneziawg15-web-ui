@@ -12,7 +12,8 @@ a diagnosis (2.8), one of each verdict, as the probe would report them (DEMO_DIA
     uv run --no-project --python 3.14 --with-requirements web-ui/requirements.txt \
         tests/demo_server.py [--port 8099]
 
-Then open http://127.0.0.1:8099/ (no login). State lives in a temp dir and is gone
+Then open http://127.0.0.1:8099/ (no login; /login takes admin with any password but "wrong").
+Passkeys work at http://localhost:8099/login, where browsers make them without https. State lives in a temp dir and is gone
 on exit. The smoke tests run against it the same way they run against a container.
 """
 
@@ -31,13 +32,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "web-ui"))
 
-from core.access import Access
+from core.access import Access, WrongPassword
 from core.events import EventBroadcaster
 from core.guards import install_guards
 from core.helpers import to_bool
+from core.passkeys import MAKERS, encoded
 from core.runtime import create_flask_app
 from core.settings import Settings
 from core.tickets import Tickets
+from routes.passkey import register_passkey_routes
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
 from routes.signin import SignIn, register_signin_routes
@@ -641,8 +644,32 @@ def write_log(path, manager):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-# There is no nginx here, so nothing asks for it; /login and the password dialog do.
-PASSWORD = "demo-harbor-tuesday"
+class DemoAccess(Access):
+    """admin with any password but "wrong", on /login and in ⚙'s dialogs, as in lan-dash's demo."""
+
+    def confirm(self, password):
+        if password in (None, "", "wrong"):
+            raise WrongPassword
+
+    def signs_in(self, user, password):
+        return user == self.user() and password not in ("", "wrong")
+
+
+def seed_passkeys(path):
+    """Three in ⚙'s list, made up, for another address: they sign nobody in here. Real ones work at
+    http://localhost:<port>, where browsers make them without https."""
+    now, days = time.time(), 86400
+    kept = {name: maker for maker, name in MAKERS.items()}
+    passkeys = [
+        {"id": encoded(name.encode().ljust(20, b".")), "key": "", "origin": "https://awg.example.com", "browser": browser,
+         "maker": kept[name], "added": now - added * days, "used": used and now - used, "address": address}
+        for name, browser, added, used, address in (
+            ("Windows Hello", "Edge on Windows", 9, None, ""),
+            ("1Password", "Firefox on Linux", 8, 5 * days, "198.51.100.40"),
+            ("Apple Passwords", "Safari on iPhone", 6, 3600, "192.168.1.63"),
+        )
+    ]  # fmt: skip
+    Path(path).write_text(json.dumps({"owner": "00", "passkeys": passkeys}), encoding="utf-8")
 
 
 def main():
@@ -662,16 +689,18 @@ def main():
     web_ui = REPO / "web-ui"
     app = create_flask_app(str(web_ui / "templates"), str(web_ui / "static"))
     # Settings as a deployment would have them: AWG_LOG_LEVEL pinned by its variable (the
-    # drawer shows it read-only), the rest stored. The sign-in is admin with PASSWORD, or with
-    # --default the changeme of a fresh volume: the page asks for the first password.
+    # drawer shows it read-only), the rest stored. With --default the
+    # password is the changeme of a fresh volume: the page asks for the first one.
     Path(tmp, "web_config.json").write_text(
         json.dumps({"servers": [], "settings": {"log_level": "INFO"}}),
         encoding="utf-8",
     )
     settings = Settings({"AWG_LOG_LEVEL": "error"})
-    access = Access(os.path.join(tmp, ".htpasswd"), environ={})
+    access = DemoAccess(os.path.join(tmp, ".htpasswd"), environ={})
     install_guards(app, access)
-    Path(access.path).write_text(f"admin:{Access.hash_password('changeme' if args.default else PASSWORD)}\n", encoding="utf-8")
+    Path(access.path).write_text(
+        f"admin:{Access.hash_password('changeme' if args.default else 'the demo asks for none')}\n", encoding="utf-8"
+    )
     # The monitor sign-in as start.sh stores it: ⚙ → Access switches it.
     Path(access.monitor_path).write_text(f"monitor:{Access.hash_password('demo-monitor')}\n", encoding="utf-8")
     manager = DemoManager(
@@ -685,10 +714,13 @@ def main():
     log_file = os.path.join(tmp, "awg.log")
     write_log(log_file, manager)
 
-    register_system_routes(app, manager, awg_log_file=log_file, nginx_port=str(args.port), build_label=args.label)
-    register_server_routes(app, manager, to_bool=to_bool)
     signin = SignIn(access, Tickets(os.path.join(tmp, "web_tickets.json"), access.fingerprint), manager)
+    register_system_routes(app, manager, signin, awg_log_file=log_file, nginx_port=str(args.port), build_label=args.label)
+    register_server_routes(app, manager, to_bool=to_bool)
     instead_of_the_panel = register_signin_routes(app, signin)
+    if not args.empty:
+        seed_passkeys(os.path.join(tmp, "passkeys.json"))
+    register_passkey_routes(app, signin, "AmneziaWG Web UI")
     register_settings_routes(app, manager, signin, build_label=args.label)
 
     @app.route("/")

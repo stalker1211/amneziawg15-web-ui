@@ -981,6 +981,8 @@ class ModalUi {
             'auth.ok': ['key', tones.good, 'Signed in', signedIn],
             'auth.out': ['key', tones.quiet, 'Signed out', signedIn],
             'auth.end': ['lock', tones.warn, 'Sign-in ended', signedIn],
+            'passkey.add': ['passkey', tones.warn, 'Passkey added', signedIn],
+            'passkey.end': ['passkey', tones.warn, 'Passkey removed', signedIn],
             'auth.fail': ['lock', tones.bad, `Failed sign-in${Number(d.count) > 1 ? `, ${Number(d.count)} times` : ''}`,
                 `from ${ip(d.address)} · ${d.user === null || d.user === undefined ? 'no user' : `user ${mono(d.user)}`}`],
         };

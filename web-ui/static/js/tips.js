@@ -42,10 +42,23 @@ class TipUi {
         const tips = {
             server: this.serverTip, client: this.clientTip, handshake: this.handshakeTip, spark: this.sparkTip, band: this.bandTip,
             events: this.eventsTip, egress: this.egressTip, 'egress-part': this.egressPart, 'dns-part': this.dnsPart, 'public-ip': this.publicIpTip,
-            diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip, signin: this.signinTip,
+            diagnosis: this.diagnosisTip, reimport: this.reimportTip, dns: this.dnsTip, addr: this.addressTip, signin: this.signinTip, passkey: this.passkeyTip,
             servers: this.serversTip, clients: this.clientsTip, traffic: this.trafficTip,
         };
         Object.entries(tips).forEach(([name, tip]) => window.Ui.registerTip(name, (el) => tip.call(this, el)));
+    }
+
+    // [name, value] rows under a head, the values already escaped: a sign-in's and a passkey's.
+    /** @this {AmneziaApp} */
+    tipFacts(head, rows) {
+        return this.tipHtml(head, [], `<table class="tx tx-facts"><tbody>${rows.map(([name, value]) => `<tr><td>${name}</td><td>${value}</td></tr>`).join('')}</tbody></table>`);
+    }
+
+    // ", from <address>" with its flag, in its colour, as the row under the tip has it.
+    /** @this {AmneziaApp} */
+    tipFrom(address) {
+        const S = window.ServerUi;
+        return address ? `, from ${S.placedAddr(address, (v) => this.escapeHtml(v ?? ''), this.geo.get(S.hostOf(address))?.cc)}` : '';
     }
 
     // --- a server and a client: its state, how much, and the last 24 hours -----------------
@@ -403,11 +416,23 @@ class TipUi {
         const safe = (v) => this.escapeHtml(v ?? '');
         const DAY = 86400, last = signin.issued + 30 * DAY, idle = signin.used + 14 * DAY;
         const unused = !signin.this && idle < last;
-        const when = (at) => `${safe(S.stamp(at))} · ${safe(S.ago(at))}`;
-        return this.tipHtml(`<strong>${safe(signin.browser)}</strong>${signin.this ? ' · this browser' : ''}`, [
-            `Signed in ${when(signin.issued)}`,
-            signin.this ? '' : `Last used ${when(signin.used)}`,
-            `Ends ${safe(S.stamp(unused ? idle : last))}${unused ? ' · unless used' : ''}`,
+        return this.tipFacts(`<strong>${safe(signin.browser)}</strong>`, [
+            ['signed in', `${safe(S.stamp(signin.issued))}${this.tipFrom(signin.address)}`],
+            ['last used', signin.this ? 'now' : safe(S.stamp(signin.used))],
+            ['ends', `${safe(S.stamp(unused ? idle : last))}${unused ? ', unless used' : ''}`],
+        ]);
+    }
+
+    /** @this {AmneziaApp} */
+    passkeyTip(el) {
+        const S = window.ServerUi;
+        const passkey = this.passkeys.list.find((k) => k.id === el.dataset.passkey);
+        if (!passkey) return '';
+        const safe = (v) => this.escapeHtml(v ?? '');
+        return this.tipFacts(`<strong>${safe(this.passkeyName(passkey))}</strong>`, [
+            ['made for', `<span class="addr-net">${safe(passkey.name)}</span>`],
+            ['added', `${safe(S.stamp(passkey.added))}, in ${safe(passkey.browser)}`],
+            ['last used', passkey.used ? `${safe(S.stamp(passkey.used))}${this.tipFrom(passkey.address)}` : 'never'],
         ]);
     }
 

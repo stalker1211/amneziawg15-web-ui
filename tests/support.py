@@ -295,6 +295,7 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
     from core.helpers import to_bool
     from core.tickets import Tickets
     from flask import Flask
+    from routes.passkey import register_passkey_routes
     from routes.servers import register_server_routes
     from routes.settings import register_settings_routes
     from routes.signin import SignIn, register_signin_routes
@@ -308,12 +309,15 @@ def build_app(awg_log_file="/nonexistent/awg.log", manager=None, access=None):
     app.config.update(TESTING=True)
     install_guards(app, access)
 
-    register_system_routes(app, manager, awg_log_file=awg_log_file, nginx_port="80", build_label="test")
-    register_server_routes(app, manager, to_bool=to_bool)
+    signin = None
     if access is not None:
         tickets = Tickets(os.path.join(manager.config_dir, "web_tickets.json"), access.fingerprint)
         app.signin = signin = SignIn(access, tickets, manager)
+    register_system_routes(app, manager, signin, awg_log_file=awg_log_file, nginx_port="80", build_label="test")
+    register_server_routes(app, manager, to_bool=to_bool)
+    if signin is not None:
         app.instead_of_the_panel = register_signin_routes(app, signin)  # app.py's `/` asks it
+        app.extensions["passkeys"] = register_passkey_routes(app, signin, "AmneziaWG Web UI")
         if manager.settings is not None:
             register_settings_routes(app, manager, signin, build_label="test")
     return app, manager

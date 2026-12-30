@@ -13,6 +13,7 @@ from core.logging_setup import configure_logging, get_logger
 from core.runtime import create_flask_app, install_stop_handler, run_web_ui
 from core.settings import Settings, retired_variables
 from core.tickets import Tickets
+from routes.passkey import register_passkey_routes
 from routes.servers import register_server_routes
 from routes.settings import register_settings_routes
 from routes.signin import SignIn, register_signin_routes
@@ -107,10 +108,11 @@ if access.is_default():
     else:
         logger.warning("The panel has no password yet: open its page and choose one, before anybody else does")
 
-register_system_routes(app, amnezia_manager, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT, build_label=BUILD_LABEL)
-register_server_routes(app, amnezia_manager, to_bool=to_bool)
 signin = SignIn(access, Tickets(TICKETS_FILE, access.fingerprint), amnezia_manager)
+register_system_routes(app, amnezia_manager, signin, awg_log_file=AWG_LOG_FILE, nginx_port=NGINX_PORT, build_label=BUILD_LABEL)
+register_server_routes(app, amnezia_manager, to_bool=to_bool)
 instead_of_the_panel = register_signin_routes(app, signin)
+register_passkey_routes(app, signin, "AmneziaWG Web UI")  # their file is beside .htpasswd
 register_settings_routes(app, amnezia_manager, signin, build_label=BUILD_LABEL)
 
 

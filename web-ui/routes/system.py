@@ -180,16 +180,22 @@ def render_page(amnezia_manager, *, cache_bust, build_label):
     return response
 
 
-def register_system_routes(app, amnezia_manager, *, awg_log_file, nginx_port, build_label):
-    """Register system and health-related Flask routes on the app."""
+def register_system_routes(app, amnezia_manager, signin=None, *, awg_log_file, nginx_port, build_label):
+    """Register system and health-related Flask routes on the app. `signin` (routes/signin.py) knows the tickets."""
     system_bp = Blueprint("system_routes", __name__)
 
     @system_bp.route("/api/events")
     def events():
         """Live updates as Server-Sent Events (core/events.py): server_status,
         traffic_update and activity. Under /api/, so nginx's gate covers it like every call."""
+        tokens = signin.tokens() if signin else []
+
+        def still_signed_in():
+            """A script came with the password, and has no ticket that could end."""
+            return not tokens or any(map(signin.tickets.good, tokens))
+
         return Response(
-            amnezia_manager.events.stream(),
+            amnezia_manager.events.stream(allowed=still_signed_in),
             mimetype="text/event-stream",
             # nginx buffers a proxied response; this one must pass through as written. Kept
             # nowhere, as no answer of the API is (core/guards.py).

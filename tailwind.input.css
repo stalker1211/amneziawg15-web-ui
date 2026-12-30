@@ -38,6 +38,31 @@
             dark:bg-[#362c5f] dark:text-[#d8b4fe] dark:border-[#6d4bb0] dark:hover:bg-[#46367b];
     }
     .btn-ghost { @apply text-gray-900 hover:bg-gray-100 dark:text-[#e5e7eb] dark:hover:bg-[#273449] dark:hover:text-white; }
+    /* "or with the password" under a passkey's button: words between two lines. */
+    .or-line { @apply flex items-center gap-2.5 text-xs text-gray-600 dark:text-[#98a6ba]; }
+    .or-line::before, .or-line::after { content: ""; @apply flex-1 h-px bg-gray-300 dark:bg-[#334155]; }
+    /* The sign-in page with a passkey (login.html, passkey.js), between login.css's sizes: its button is
+       the full one, the password's an outline. Where one has worked in this browser (.lg-alone) it stands
+       alone, the password behind a link. */
+    .has-script .lg-key { @apply flex-col gap-3; }
+    .lg-key .btn { gap: 9px; }
+    .lg-key .btn svg { width: 18px; height: 18px; }
+    .has-script .lg-key ~ .lg-second {
+        @apply bg-white text-gray-800 border border-gray-400 hover:bg-gray-100 hover:border-gray-500
+            dark:bg-[#1f2937] dark:text-[#e5e7eb] dark:border-[#3b4a60] dark:hover:bg-[#273449];
+    }
+    .lg-else { @apply hidden self-center px-2 py-1 text-[13px]; }
+    .lg-alone .lg-else { @apply block; }
+    .lg-alone :is(.or-line, .field-box, .lg-second), .lg-note[hidden] { display: none; }
+    .lg-else, .proof-else {
+        @apply text-gray-600 underline decoration-dotted underline-offset-[3px] hover:text-gray-900 dark:text-[#98a6ba] dark:hover:text-white;
+    }
+    /* A dialog that asks who is here (FormUi.proofDialog), the same way. */
+    .proof-key { @apply h-9 gap-2 text-[13.5px]; }
+    .proof-else { @apply mr-auto text-[12.5px]; }
+    .proof:not(.is-alone) .proof-else, .proof.is-alone :is(.or-line, .field-box, [type="submit"]) { display: none; }
+    .proof.is-alone .hint { @apply mt-0; }
+    @media (pointer: coarse) { .proof-key { @apply h-11 text-[15px]; } }
     .btn-danger { @apply bg-red-600 text-white hover:bg-red-700 dark:bg-[#dc2626] dark:hover:bg-[#b91c1c]; }
 
     .icon-btn {
@@ -236,6 +261,7 @@
     .tip .tx { border-collapse: collapse; }
     .tip .tx td { padding: 1px 12px 1px 0; white-space: nowrap; vertical-align: baseline; }
     .tip .tx td:first-child { padding-right: 6px; }
+    .tip .tx-facts td:first-child { padding-right: 14px; }
     .tip .tx td:last-child { padding-right: 0; white-space: normal; }
     .tip .tx td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     /* The handshake's symbol before its words, darker than the row's on the tip's light ground. */

@@ -93,8 +93,8 @@ class LoginPageTests(unittest.TestCase):
         html = re.sub(r"\{#.*?#\}", "", LOGIN.read_text(encoding="utf-8"), flags=re.DOTALL)
         for told in ("cache_bust", "build_label", "?v=", "app_config", "appConfig"):
             self.assertNotIn(told, html)
-        # Its one script is its own: the panel's say more than a stranger has to know.
-        self.assertEqual(re.findall(r"filename='(js/[^']+)'", html), ["js/login.js"])
+        # Its scripts are its own: the panel's say more than a stranger has to know.
+        self.assertEqual(re.findall(r"filename='(js/[^']+)'", html), ["js/login.js", "js/passkey.js"])
 
     def test_the_theme_is_set_before_anything_is_drawn(self):
         html = LOGIN.read_text(encoding="utf-8")
@@ -108,7 +108,8 @@ class LoginPageTests(unittest.TestCase):
 
     def test_what_needs_the_script_is_hidden_without_it(self):
         html = LOGIN.read_text(encoding="utf-8")
-        for button in re.findall(r"<button\b[^>]*>", html):
+        box = re.search(r'<div class="lg-key lg-script" id="passkey".*?</div>', html).group(0)  # hidden whole
+        for button in re.findall(r"<button\b[^>]*>", html.replace(box, "")):
             self.assertEqual("lg-script" in button, 'type="button"' in button, button)
         css = (WEB_UI / "static" / "css" / "login.css").read_text(encoding="utf-8")
         self.assertIn(".lg-script { display: none; }", css)

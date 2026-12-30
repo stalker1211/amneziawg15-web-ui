@@ -3,7 +3,9 @@ page and the API say of the servers. The sign-in's own are in tests/test_signin.
 """
 
 import re
+from unittest import mock
 
+from core.events import EventBroadcaster
 from core.settings import Settings
 
 from tests.support import build_manager
@@ -84,6 +86,29 @@ class ChangedPasswordTests(PanelCase):
             response = mine.post("/api/settings", json=body)
             self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (200, None))
         self.assertEqual(self.checked(mine), 204)
+
+
+class StreamTests(PanelCase):
+    """A sign-in that ends after nginx asked for it and before its stream is among those close_streams ends."""
+
+    def first_words(self, client, meanwhile=lambda: None):
+        """What the stream begins with; `meanwhile` happens just before it is among the open ones."""
+        events = self.manager.events = EventBroadcaster()
+        subscribe = events.subscribe
+        with mock.patch.object(events, "subscribe", lambda: (meanwhile(), subscribe())[1]):
+            response = client.get("/api/events", buffered=False)
+            try:
+                return next(iter(response.response), b"")
+            finally:
+                response.close()
+
+    def test_a_stream_asks_for_its_sign_in_once_it_is_open(self):
+        self.assertTrue(self.first_words(self.signed_in()).startswith(b"retry: "))
+        ended = self.first_words(self.signed_in(), lambda: self.write("another-harbor-friday"))
+        self.assertEqual((ended, self.manager.events.subscriber_count()), (b"", 0))
+
+    def test_a_script_s_stream_has_no_ticket_to_ask_for(self):
+        self.assertTrue(self.first_words(self.browser()).startswith(b"retry: "))
 
 
 class NoPasswordYetTests(PanelCase):

@@ -1353,13 +1353,14 @@ class FormUi {
     /** @this {AmneziaApp} */
     async openSettings() {
         try {
-            [this.settings, this.signins] = await Promise.all([this.getJson('/api/settings'),
-                this.getJson('/api/signins').then((answer) => answer.signins)]);
+            const [settings, { signins }, passkeys] = await Promise.all(['/api/settings', '/api/signins', '/api/passkeys'].map((url) => this.getJson(url)));
+            Object.assign(this, { settings, signins });
+            this.tookPasskeys(passkeys);
         } catch (error) {
             this.showTempMessage(`Could not load the settings: ${error.message}`, 'error');
             return;
         }
-        this.signinsOpen = false;
+        this.signinsOpen = this.passkeysOpen = false;
         window.Ui.openDrawer({
             title: 'Panel settings',
             sub: 'Changes apply at once; a field set by an environment variable is read-only.',
@@ -1401,6 +1402,7 @@ class FormUi {
             return this.formSection('Access', rows(
                 this.formRow('Sign-in', [line(mono(access.user), { id: 's-user-name' }), pins && this.pinnedLine('', pins)],
                     `<button type="button" id="s-password-change" class="btn btn-secondary" data-action="change-password" ${access.editable ? '' : 'disabled'}>${window.Ui.icon('key', 'w-3.5 h-3.5')}Change password</button>`),
+                this.passkeyRows(),
                 this.signinRows(),
                 this.formSwitch('s-monitor', 'Monitor sign-in', access.monitor.pinned ? this.pinnedHint('MONITOR_PASSWORD')
                     : `For a dashboard: user ${mono('monitor')} reads ${mono('/api/summary')}, nothing else.`,
@@ -1899,7 +1901,7 @@ class FormUi {
             ${s.this ? `<span class="col-span-2 leading-7 text-xs whitespace-nowrap ${this.toneClass('good')}"${tip(s)}>this browser</span>` : `<span class="${quiet}"${tip(s)}>${safe(S.ago(s.used))}</span>
             <button type="button" id="s-end-${safe(s.id)}" class="icon-btn icon-btn-sm" data-action="end-signin" data-signin="${safe(s.id)}" aria-label="End the sign-in of ${safe(s.browser)}" title="End this sign-in">${window.Ui.icon('x', 'w-3.5 h-3.5')}</button>`}`);
         return `${this.formRow('Signed in', this.rowLine(fold, { title: 'Signed in\nA sign-in ends after 30 days, or 14 without use.' }),
-            mine ? '<button type="button" id="s-sign-out" class="btn btn-secondary" data-action="sign-out">Sign out</button>' : '')}
+            mine ? `<button type="button" id="s-sign-out" class="btn btn-secondary" data-action="sign-out">${window.Ui.icon('signOut', 'w-3.5 h-3.5')}Sign out</button>` : '')}
             <div id="s-signins"${open ? '' : ' hidden'}><div class="grid grid-cols-[auto_minmax(7rem,1fr)_auto_auto] sm:grid-cols-[auto_minmax(7rem,1fr)_auto_auto_auto] items-center gap-x-2 sm:gap-x-3 max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]">${rows.join('')}</div></div>`;
     }
 
@@ -1910,23 +1912,26 @@ class FormUi {
         this.placeSignins();
     }
 
-    // The flags of the unfolded list: an address that nothing on the page placed is asked once.
+    // The flags of the unfolded lists: an address that nothing on the page placed is asked once.
     /** @this {AmneziaApp} */
     async placeSignins() {
         const S = window.ServerUi;
-        const unknown = !this.signinsOpen ? [] : this.signins.filter((s) => S.addrClass(s.address) === 'addr-net')
-            .map((s) => S.hostOf(s.address)).filter((ip) => !this.geo.has(ip));
+        const shown = [...(this.signinsOpen ? this.signins : []), ...(this.passkeysOpen ? this.passkeys.list : [])];
+        const unknown = [...new Set(shown.filter((s) => s.address && S.addrClass(s.address) === 'addr-net').map((s) => S.hostOf(s.address)))]
+            .filter((ip) => !this.geo.has(ip));
         if (!unknown.length) return;
         await Promise.all(unknown.map((ip) => this.lookupGeo(ip)));
         this.paintSettings('access');
     }
 
-    // Somebody signed in or out while the drawer is open.
+    // Somebody signed in or out, or a passkey came or went, while the drawer is open.
     /** @this {AmneziaApp} */
     async reloadSignins() {
         if (!document.getElementById('settings-access')) return;
         try {
-            this.signins = (await this.getJson('/api/signins')).signins;
+            const [{ signins }, passkeys] = await Promise.all(['/api/signins', '/api/passkeys'].map((url) => this.getJson(url)));
+            this.signins = signins;
+            this.tookPasskeys(passkeys);
         } catch (_) {
             return; // the list stays as it was
         }
@@ -1948,46 +1953,211 @@ class FormUi {
         this.api.signInAgain();
     }
 
-    // Over the drawer: ends another browser's sign-in. The server wants the password again, so
-    // whoever finds this browser open cannot shut the others out.
+    // ⚙ → Access: the passkeys (core/passkeys.py). They fold out as the sign-ins do: where each is kept, or
+    // the browser it was added in, where and when it last signed in, and the way to remove it.
+    /** @this {AmneziaApp} */
+    passkeyRows() {
+        const safe = (v) => this.escapeHtml(v ?? '');
+        const S = window.ServerUi;
+        const { list, here } = this.passkeys, can = here && Passkey.can(), open = this.passkeysOpen;
+        const fold = !list.length ? (can ? 'none yet' : 'only at the https address')
+            : `<button type="button" id="s-passkeys-fold" class="underline decoration-dotted underline-offset-2" data-action="toggle-passkeys" aria-expanded="${open}" aria-controls="s-passkeys">${list.length} passkey${list.length === 1 ? '' : 's'}</button>`;
+        const quiet = `text-xs whitespace-nowrap ${this.toneClass('')}`;
+        const tip = (k) => ` data-tip="passkey" data-passkey="${safe(k.id)}" title="${safe(this.passkeyName(k))}"`;
+        const rows = list.map((k) => `
+            <span class="row-name truncate"${tip(k)}>${safe(this.passkeyName(k))}</span>
+            ${k.address ? `<span class="text-xs truncate"${S.addrTip(k.address, safe)}>${S.placedAddr(k.address, safe, this.geo.get(S.hostOf(k.address))?.cc)}</span>` : '<span></span>'}
+            <span class="${quiet} hidden sm:block"${tip(k)}>added ${safe(S.stamp(k.added))}</span>
+            <span class="${quiet}"${tip(k)}>${k.used ? safe(S.ago(k.used)) : 'unused'}</span>
+            <button type="button" id="s-unkey-${safe(k.id)}" class="icon-btn icon-btn-sm" data-action="end-passkey" data-passkey="${safe(k.id)}" aria-label="Remove the passkey of ${safe(this.passkeyName(k))}" title="Remove this passkey">${window.Ui.icon('x', 'w-3.5 h-3.5')}</button>`);
+        return `${this.formRow('Passkeys', this.rowLine(fold, { title: 'Passkeys\nFace ID, Touch ID or a PIN instead of the password.\nChanging the password keeps them.' }),
+            `<button type="button" id="s-passkey-add" class="btn btn-secondary" data-action="add-passkey"${can ? '' : ' disabled title="A passkey needs the https address"'}>${window.Ui.icon('passkey', 'w-3.5 h-3.5')}Add a passkey</button>`)}
+            <div id="s-passkeys"${open && list.length ? '' : ' hidden'}><div class="grid grid-cols-[auto_minmax(7rem,1fr)_auto_auto] sm:grid-cols-[auto_minmax(7rem,1fr)_auto_auto_auto] items-center gap-x-2 sm:gap-x-3 max-h-72 overflow-y-auto pl-3 border-l-2 border-gray-300 dark:border-[#334155]">${rows.join('')}</div></div>`;
+    }
+
+    // Where it is kept, when its maker is known; else the browser it was added in.
+    /** @this {AmneziaApp} */
+    passkeyName(passkey) {
+        return passkey.kept || passkey.browser;
+    }
+
+    // An answer of /api/passkeys. One removed, here or elsewhere, is no longer the one this browser noted.
+    /** @this {AmneziaApp} */
+    tookPasskeys({ passkeys, here, confirms }) {
+        this.passkeys = { list: passkeys, here, confirms };
+        if (Passkey.known() && !passkeys.some((k) => k.id === Passkey.known())) Passkey.forget();
+    }
+
+    /** @this {AmneziaApp} */
+    togglePasskeys() {
+        this.passkeysOpen = !this.passkeysOpen;
+        this.paintSettings('access');
+        this.placeSignins();
+    }
+
+    // Over the drawer: asks who is here before `send` does something, so whoever finds this browser open
+    // cannot. By the password, or by a passkey made for this address (`confirms`: what for), which comes
+    // first then; where one has worked in this browser it stands alone, and "Use the password instead"
+    // or a failure brings the password back. `send(proof, steps)` resolves true once it is done. A dialog
+    // closed before the last request goes out does nothing more: the steps answer null then.
+    /** @this {AmneziaApp} */
+    proofDialog({ title, sub, hint, button, keyButton, tone = 'primary', confirms, send }) {
+        const withKey = this.passkeys.confirms && Passkey.can();
+        const { box, form } = this.formDialog(`
+            ${window.Ui.dialogHeader(title, this.escapeHtml(sub))}
+            <form id="proofForm" class="proof px-5 pb-5 flex flex-col gap-3${withKey && Passkey.known() ? ' is-alone' : ''}" novalidate>
+                ${withKey ? `<button type="button" id="proofKey" class="btn btn-${tone} proof-key" data-autofocus>${window.Ui.icon('passkey', 'w-[17px] h-[17px]')}${keyButton}</button>
+                <span class="or-line">or with the password</span>` : ''}
+                ${this.formField('proof-current', 'Your password', '', { type: 'password', attrs: `autocomplete="current-password"${withKey ? '' : ' data-autofocus'}`, hint })}
+                <p id="proofChecks" class="text-xs text-red-700 dark:text-[#f87171] empty:hidden" role="alert"></p>
+                <div class="flex items-center justify-end gap-2">
+                    ${withKey ? '<button type="button" id="proofElse" class="proof-else">Use the password instead</button>' : ''}
+                    <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
+                    <button type="submit" id="proofSave" class="btn btn-${withKey ? 'secondary' : tone}" disabled>${button}</button>
+                </div>
+            </form>`);
+        const checks = box.querySelector('#proofChecks');
+        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#proofSave'));
+        const key = /** @type {HTMLButtonElement | null} */ (box.querySelector('#proofKey'));
+        const field = this.control('proof-current');
+        const withPassword = () => form.classList.remove('is-alone');
+        const busy = (on) => {
+            if (key) key.disabled = on;
+            save.disabled = on || !field.value;
+        };
+        const steps = {
+            // A request for what the browser is asked next.
+            first: async (url, body) => {
+                const answer = await this.postJson(url, body);
+                return form.isConnected ? answer : null;
+            },
+            // What the browser asks its owner. Closed meanwhile: a refusal is nobody's any more.
+            browser: async (ask) => {
+                try {
+                    const answer = await ask();
+                    return form.isConnected ? answer : null;
+                } catch (error) {
+                    if (form.isConnected) throw Object.assign(error, { theirs: true });
+                    return null;
+                }
+            },
+        };
+        const byPasskey = async () => {
+            try {
+                const asked = await steps.first('/api/passkeys/confirm', confirms);
+                const passkey = asked && await steps.browser(() => Passkey.use(asked));
+                return passkey && { passkey };
+            } catch (error) {
+                withPassword();
+                throw error;
+            }
+        };
+        const act = async (prove) => {
+            checks.textContent = '';
+            busy(true);
+            try {
+                if (await send(prove, steps) && form.isConnected) window.Ui.closeDialog(); // not one opened since
+            } catch (error) {
+                if (!form.isConnected) {
+                    this.showTempMessage(error.message, 'error');
+                    return;
+                }
+                if (!error.theirs) withPassword(); // the server's: the password may do
+                checks.textContent = error.message;
+                busy(false); // it may go through the next time
+                (prove === byPasskey ? key : field).focus();
+            }
+        };
+        form.addEventListener('input', () => { save.disabled = !field.value; });
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            if (!save.disabled) act(async () => ({ password: field.value }));
+        });
+        key?.addEventListener('click', () => act(byPasskey));
+        box.querySelector('#proofElse')?.addEventListener('click', () => {
+            withPassword();
+            field.focus();
+        });
+    }
+
+    // Ends another browser's sign-in.
     /** @this {AmneziaApp} */
     openEndSigninDialog(id) {
         const signin = this.signins.find((s) => s.id === id);
         if (!signin) return;
-        const { box, form, state } = this.formDialog(`
-            ${window.Ui.dialogHeader('End this sign-in?', `${this.escapeHtml(signin.browser)}, from ${this.escapeHtml(signin.address)}, signed in since ${this.escapeHtml(window.ServerUi.stamp(signin.issued))}. It has to sign in again.`)}
-            <form id="endForm" class="px-5 pb-5 flex flex-col gap-3" novalidate>
-                ${this.formField('end-current', 'Your password', '', { type: 'password', attrs: 'autocomplete="current-password" data-autofocus',
-                    hint: 'If a sign-in is not yours, change the password too: that ends them all.' })}
-                <p id="endChecks" class="text-xs text-red-700 dark:text-[#f87171]" role="status"></p>
-                <div class="flex justify-end gap-2">
-                    <button type="button" class="btn btn-secondary" data-close="dialog" data-discard>Cancel</button>
-                    <button type="submit" id="endSave" class="btn btn-danger" disabled>End sign-in</button>
-                </div>
-            </form>`);
-        const checks = box.querySelector('#endChecks');
-        const save = /** @type {HTMLButtonElement} */ (box.querySelector('#endSave'));
-        const password = () => this.control('end-current').value;
-        form.addEventListener('input', () => { save.disabled = !password(); });
-        form.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            if (save.disabled) return;
-            save.disabled = true;
-            let answer;
-            state.saving = true;
-            try {
-                answer = await this.postJson('/api/signins/end', { id, password: password() });
-            } catch (error) {
-                state.saving = false;
-                save.disabled = false; // it may go through the next time
-                if (form.isConnected) checks.textContent = error.message;
-                else this.showTempMessage(error.message, 'error');
-                return;
-            }
-            if (form.isConnected) window.Ui.closeDialog(); // not one opened since
-            this.signins = answer.signins;
-            this.paintSettings('access');
-            this.showTempMessage('Sign-in ended', 'success');
+        this.proofDialog({
+            title: 'End this sign-in?',
+            sub: `${signin.browser}, from ${signin.address}, signed in since ${window.ServerUi.stamp(signin.issued)}. It has to sign in again.`,
+            hint: 'If a sign-in is not yours, change the password too: that ends them all.',
+            button: 'End sign-in',
+            keyButton: 'End with a passkey',
+            tone: 'danger',
+            confirms: { what: 'signin.end', id },
+            send: async (prove) => {
+                const proof = await prove();
+                if (!proof) return false;
+                const answer = await this.postJson(proof.passkey ? '/api/passkeys/signin' : '/api/signins/end', { id, ...proof });
+                this.signins = answer.signins;
+                this.paintSettings('access');
+                this.showTempMessage(answer.ended ? 'Sign-in ended' : 'It had ended already', 'success');
+                return true;
+            },
+        });
+    }
+
+    // The password or a passkey first, then the browser asks its owner for the new one. What the server
+    // answered is kept until it is used: a browser that wants a press for each question gets a second one.
+    /** @this {AmneziaApp} */
+    openPasskeyDialog() {
+        let asked = null, until = 0;
+        this.proofDialog({
+            title: 'Add a passkey',
+            sub: 'To sign in here with Face ID, Touch ID or the device\'s PIN. The password keeps working.',
+            hint: 'The browser then asks where to keep it.',
+            button: 'Add a passkey',
+            keyButton: 'Continue with a passkey',
+            confirms: { what: 'passkey.add', id: '' },
+            send: async (prove, steps) => {
+                if (!asked || Date.now() > until) {
+                    const proof = await prove();
+                    asked = proof && await steps.first('/api/passkeys/ask', proof);
+                    if (!asked) return false;
+                    until = Date.now() + (asked.seconds - 30) * 1000;
+                }
+                const made = await steps.browser(() => Passkey.make(asked));
+                if (!made) return false;
+                asked = null;
+                this.tookPasskeys(await this.postJson('/api/passkeys', made));
+                Passkey.kept();
+                this.passkeysOpen = true;
+                this.paintSettings('access');
+                this.showTempMessage('Passkey added', 'success');
+                return true;
+            },
+        });
+    }
+
+    /** @this {AmneziaApp} */
+    openEndPasskeyDialog(id) {
+        const passkey = this.passkeys.list.find((k) => k.id === id);
+        if (!passkey) return;
+        this.proofDialog({
+            title: 'Remove this passkey?',
+            sub: `${this.passkeyName(passkey)}, added ${window.ServerUi.stamp(passkey.added)}. It signs in no more; who is signed in stays so.`,
+            hint: 'Delete it on the device too, in its passwords.',
+            button: 'Remove passkey',
+            keyButton: 'Remove with a passkey',
+            tone: 'danger',
+            confirms: { what: 'passkey.end', id },
+            send: async (prove) => {
+                const proof = await prove();
+                if (!proof) return false;
+                const answer = await this.postJson('/api/passkeys/end', { id, ...proof });
+                this.tookPasskeys(answer);
+                this.paintSettings('access');
+                this.showTempMessage(answer.ended ? 'Passkey removed' : 'It was gone already', 'success');
+                return true;
+            },
         });
     }
 

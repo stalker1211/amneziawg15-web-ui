@@ -1,5 +1,6 @@
 // Signing in, in a real browser: the page and its own script, the first password, a changed
-// one, the list of sign-ins, the monitor sign-in and the way out. At no point may
+// one, the list of sign-ins, passkeys (Chrome's own software authenticator, at localhost, where browsers
+// make them over http), the monitor sign-in and the way out. At no point may
 // an answer carry a challenge: that is what brings up the browser's own prompt.
 //
 // It CHANGES THE PASSWORD, twice: run it against a throwaway container on a fresh volume, which
@@ -47,10 +48,10 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
             await page.$eval('#user', (e) => { /** @type {HTMLInputElement} */ (e).value = ''; });
             await page.type('#user', USER);
             await page.type('#password', password);
-            await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.btn-primary')]);
+            await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.btn-primary:not([type="button"])')]);
             if (!/Too many tries/.test(await note(page))) return;
             await sleep(6500);
-            await page.goto(`${BASE}/login`);
+            await page.goto(new URL('/login', page.url()).href);
         }
     };
 
@@ -169,15 +170,15 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     const rows = await page.$$eval('#s-signins .row-name', (all) => all.map((e) => e.textContent));
     check('a click unfolds it, the focus stays', !await folded() && rows.length === 2 && rows[1] === 'Safari on iPhone' && await page.$eval('#s-signins', (e) => /this browser/.test(e.textContent)) && await page.evaluate(() => document.activeElement.id) === 's-signins-fold', rows);
     await page.click('[data-action="end-signin"]');
-    await page.waitForSelector('#end-current');
-    check('ending one waits for a password', await page.$eval('#endSave', (e) => /** @type {HTMLButtonElement} */ (e).disabled));
-    await fill({ 'end-current': 'not-the-password' });
-    await page.click('#endSave');
-    await page.waitForFunction(() => document.getElementById('endChecks').textContent, { timeout: 5000 });
-    const said = await page.$eval('#endChecks', (e) => e.textContent);
-    await page.$eval('#end-current', (e) => { /** @type {HTMLInputElement} */ (e).value = ''; });
-    await fill({ 'end-current': SECOND });
-    await page.click('#endSave');
+    await page.waitForSelector('#proof-current');
+    check('ending one waits for a password', await page.$eval('#proofSave', (e) => /** @type {HTMLButtonElement} */ (e).disabled));
+    await fill({ 'proof-current': 'not-the-password' });
+    await page.click('#proofSave');
+    await page.waitForFunction(() => document.getElementById('proofChecks').textContent, { timeout: 5000 });
+    const said = await page.$eval('#proofChecks', (e) => e.textContent);
+    await page.$eval('#proof-current', (e) => { /** @type {HTMLInputElement} */ (e).value = ''; });
+    await fill({ 'proof-current': SECOND });
+    await page.click('#proofSave');
     check('a wrong one is said, the right one ends it, and that browser is told', /password is wrong/.test(said) && await arrives(other, '/login') && /sign-in has ended/.test(await note(other)), said);
     check('and gone from the list', await page.waitForFunction(() => /This browser only/.test(document.getElementById('settings-access').textContent), { timeout: 5000 }).then(() => true, () => false));
 
@@ -200,6 +201,155 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await page.click('#ask [data-confirm]');
     await page.waitForFunction(() => !document.getElementById('s-monitor').checked, { timeout: 5000 });
     check('switched off it opens nothing', !await on() && await asMonitor('/api/summary') === 403);
+
+    // --- a passkey -----------------------------------------------------------------------------
+    const HOME = BASE.replace('127.0.0.1', 'localhost');
+    const own = await open(await browser.createBrowserContext());
+    own.setDefaultTimeout(10000);
+    await own.setViewport({ width: 1280, height: 860 });
+    const cdp = await own.createCDPSession();
+    await cdp.send('WebAuthn.enable');
+    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    const verified = (isUserVerified) => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified });
+    const button = async () => { await own.goto(`${HOME}/login`); return Boolean(await own.$('#passkey button')); };
+    const access = async () => {
+        await live(own);
+        await own.click('#settingsBtn');
+        await own.waitForSelector('#s-passkey-add');
+        await sleep(300);
+    };
+    // What the dialog and the list say, once the last request is answered.
+    const now = async () => {
+        await sleep(200);
+        await own.waitForFunction(() => { const save = document.getElementById('proofSave'), key = document.getElementById('proofKey'); return !save || !(key || save).disabled || document.getElementById('proofChecks').textContent; });
+        return own.evaluate(() => ({ dialog: !document.getElementById('dialogRoot').hidden, error: document.getElementById('proofChecks')?.textContent || '',
+            alone: Boolean(document.querySelector('.proof.is-alone')), shown: [...document.querySelectorAll('#proofForm :is(button, .field-box, .or-line)')].filter((e) => /** @type {HTMLElement} */ (e).offsetParent).map((e) => e.textContent.trim()).join(),
+            off: [...document.querySelectorAll('#proofForm button:disabled')].map((e) => e.id).join(), said: [...document.querySelectorAll('#toasts .flex-1')].pop()?.textContent || '',
+            rows: [...document.querySelectorAll('#s-passkeys .row-name')].map((e) => e.textContent), text: document.getElementById('s-passkeys')?.textContent || '',
+            title: document.getElementById('dialogTitle')?.textContent || '', signins: document.querySelectorAll('#s-signins .row-name').length, noted: localStorage.getItem('passkey') }));
+    };
+    const byPassword = async (password) => {
+        if (await own.$('.proof.is-alone')) await own.click('#proofElse');
+        await own.$eval('#proof-current', (e) => { /** @type {HTMLInputElement} */ (e).value = ''; });
+        await own.type('#proof-current', password);
+        await own.keyboard.press('Enter');
+        return now();
+    };
+    // Its button on the page: '' once inside, else what the page says. Too many tries are waited out.
+    const enter = async () => {
+        for (;;) {
+            await own.click('#passkey button');
+            await own.waitForFunction(() => location.pathname === '/' || !document.getElementById('passkeySays')?.hidden);
+            if (path(own) === '/') return '';
+            const says = await own.$eval('#passkeySays span', (e) => e.textContent);
+            if (!/Too many tries/.test(says)) return says;
+            await sleep(6500);
+        }
+    };
+    const none = await button();
+    await signIn(own, SECOND);
+    await access();
+    await own.click('#s-passkey-add');
+    const mistaken = await byPassword('not-the-password');
+    // The device has made it, and the server keeps none.
+    await own.evaluate(() => {
+        const real = window.fetch;
+        window.fetch = (url, init) => {
+            if (url !== '/api/passkeys' || init?.method !== 'POST') return real(url, init);
+            window.fetch = real;
+            return Promise.resolve(new Response('{"error": "It could not be saved"}', { status: 500, headers: { 'Content-Type': 'application/json' } }));
+        };
+    });
+    const unsaved = await byPassword(SECOND);
+    check('a wrong password adds no passkey, and one the server refuses is said and not noted', /password is wrong/.test(mistaken.error) && unsaved.dialog
+        && unsaved.error === 'It could not be saved' && !unsaved.off && !unsaved.noted, { mistaken, unsaved });
+    const added = await byPassword(SECOND);
+    check('a passkey is added with the password', !added.dialog && added.said === 'Passkey added' && added.rows.length === 1 && /unused/.test(added.text) && Boolean(added.noted), added);
+    await own.click('#s-passkey-add');
+    await own.click('#proofKey');
+    const twice = await now();
+    check('a dialog has the passkey alone; the same device a second time is told so', twice.alone && twice.shown === 'Continue with a passkey,Use the password instead,Cancel'
+        && twice.error === 'This device has a passkey for here already.', twice);
+    await own.keyboard.press('Escape');
+    await cdp.send('Network.clearBrowserCookies'); // its sign-in stays in the list
+    const there = await button();
+    const form = () => own.evaluate(() => ({ alone: document.querySelector('.lg-form').classList.contains('lg-alone'), fields: document.querySelectorAll('.lg-form .field-box').length, focus: document.activeElement.id }));
+    const alone = await form();
+    await own.click('.lg-else');
+    const linked = await form();
+    check('the page then asks for it alone, the password behind a link', !none && there && alone.alone && alone.fields === 0 && !linked.alone && linked.fields === 2 && linked.focus === 'user', { none, there, alone, linked });
+    await signIn(own, 'not-the-password');
+    const mistyped = await form();
+    check('after a wrong password it asks for the password again', !mistyped.alone && mistyped.fields === 2 && /Wrong user name or password/.test(await note(own)), mistyped);
+    await button();
+    await verified(false);
+    const cancelled = await enter();
+    check('a refused finger is said, and the password is back', cancelled === 'No passkey was used.' && (await form()).fields === 2, cancelled);
+    await verified(true);
+    check('the passkey signs in', await enter() === '' && path(own) === '/', own.url());
+    await access();
+    await own.click('#s-passkeys-fold');
+    await own.click('#s-signins-fold');
+    const listed = await now();
+    check('its row says from where and when', /\d+\.\d+\.\d+\.\d+|::/.test(listed.text) && /just now/.test(listed.text), listed.text);
+    const tip = async (at) => {
+        await own.mouse.move(5, 5);
+        await sleep(200);
+        await own.hover(at);
+        await sleep(900);
+        return own.$$eval('.tx-facts tr', (all) => all.map((e) => e.textContent).join(' | '));
+    };
+    const tips = [await tip('#s-passkeys .row-name'), await tip('#s-signins .row-name')];
+    check('the tips say the site and the addresses', /^made forlocalhost \| added.* in Chrome on .* \| last used.*, from /.test(tips[0]) && /^signed in.*, from .* \| last usednow \| ends/.test(tips[1]), tips);
+    // Closed while the server still answers: the browser is asked nothing, and nothing is done.
+    await own.evaluate(() => {
+        const real = window.fetch;
+        window.fetch = async (url, init) => {
+            const answer = await real(url, init);
+            if (String(url).startsWith('/api/passkeys/')) { window.fetch = real; await new Promise((r) => { setTimeout(r, 500); }); }
+            return answer;
+        };
+        const get = navigator.credentials.get.bind(navigator.credentials);
+        window['asked'] = 0;
+        navigator.credentials.get = (what) => { window['asked'] += 1; return get(what); };
+    });
+    // This browser's own sign-in from before its cookies went: the newest but this one.
+    const ends = `#s-end-${await own.evaluate(async () => (await (await fetch('/api/signins')).json()).signins.filter((s) => !s.this).sort((a, b) => b.issued - a.issued)[0].id)}`;
+    await own.click(ends);
+    await own.click('#proofKey');
+    await own.keyboard.press('Escape');
+    await own.click('#s-password-change');
+    await own.waitForSelector('#pw-current');
+    await sleep(900);
+    const left = await now();
+    check('a dialog closed meanwhile asks for no passkey, ends nothing and leaves the next one open', left.title === 'Change password' && left.signins === listed.signins
+        && await own.evaluate(() => window['asked']) === 0, left);
+    await own.keyboard.press('Escape');
+    await verified(false);
+    await own.click(ends);
+    await own.click('#proofKey');
+    const unverified = await now();
+    await verified(true);
+    await own.click('#proofKey');
+    const endedBy = await now();
+    check('a refused finger in a dialog brings the password back; then the passkey ends a sign-in', unverified.error === 'No passkey was used.' && !unverified.alone && unverified.off === 'proofSave'
+        && unverified.signins === listed.signins && endedBy.said === 'Sign-in ended' && endedBy.signins === listed.signins - 1, { unverified, endedBy });
+    // Nothing noted: the browser offers one in the name's field, which this authenticator takes at once.
+    await own.evaluate(() => localStorage.removeItem('passkey'));
+    await cdp.send('Network.clearBrowserCookies');
+    await sleep(6500); // a try for it: nobody presses again
+    await own.goto(`${HOME}/login`);
+    check('elsewhere the browser offers it in the name\'s field', await arrives(own, '/') && Boolean((await now()).noted), own.url());
+    await access();
+    await own.click('#s-passkeys-fold');
+    await own.click('[data-action="end-passkey"]');
+    await own.click('#proofKey');
+    const gone = await now();
+    check('it removes itself, and is forgotten', gone.said === 'Passkey removed' && gone.rows.length === 0 && !gone.noted, gone);
+    await cdp.send('Network.clearBrowserCookies');
+    check('no button without a passkey', !(await button()));
+    await own.close();
+    await page.bringToFront();
 
     // --- the way out ---------------------------------------------------------------------------
     const second = await open(mine); // another tab of the same browser

@@ -168,6 +168,8 @@ WORDS = {
     "auth.out": lambda s, c, d: _signed(d, "Signed out"),
     "auth.end": lambda s, c, d: _signed(d, "Sign-in ended"),
     "auth.fail": lambda s, c, d: _failed_sign_in(d),
+    "passkey.add": lambda s, c, d: _signed(d, "Passkey added"),
+    "passkey.end": lambda s, c, d: _signed(d, "Passkey removed"),
 }  # fmt: skip
 
 

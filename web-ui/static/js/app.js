@@ -76,6 +76,9 @@ class AmneziaApp {
         this.settings = null;
         this.signins = []; // who is signed in (GET /api/signins), for ⚙ → Access
         this.signinsOpen = false; // whether the other browsers are folded out there
+        // GET /api/passkeys, for the same: the list; whether this address can have one, and has one.
+        this.passkeys = { list: [], here: false, confirms: false };
+        this.passkeysOpen = false;
         this.settingsWaiting = new Map();
         /** @type {Promise<any>} */
         this.settingsQueue = Promise.resolve();
@@ -279,6 +282,9 @@ class AmneziaApp {
             'sign-out': (el) => this.signOut(el),
             'end-signin': (el) => this.openEndSigninDialog(el.dataset.signin),
             'toggle-signins': () => this.toggleSignins(),
+            'add-passkey': () => this.openPasskeyDialog(),
+            'end-passkey': (el) => this.openEndPasskeyDialog(el.dataset.passkey),
+            'toggle-passkeys': () => this.togglePasskeys(),
             'toggle-monitor': (el) => this.toggleMonitor(el),
             'open-activity': () => this.showActivity(),
             'server-activity': (el) => this.showActivity(el.dataset.server),

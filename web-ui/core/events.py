@@ -4,7 +4,9 @@ The push is one-way -- `server_status` after a start or stop, `traffic_update` e
 5 s per running server -- so an ordinary HTTP response that never ends carries it.
 Being an ordinary request under /api/, it passes nginx's gate like every other call:
 the browser's EventSource sends the cookie (DEVELOPMENT.md §6). The browser also reconnects a
-dropped stream by itself, after the `retry:` interval sent first.
+dropped stream by itself, after the `retry:` interval sent first. nginx asks only as a stream
+opens: a sign-in that ends closes them all (close_streams), and one that ends after nginx asked
+and before the stream is among them is seen by the stream itself (`allowed`).
 
 Each open stream is a subscriber with a bounded queue, so a stuck tab loses events
 rather than growing memory. An idle stream sends a `ping` event every
@@ -87,12 +89,18 @@ class EventBroadcaster:
                     with contextlib.suppress(queue.Empty):
                         subscriber.get_nowait()
 
-    def stream(self, heartbeat=HEARTBEAT_SECONDS, retry_ms=RETRY_MS, longest=LONGEST_SECONDS, clock=time.monotonic):
+    def stream(
+        self, heartbeat=HEARTBEAT_SECONDS, retry_ms=RETRY_MS, allowed=None, longest=LONGEST_SECONDS, clock=time.monotonic
+    ):
         """The body of one GET /api/events response. It ends with close_streams, after `longest`,
-        or when a write fails and the server closes it; `finally` unsubscribes."""
+        or when a write fails and the server closes it; `finally` unsubscribes. `allowed` is asked
+        once the stream is subscribed, where close_streams finds it from then on: False, and it
+        ends unsaid."""
         subscriber = self.subscribe()
         until = clock() + longest
         try:
+            if allowed and not allowed():
+                return
             yield f"retry: {retry_ms}\n\n"
             while clock() < until:
                 try:

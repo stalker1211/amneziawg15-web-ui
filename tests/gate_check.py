@@ -3,7 +3,8 @@
 
 Every route of the app, read from its URL map so that a new one is covered, is asked for without
 anything, with a wrong password, and with a ticket that is forged, signed out, 14 days unused or
-30 days old: each is refused. A good ticket and the password get through. Then the limits on
+30 days old: each is refused. A good ticket and the password get through. A passkey, made by
+tests/authenticator.py, signs in over the https name. Then the limits on
 guessing, what a restart keeps, and where a token must never be: a log, an event, a file.
 
 It signs in, writes tickets of other ages into web_tickets.json and restarts the container, so give
@@ -32,8 +33,15 @@ from urllib.parse import urlencode, urlsplit
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+from tests.authenticator import Passkey  # isort: skip
+
 DAY = 86400
 TICKETS = "/etc/amnezia/web_tickets.json"
+PASSKEYS = "/etc/amnezia/passkeys.json"
+OPEN = ("/login", "/login/passkey", "/login/passkey/ask", "/static/x")  # to anyone, by design
+# As a proxy in front passes a browser's request on: the name, and that it was https.
+NAME = "awg.example.net"
+PROXIED = {"Host": NAME, "X-Forwarded-Proto": "https"}
 FORGED = "A" * 43
 failed = []
 
@@ -68,7 +76,7 @@ class Panel:
         self.user, self.password = user, password
         self.cookie = "awg_ticket_000000"  # till a sign-in says this panel's name for it
 
-    def ask(self, method, path, *, ticket=None, password=None, form=None, headers=None, wait=True):
+    def ask(self, method, path, *, ticket=None, password=None, form=None, data=None, headers=None, wait=True):
         """(status, headers, body) of one request, its path sent as written. A 429 is
         waited out unless it is what the caller looks for."""
         sent = dict(headers or {})
@@ -79,6 +87,8 @@ class Panel:
         body = None
         if form is not None:
             body, sent["Content-Type"] = urlencode(form), "application/x-www-form-urlencoded"
+        elif data is not None:
+            body, sent["Content-Type"] = json.dumps(data), "application/json"
         elif method != "GET":
             body, sent["Content-Type"] = "x", "text/plain"  # behind the gate a mutation is a 415
         while True:
@@ -92,7 +102,7 @@ class Panel:
                 connection.close()
             if answer[0] != 429 or not wait:
                 return answer
-            time.sleep(0.3 if path != "/login" else 6.5)
+            time.sleep(0.3 if path not in ("/login", "/login/passkey") else 6.5)
 
     def json(self, path, ticket):
         return json.loads(self.ask("GET", path, ticket=ticket)[2])
@@ -105,6 +115,22 @@ class Panel:
         if match:
             self.cookie = match.group(2)
         return status, match and match.group(1), match and match.group(3)
+
+    def add_passkey(self, ticket, password):
+        """(status, the passkey), from the browser that `ticket` signed in."""
+        passkey = Passkey()
+        status, _, asked = self.ask("POST", "/api/passkeys/ask", ticket=ticket, headers=PROXIED, data={"password": password})
+        if status == 200:
+            body = passkey.make(json.loads(asked), f"https://{NAME}")
+            status = self.ask("POST", "/api/passkeys", ticket=ticket, headers=PROXIED, data=body)[0]
+        return status, passkey
+
+    def enter(self, passkey, origin=f"https://{NAME}"):
+        """(status of signing in with it, the ticket)."""
+        asked = json.loads(self.ask("POST", "/login/passkey/ask", headers=PROXIED, data={})[2])
+        status, got, _ = self.ask("POST", "/login/passkey", headers=PROXIED, data=passkey.answer(asked, origin))
+        match = re.match(r"__Host-awg_ticket_\w+=([^;]+)", got.get("Set-Cookie") or "")
+        return status, match and match.group(1)
 
     def sh(self, command, stdin=None):
         argv = ["docker", "exec", "-i", self.container, "sh", "-c", command]
@@ -141,7 +167,7 @@ def main():
     if len(sys.argv) != 5:
         raise SystemExit(__doc__)
     panel = Panel(*sys.argv[1:])
-    every = [route for route in routes() if route[1] not in ("/login", "/static/x")]  # open to anyone, by design
+    every = [route for route in routes() if route[1] not in OPEN]
 
     # Tickets of every kind. The aged ones are copies of a real one with another token and time;
     # two of them are good, or a refusal would not show that the age is why.
@@ -175,6 +201,10 @@ def main():
     for name, changes in made.items():
         digest = hashlib.sha256(name.encode()).hexdigest()
         stored["tickets"].append({**real, "id": digest[:16], "token_sha256": digest, **changes})
+    wrong, _ = panel.add_passkey(good, "wrong-password")
+    added, passkey = panel.add_passkey(good, panel.password)
+    check("a passkey is added with the password, and not with a wrong one", (wrong, added) == (400, 200), (wrong, added))
+    stored["tickets"] = [*json.loads(panel.sh(f"cat {TICKETS}"))["tickets"], *stored["tickets"][-len(made) :]]
     panel.sh(f"cat > {TICKETS}", stdin=json.dumps(stored))
     panel.restart()
     check("a restart keeps one signed in", panel.ask("GET", "/", ticket=good)[0] == 200)
@@ -217,12 +247,30 @@ def main():
         ]  # fmt: skip
         check(f"{len(every)} routes take {name}", not kept_out, kept_out[:5])
 
+    # A passkey: at its https name, after the restart above. Its ticket is as good as the password's.
+    status, by_passkey = panel.enter(passkey)
+    let_in = panel.ask("GET", "/api/servers", ticket=by_passkey)[0] if by_passkey else 0
+    check("a passkey signs in", (status, let_in) == (200, 200), (status, let_in))
+    status, none = panel.enter(passkey, "https://awg.example.org")
+    check("at another address it does not", (status, none) == (403, None), (status, none))
+    buttons = ['id="passkey"' in panel.ask("GET", "/login", headers=h)[2] for h in (PROXIED, {"Host": NAME}, {})]
+    check("its button is at its https name alone", buttons == [True, False, False], buttons)
+    signins = panel.json("/api/signins", good)["signins"]
+    which = next(s["id"] for s in signins if not s["this"])
+    asked = json.loads(
+        panel.ask("POST", "/api/passkeys/confirm", ticket=good, headers=PROXIED, data={"what": "signin.end", "id": which})[2]
+    )
+    body = {"id": which, "passkey": passkey.answer(asked, f"https://{NAME}")}
+    ended = [panel.ask("POST", "/api/passkeys/signin", ticket=good, headers=PROXIED, data=body)[0] for _ in range(2)]
+    check("it ends another sign-in in place of the password, once", ended == [200, 400], ended)
+    check("passkeys.json is root's alone", panel.sh(f"stat -c '%U %a' {PASSKEYS}").strip() == "root 600")
+
     # nginx takes the password without base64's padding, so Flask has to as well.
     bare = base64.b64encode(f"{panel.user}:{panel.password}".encode()).decode().rstrip("=")
     unpadded = panel.ask("GET", "/api/servers", headers={"Authorization": f"Basic {bare}"})[0]
     check("the password without its padding gets in", unpadded == 200, unpadded)
 
-    spellings = ("//api/servers", "/api/x/../servers", "/API/servers", "/login/../api/servers", "/static/../api/servers", "/api%2fservers",
+    spellings = ("/login/passkey/../../api/servers", "/login/passkey/x", "//api/servers", "/api/x/../servers", "/API/servers", "/login/../api/servers", "/static/../api/servers", "/api%2fservers",
                  "/login/x", "/login%2f..%2fapi/servers", "/signin/check", "/signin%2fcheck", "/signin/%63heck", "//signin/check", "/login/../signin/check",
                  "/signin/slow", "/static/..%2f..%2fapi/servers", "/api/summary/../servers", "/static../app.py", "/login;/api/servers")  # fmt: skip
     inside = [(path, answer[0]) for path in spellings if (answer := panel.ask("GET", path))[0] not in (303, 401, 400, 404)]
@@ -271,6 +319,15 @@ def main():
         codes,
     )
     check("the page itself still opens", panel.ask("GET", "/login", wait=False)[0] == 200)
+    # The questions have a count of their own: the page asks one as it opens, and takes no try with it.
+    asks = [panel.ask("POST", "/login/passkey/ask", data={}, wait=False)[0] for _ in range(40)]
+    check(
+        "a passkey's questions: some 20 at once, though the tries are used up",
+        18 <= asks.count(200) <= 24 and asks[-1] == 429,
+        asks,
+    )
+    answered = panel.ask("POST", "/login/passkey", data={}, wait=False)[0]
+    check("and its answer is one of the tries", answered == 429, answered)
     too_long = panel.ask("POST", "/login", form={"user": "x" * 9000}, wait=False)[0]
 
     # Where no token may be. Each is searched for by what the browser got.

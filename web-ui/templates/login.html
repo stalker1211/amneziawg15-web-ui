@@ -78,9 +78,13 @@
                 {%- if note_name == 'wrong' %}{{ note('callout-red', '✗', 'Wrong user name or password.') }}
                 {%- elif note_name == 'slow' %}{{ note('callout-amber', '⚠\uFE0E', 'Too many tries. Wait a minute, then try again.') }}
                 {%- elif note_name == 'ended' %}{{ note('callout-amber', '⚠\uFE0E', 'Your sign-in has ended. Sign in again.') }}{% endif %}
-                <span class="field-box"><label class="label" for="user">User name</label><input id="user" name="user" class="field" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{ user or '' }}" required></span>
+                {%- if passkey %}
+                <div class="lg-note callout-amber" id="passkeySays" role="alert" hidden><strong>⚠︎</strong><span></span></div>
+                <div class="lg-key lg-script" id="passkey"{{ ' data-typed' if note_name in ('wrong', 'slow') }}><button type="button" class="btn btn-primary w-full"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 11-5.7"/><circle cx="18" cy="13" r="3"/><path d="M18 16v6l2-1.5"/></svg>Sign in with a passkey</button><button type="button" class="lg-else">Use the password instead</button><span class="or-line">or with the password</span></div>
+                {%- endif %}
+                <span class="field-box"><label class="label" for="user">User name</label><input id="user" name="user" class="field" autocomplete="username{{ ' webauthn' if passkey }}" autocapitalize="none" autocorrect="off" spellcheck="false" value="{{ user or '' }}" required></span>
                 {{- password('password', 'Password', 'current-password') }}
-                <button class="btn btn-primary w-full">Sign in</button>
+                <button class="btn btn-primary w-full{{ ' lg-second' if passkey }}">Sign in</button>
             {%- endif %}
                 {%- if not encrypted %}
                 <p class="lg-quiet text-gray-600 dark:text-[#98a6ba]">This connection is not encrypted.</p>
@@ -89,5 +93,8 @@
         </section>
     </main>
     <button id="theme" type="button" class="icon-btn lg-script w-9 h-9 rounded-lg border border-gray-400 bg-white dark:bg-[#1f2937] dark:border-[#334155]" aria-label="Switch theme"></button>
+    {%- if passkey %}
+    <script src="{{ url_for('static', filename='js/passkey.js') }}"></script>
+    {%- endif %}
 </body>
 </html>
