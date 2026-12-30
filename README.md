@@ -20,7 +20,7 @@ container, light and dark, on a tablet or phone too.
   GeoIP asks ipapi.co and ipinfo.io, or your own service first (if configured)
 - **[Telegram messages](#-telegram)** through your own bot (paste its token): alerts only, changes too, or everything
 
-Current version: **2.15.6**. Updating from an older one? Read [what changed](CHANGELOG.md) first.
+Current version: **2.15.7**. Updating from an older one? Read [what changed](CHANGELOG.md) first.
 
 Reachable from the internet? Read [Before you open it to the internet](#-before-you-open-it-to-the-internet): https, passkeys
 and [no password at all](#without-a-password).
@@ -410,7 +410,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.15.6` and so on pin a release; the version under the page heading shows
+newest build, `:2.15.7` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables
