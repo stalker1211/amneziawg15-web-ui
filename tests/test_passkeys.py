@@ -5,6 +5,9 @@ import json
 import os
 import shutil
 import stat
+import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -238,6 +241,32 @@ class SignInTests(PasskeyCase):
         self.write("another-harbor-friday")
         self.assertEqual(self.checked(inside), 401)
         self.assertEqual(self.enter().status_code, 200)
+
+    def test_a_password_changed_meanwhile_is_not_signed_in_under(self):
+        client, passkeys = self.browser(), self.app.extensions["passkeys"]
+        check = passkeys.sign_in
+        with mock.patch.object(passkeys, "sign_in", lambda *args: (check(*args), self.write("another-harbor-friday"))):
+            self.assertEqual(self.enter(client).status_code, 200)
+        self.assertEqual(self.checked(client), 401)
+
+    def test_one_removed_while_it_is_checked(self):
+        passkeys, check = self.app.extensions["passkeys"], checks.signed
+
+        def meanwhile(*args):
+            passkeys.end(encoded(self.passkey.id))
+            return check(*args)
+
+        with mock.patch.object(checks, "signed", meanwhile):
+            self.refused("not in the list")
+
+    def test_a_full_disk_keeps_nobody_out(self):
+        """The signature is checked in memory (/dev/shm), where there is one: without a password a passkey
+        is the only way in."""
+        client, memory = self.browser(), tempfile.mkdtemp()
+        body = self.passkey.answer(self.asked(client), HERE)
+        with mock.patch.object(tempfile, "tempdir", "/nonexistent"), mock.patch.object(checks, "MEMORY", memory):
+            self.assertEqual(self.enter(client, body).status_code, 200)
+        self.assertEqual(os.listdir(memory), [])
 
     def test_where_and_when_it_was_last_used(self):
         self.assertEqual([(k["used"], k["address"]) for k in self.listed()], [(None, "")])
@@ -579,16 +608,66 @@ class RemovedPasswordTests(PasskeyCase):
         got = self.save(monitor={"password": "watch-the-wall-1", "passkey": self.proof("monitor.on")})
         self.assertEqual((got.status_code, self.access.monitor()["enabled"]), (200, True))
 
+    def end(self, passkey, client=None):
+        which = encoded(passkey.id)
+        return (client or self.client).post(
+            "/api/passkeys/end", json={"id": which, "passkey": self.proof("passkey.end", which)}
+        )
+
     def test_the_last_passkey_stays(self):
         self.remove()
-        which = encoded(self.passkey.id)
-        body = {"id": which, "passkey": self.proof("passkey.end", which)}
-        got = self.client.post("/api/passkeys/end", json=body)
+        got = self.end(self.passkey)
         self.assertEqual(got.status_code, 400)
-        self.assertIn("The last passkey stays", got.get_json()["error"])
+        self.assertIn("The last passkey for this address stays", got.get_json()["error"])
         asked = self.client.post("/api/passkeys/ask", json={"passkey": self.proof("passkey.add")}).get_json()
         self.assertEqual(self.client.post("/api/passkeys", json=Passkey().make(asked, HERE)).status_code, 200)
-        self.assertTrue(self.client.post("/api/passkeys/end", json=body).get_json()["ended"])  # with one more it goes
+        self.assertTrue(self.end(self.passkey).get_json()["ended"])  # with one more it goes
+
+    def test_one_for_another_address_does_not_do(self):
+        """It signs nobody in here: of another name, or of this one at another port."""
+        elsewhere = [self.added(origin=origin)[0] for origin in (OTHER, f"{HERE}:8443")]
+        self.remove()
+        got = self.end(self.passkey)
+        self.assertEqual((got.status_code, len(self.app.extensions["passkeys"].ids())), (400, 3))
+        self.assertTrue(all(self.end(passkey).get_json()["ended"] for passkey in elsewhere))
+        self.assertEqual(self.app.extensions["passkeys"].ids(), [encoded(self.passkey.id)])
+
+    def at_once(self, *requests):
+        """The answers' codes to (path, body) sent together, each checked for so long that they overlap."""
+        cookie = self.client.get_cookie(self.app.signin.secure_cookie)
+        check, codes = checks.signed, []
+
+        def slowly(*args):
+            time.sleep(0.2)
+            return check(*args)
+
+        def send(path, body):
+            client = self.browser()
+            client.set_cookie(cookie.key, cookie.value, secure=True)
+            codes.append(client.post(path, json=body).status_code)
+
+        threads = [threading.Thread(target=send, args=request) for request in requests]
+        with mock.patch.object(checks, "signed", slowly), mock.patch("routes.passkey.logger"):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        return sorted(codes)
+
+    def test_two_removed_at_once_leave_one(self):
+        both = [encoded(self.passkey.id), encoded(self.added(client=self.client)[0].id)]
+        self.remove()
+        codes = self.at_once(*(("/api/passkeys/end", {"id": w, "passkey": self.proof("passkey.end", w)}) for w in both))
+        self.assertEqual((codes, len(self.app.extensions["passkeys"].ids())), ([200, 400], 1))
+
+    def test_the_password_and_the_last_passkey_do_not_go_together(self):
+        which = encoded(self.passkey.id)
+        codes = self.at_once(
+            ("/api/settings", {"access": {"remove": True, "passkey": self.proof("password.remove")}}),
+            ("/api/passkeys/end", {"id": which, "passkey": self.proof("passkey.end", which)}),
+        )
+        self.assertEqual(codes, [200, 400])
+        self.assertEqual(self.access.removed(), bool(self.app.extensions["passkeys"].ids()))
 
     def test_no_word_of_a_password_that_is_not_there(self):
         self.remove()
@@ -657,8 +736,9 @@ class StoreTests(PasskeyCase):
         good = json.loads(self.keys_file().read_text(encoding="utf-8"))
         for text in ("", "[]", "{}", json.dumps({**good, "passkeys": [{**good["passkeys"][0], "origin": 7}]})):
             self.keys_file().write_text(text, encoding="utf-8")
-            with self.subTest(text[:20]), self.assertLogs("core.passkeys", "WARNING"):
+            with self.subTest(text[:20]), self.assertLogs("core.passkeys", "WARNING") as logs:
                 self.assertEqual(Passkeys(str(self.keys_file())).list(), [])
+            self.assertNotIn("password", logs.output[0])  # there may be none
 
     def test_the_challenges_out_are_not_without_end(self):
         store = Passkeys(str(Path(self.file.parent, "none.json")))

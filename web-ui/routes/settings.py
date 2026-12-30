@@ -113,7 +113,8 @@ def register_settings_routes(app, amnezia_manager, signin, *, build_label):
             if remove:
                 if "passkey" not in credential:  # it has to work before it is the only way in
                     raise ValueError("Confirm it with a passkey")
-                line = access.remove(proof(credential, "password.remove "))
+                with signin.ways_in:
+                    line = access.remove(proof(credential, "password.remove "))
                 logger.info("The panel's password was removed in Settings: only passkeys sign in")
                 detail = {"removed": True}
             else:

@@ -230,6 +230,8 @@ class Access:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(f"{user}:{password_hash}\n")
+                f.flush()
+                os.fsync(f.fileno())  # an empty one after a power cut is `changeme` at the next boot
             try:
                 os.chown(tmp, 0, grp.getgrnam("nginx").gr_gid)
             except (KeyError, PermissionError):

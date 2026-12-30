@@ -574,6 +574,7 @@ class BackgroundTaskTests(_Base):
             mock.patch("services.amnezia_manager.time.time", return_value=1_790_718_000.5),
             mock.patch.object(self.manager, "save_config") as save,
             mock.patch.object(self.manager, "interface_totals", return_value={"received_bytes": 5}) as totals,
+            mock.patch.object(self.manager, "save_state_hourly") as save_state,
             self.assertRaises(StopLoop),
         ):
             AmneziaManager.start_traffic_monitoring(self.manager)
@@ -582,6 +583,7 @@ class BackgroundTaskTests(_Base):
         # Connection analyzer is off by default (services/probe.py); never a config write.
         self.assertEqual(self.fake.argvs(), [["/usr/bin/awg", "show", "all", "dump"]])
         save.assert_not_called()
+        save_state.assert_called_once_with()  # which decides by itself when an hour is over
         self.assertEqual([(event, data["server_id"]) for event, data in events.published], [("traffic_update", up["id"])])
         self.assertEqual(events.published[0][1]["traffic"][client["id"]]["received_bytes"], 0)
         # With its interface's totals, read for the running server only.

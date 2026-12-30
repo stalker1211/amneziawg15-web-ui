@@ -361,13 +361,39 @@ const arrives = (page, at) => page.waitForFunction((p) => location.pathname === 
     await own.click('[data-action="end-passkey"]');
     await own.click('#proofKey');
     const last = await now();
-    check('the last passkey stays, and no dialog asks for a password', /The last passkey stays/.test(last.error) && last.shown === 'Remove with a passkey,Cancel', last);
+    check('the last passkey stays, and no dialog asks for a password', /The last passkey for this address stays/.test(last.error) && last.shown === 'Remove with a passkey,Cancel', last);
     await own.keyboard.press('Escape');
     await cdp.send('Network.clearBrowserCookies');
     await button();
     const keyed = await own.evaluate(() => ({ fields: document.querySelectorAll('.lg-form .field-box').length, buttons: [...document.querySelectorAll('.lg-form button')].map((e) => e.textContent.trim()).join(), none: Boolean(document.getElementById('passkeyNone')) }));
     check('the page has the passkey alone, and it signs in', keyed.fields === 0 && keyed.buttons === 'Sign in with a passkey' && !keyed.none && await enter() === '', keyed);
     await access();
+    // Both forms with a new password, closed while the server still answers: no passkey is asked for, nothing is saved.
+    const closed = [];
+    for (const [opener, field, save] of [['#s-password-change', '#pw-password', '#pwSave'], ['#s-monitor', '#mon-password', '#monSave']]) {
+        await own.evaluate(() => {
+            const real = window.fetch, get = navigator.credentials.get.bind(navigator.credentials);
+            window['asked'] = [];
+            window.fetch = async (url, init) => {
+                if (init?.method === 'POST' && url !== '/api/validate') window['asked'].push(String(url));
+                const answer = await real(url, init);
+                if (url === '/api/passkeys/confirm') { window.fetch = real; await new Promise((r) => { setTimeout(r, 500); }); }
+                return answer;
+            };
+            navigator.credentials.get = (what) => { window['asked'].push('a passkey'); return get(what); };
+        });
+        await own.$eval(opener, (e) => /** @type {HTMLElement} */ (e).click());
+        await own.waitForSelector(field);
+        await own.type(field, SECOND);
+        await own.type(`${field}2`, SECOND);
+        await own.waitForSelector(`${save}:not([disabled])`);
+        await own.click(save);
+        await own.click('#dialog [data-discard]');
+        await sleep(1200);
+        closed.push(await own.evaluate(() => window['asked'].join()));
+    }
+    check('without a password too, a form closed meanwhile asks for no passkey and saves nothing', closed.every((asked) => asked === '/api/passkeys/confirm')
+        && /Passkeys only/.test(await accessSays()) && await bySecond() === 401 && !await own.$eval('#s-monitor', (e) => /** @type {HTMLInputElement} */ (e).checked), closed);
     await own.click('#s-password-change');
     await own.waitForSelector('#pw-password');
     const asksCurrent = Boolean(await own.$('#pw-current'));

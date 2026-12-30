@@ -7,6 +7,7 @@ from unittest import mock
 
 from core.events import EventBroadcaster
 from core.settings import Settings
+from routes.signin import TRIES
 
 from tests.support import build_manager
 from tests.test_signin import PASSWORD, SignInCase
@@ -76,6 +77,20 @@ class ChangedPasswordTests(PanelCase):
             response = self.change(mine, **refused)
             self.assertEqual((response.status_code, response.headers.get("Set-Cookie")), (400, None))
         self.assertEqual((self.checked(mine), self.manager.events.closed), (204, 0))
+
+    def test_ten_tries_a_minute_here_too(self):
+        monitor = {"monitor": {"password": "wall-screen-of-mine"}}
+        for body in ({"access": {"password": self.NEW}}, monitor):
+            (part, sent), client = next(iter(body.items())), self.signed_in()
+            said = [
+                client.post("/api/settings", json={part: {**sent, "current_password": typed}}).get_json()["error"]
+                for typed in (*["wrong"] * TRIES, PASSWORD)
+            ]
+            with self.subTest(part):
+                self.assertEqual(set(said[:-1]), {"The current password is wrong"})
+                self.assertIn("Too many tries", said[-1])
+        self.assertEqual(sum(names.total() for names in self.manager.auth_log._pending.values()), 2 * TRIES)
+        self.assertTrue(self.access.verify(PASSWORD))
 
     def test_the_monitor_s_password_and_the_settings_end_nothing(self):
         mine = self.signed_in()

@@ -89,6 +89,9 @@ class SignIn:
         self.cookie = f"awg_ticket_{tickets.panel}"
         self.secure_cookie = f"__Host-{self.cookie}"
         self.confirm = None  # by routes/passkey.py: (data, action), the password or a passkey
+        # Held while the password or a passkey is removed, from the look at what is left to the end: two at
+        # once would each count on the other's.
+        self.ways_in = threading.Lock()
         self._lock = threading.Lock()
         self._tries = {}  # a ticket's id -> when its last TRIES were
 

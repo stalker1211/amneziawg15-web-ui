@@ -13,6 +13,7 @@ What changed in each version, in short. The entries in full: [2.10 to 2.15.6](ht
 - `scripts/api_status.py` reads `/api/summary` with the **monitor sign-in**, no longer with the main password: change the user
   and the password it is given. `--refresh-egress` is gone.
 - Clearer dialogs: removing a passkey does not delete it from the device, and a new password leaves the passkeys.
+- Fixed: a full disk refused every passkey.
 
 ## Version 2.15.6 (2026-12-29)
 

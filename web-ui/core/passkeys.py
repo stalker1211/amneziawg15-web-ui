@@ -34,6 +34,8 @@ CONFIRM = "confirm"  # in place of the password in a dialog (item 422); to the b
 ASKED_FOR = 300  # seconds a challenge is good, once
 MAX_ASKED = 200  # for each of the three; one more, and its oldest goes
 MAX_PASSKEYS = 20
+# Where a signature is checked: in memory, so a full disk keeps nobody out. None: the usual temp folder.
+MEMORY = "/dev/shm" if os.path.isdir("/dev/shm") else None
 
 PRESENT, VERIFIED = 0x01, 0x04  # flags: somebody was there, and it was the owner (a face, a finger, a PIN)
 
@@ -133,7 +135,7 @@ def check_key(key):
 
 def signed(key, data, signature):
     """Whether `signature` is this key's over `data` (SHA-256). openssl reads both from files."""
-    with tempfile.TemporaryDirectory(prefix="passkey-") as folder:
+    with tempfile.TemporaryDirectory(prefix="passkey-", dir=MEMORY) as folder:
         paths = []
         for name, content in (("key", key), ("signature", signature)):
             paths.append(os.path.join(folder, name))
@@ -225,8 +227,9 @@ class Passkeys:
                 logger.warning("The passkeys could not be written to %s (%s)", self._path, e.strerror)
 
     def confirm(self, sent, whose):
-        """As sign_in, for a challenge given to `whose` alone. Nobody signs in, so nothing is kept."""
-        self._signed_by(sent, CONFIRM, whose)
+        """As sign_in, for a challenge given to `whose` alone. Nobody signs in, so nothing is kept. Returns
+        the address it was given at, for `left`."""
+        return self._signed_by(sent, CONFIRM, whose)["origin"]
 
     def _signed_by(self, sent, what, whose=None):
         """The passkey of ours that signed the challenge asked for `what`."""
@@ -253,6 +256,11 @@ class Passkeys:
         """All of them, or those made for `name`."""
         with self._lock:
             return [p["id"] for p in self._passkeys if name is None or name_of(p["origin"]) == name]
+
+    def left(self, origin, without):
+        """Whether one still signs in at this very address, its port included, once `without` is gone."""
+        with self._lock:
+            return any(p["origin"] == origin and p["id"] != without for p in self._passkeys)
 
     def list(self):
         """The newest first."""
@@ -286,7 +294,7 @@ class Passkeys:
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
-            logger.warning("The passkeys in %s could not be read (%s): the password signs in", self._path, type(e).__name__)
+            logger.warning("The passkeys in %s could not be read (%s): none of them signs in", self._path, type(e).__name__)
         return secrets.token_hex(16), []
 
     def _keep(self, passkeys):

@@ -262,6 +262,20 @@ class AccessTests(unittest.TestCase):
         os.unlink(self.access.path)
         self.assertIsNone(self.access.fingerprint())
 
+    def test_a_change_is_on_the_disk_before_it_takes_the_old_one_s_place(self):
+        # An empty file after a power cut is a panel without a password, whose page asks anybody for one.
+        done = []
+        with (
+            mock.patch("core.access.os.fsync", side_effect=lambda fd: done.append(os.fstat(fd).st_size)),
+            mock.patch("core.access.os.replace", side_effect=lambda *_: done.append("replace")),
+        ):
+            self.access.change(self.typed("changeme"), user="dmitry")
+        self.assertEqual(done, [os.stat(self.access.path).st_size + 1, "replace"])  # "dmitry" for "admin"
+        before = self.access.fingerprint()
+        with mock.patch("core.access.os.fsync", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            self.access.change(self.typed("changeme"), user="dmitry")
+        self.assertEqual(self.access.fingerprint(), before)
+
     def test_a_name_in_another_encoding_is_no_crash(self):
         with open(self.access.path, "wb") as f:
             f.write(b"jos\xe9:" + Access.hash_password("plum-harbor").encode() + b"\n")

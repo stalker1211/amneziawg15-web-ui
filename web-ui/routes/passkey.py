@@ -64,14 +64,15 @@ def register_passkey_routes(app, signin, title):
 
     def confirm(data, action):
         """What a dialog sent to show whose browser this is: a passkey's answer for this very `action`,
-        or the password. Raises ValueError for anything else; the words for the log are not in it."""
+        or the password. Raises ValueError for anything else; the words for the log are not in it.
+        Returns the address the passkey was given at, None for the password."""
         with signin.confirming():
             if "passkey" not in data:
                 access.confirm(data.get("password"))
-                return
+                return None
             answer = data["passkey"]
             try:
-                passkeys.confirm(answer if isinstance(answer, dict) else {}, (signin.ticket(), action))
+                return passkeys.confirm(answer if isinstance(answer, dict) else {}, (signin.ticket(), action))
             except Refused as error:
                 logger.warning("A passkey was refused in a dialog: %s", error)
                 signin.manager.auth_log.count(client_address(), "")
@@ -183,10 +184,13 @@ def register_passkey_routes(app, signin, title):
 
     @passkey_bp.post("/api/passkeys/end")
     def end():
-        if access.removed() and [passkey["id"] for passkey in passkeys.list()] == [sent().get("id")]:
-            raise ValueError("The last passkey stays while there is no password. Set a password first.")
-        confirm(sent(), f"passkey.end {sent().get('id')}")
-        ended = passkeys.end(sent().get("id"))
+        """Without a password the last one for this address stays: one made for another signs nobody in here."""
+        which = sent().get("id")
+        with signin.ways_in:
+            here = confirm(sent(), f"passkey.end {which}")
+            if access.removed() and not passkeys.left(here, without=which):
+                raise ValueError("The last passkey for this address stays while there is no password. Set a password first.")
+            ended = passkeys.end(which)
         if ended:
             signin.record("passkey.end", ended["browser"], client_address())
         return listed(ended=bool(ended))

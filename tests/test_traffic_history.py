@@ -128,6 +128,13 @@ class HistoryTests(unittest.TestCase):
         rates = [rate for rate in self.history.series("s", "24h", ["a"])["clients"]["a"]["received_bps"] if rate]
         self.assertLessEqual(max(rates), 8 * MB)
 
+    def test_a_clock_set_back_into_the_hour_before(self):
+        hour = T0 // 3600 * 3600 + 3600
+        for n, seconds in enumerate((-10, -5, 0, 5, -8, -3, 2)):
+            self.tick(hour + seconds, a=("o", 5 * n * MB, 0))
+        hours = [(at, sums["a"][0]) for at, _seconds, sums in self.history._servers["s"].hours]
+        self.assertEqual(hours, [(hour - 3600, 15 * MB), (hour, 5 * MB)])  # the 10 MB of the hour ahead went
+
     def test_a_clock_set_back_before_everything_starts_over(self):
         self.tick(T0, a=("o", 0, 0))
         self.tick(T0 - 9000, a=("o", MB, 0))

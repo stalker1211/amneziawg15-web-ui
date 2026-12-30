@@ -2197,9 +2197,17 @@ class FormUi {
     }
 
     // What a form with a new password sends to show who is here, once there is no password to type.
+    // Null once `form` is closed: then nothing more is asked, said or sent, as in proofDialog.
     /** @this {AmneziaApp} */
-    async passkeyProof(what) {
-        return { passkey: await Passkey.use(await this.postJson('/api/passkeys/confirm', { what, id: '' })) };
+    async passkeyProof(what, form) {
+        try {
+            const asked = await this.postJson('/api/passkeys/confirm', { what, id: '' });
+            const passkey = form.isConnected && await Passkey.use(asked);
+            return form.isConnected ? { passkey } : null;
+        } catch (error) {
+            if (form.isConnected) throw error;
+            return null;
+        }
     }
 
     // ⚙ → Access: the monitor sign-in (GET /api/summary only). On asks for a password, off
@@ -2283,7 +2291,8 @@ class FormUi {
             let saved;
             state.saving = true;
             try {
-                const proof = removed ? await this.passkeyProof('monitor.on') : { current_password: value('mon-current') };
+                const proof = removed ? await this.passkeyProof('monitor.on', form) : { current_password: value('mon-current') };
+                if (!proof) return;
                 saved = await this.postJson('/api/settings', { monitor: { password: value('mon-password'), ...proof } });
             } catch (error) {
                 state.saving = false;
@@ -2387,7 +2396,8 @@ class FormUi {
             let saved;
             state.saving = true;
             try {
-                const proof = removed ? await this.passkeyProof('password.change') : { current_password: current };
+                const proof = removed ? await this.passkeyProof('password.change', form) : { current_password: current };
+                if (!proof) return;
                 saved = await this.postJson('/api/settings', { access: { ...changes, ...proof } });
             } catch (error) {
                 state.saving = false;
