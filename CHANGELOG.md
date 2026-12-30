@@ -1,9 +1,19 @@
 # CHANGELOG
 
-## Version 2.15.4 (unreleased)
+## Version 2.15.5 (2026-12-29)
 
-No device has to re-import its config.
+Passkeys. No device has to re-import its config; the password and the sign-ins stay. There is no 2.15.4.
 
+- **Sign in with a passkey**: Face ID, Touch ID or the device's PIN in place of the password. It needs the panel's https
+  name; over plain `http://` the password alone signs in, since browsers have no passkeys there.
+- **⚙ → Access → Passkeys**: *Add a passkey*, and the list: where each is kept (Apple Passwords, Windows Hello and
+  others), the address and the time of its last sign-in, and an × that removes it.
+- **Where a passkey has worked** in a browser, the sign-in page shows it alone, with "Use the password instead" under it.
+- **A passkey does in ⚙'s dialogs too**, for ending a sign-in and for adding or removing a passkey. *Change password* and
+  the monitor sign-in still ask for the password.
+- **A new password** signs the other browsers out and leaves the passkeys.
+- Activity and Telegram say when a passkey was added or removed. A sign-in's tip says where it was signed in from.
+- **Live updates** that opened just as their sign-in ended could go on for up to a day; they end now.
 - **A new server's subnet cannot cut the panel off.** One that contains the address you open the panel from, or that
   overlaps the container's own network, is refused with the reason. Servers you already have are left as they are.
 

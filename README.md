@@ -7,9 +7,9 @@ for 1, 6 and 24 hours, configs as QR codes, a mark on every device whose config 
 out of date, an activity log, and the reason a device cannot connect. All in one
 Docker container.
 
-New: a [sign-in page](#security) that password managers fill, on iPhone and iPad too, and a list of who is signed in. Coming from an older version? Read [what changes](CHANGELOG.md) first.
+**New: [passkeys](#passkeys).** Sign in with Face ID, Touch ID or your device's PIN instead of the password. Coming from an older version? Read [what changes](CHANGELOG.md) first.
 
-Current version: **2.15.3**
+Current version: **2.15.5**
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshot-light.png">
@@ -49,6 +49,7 @@ Open `http://<host>:8080`, choose a password (the panel does nothing else until 
 - Activity log, also in `docker logs`
 - Alerts to a Telegram chat, or every change and session too
 - Docker health check on drift
+- **[Passkeys](#passkeys)**: sign in with Face ID, Touch ID or a PIN, beside the password
 - A sign-in page that password managers fill, and a list of who is signed in, each of whom you can sign out
 - A read-only sign-in for dashboards: one JSON summary, no keys
 - Split tunnelling, DNS endpoint, NAT, LAN blocking
@@ -236,7 +237,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.15.3` and so on pin a release; the version under the page heading shows
+newest build, `:2.15.5` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables
@@ -475,6 +476,8 @@ at once (100, then 5 a second from an address).
 | POST | `/api/logout` | signs this browser out |
 | GET | `/api/signins` | who is signed in on the page: browser, address, since when, last used |
 | POST | `/api/signins/end` | `{"password", "id"}` ends one of them |
+| GET | `/api/passkeys` | the passkeys: where each is kept, the browser it was added in, the name it is for, since when, last used and from where |
+| POST | `/api/passkeys/end` | `{"password", "id"}` removes one of them |
 | GET | `/api/settings` | panel settings: values, where each comes from (`env`, `panel`, `default`), the sign-in's state, versions |
 | POST | `/api/settings` | one of three: `{"settings": {...}}`; `{"access": {"current_password", "user", "password"}}`, the user name, the password or both; `{"monitor": {...}}`: `{"current_password", "password"}` switches the monitor sign-in on (`current_password` is the main one), `{"enabled": false}` off. Nothing applies unless all of it is valid |
 | POST | `/api/settings/restart-servers` | restart the running servers (a new daemon log level) |
@@ -502,7 +505,7 @@ daemon per server. State lives in `/etc/amnezia/web_config.json`; the WireGuard
 `.conf` files under `/etc/amnezia/amneziawg/` are generated from it, never parsed back.
 Beside it `web_activity.jsonl` keeps the Activity events, a line each, and `web_state.json` the
 traffic history and each client's Last seen, written once an hour and when the container stops.
-`web_tickets.json` holds who is signed in.
+`web_tickets.json` holds who is signed in, `passkeys.json` the passkeys' public keys.
 
 ```
 web-ui/
@@ -544,7 +547,7 @@ sign-in too. `web_activity.jsonl` and `web_state.json` hold your clients' IP add
 user names typed at failed sign-ins, where a password lands now and then; without them the panel
 starts with an empty Activity and empty graphs. `web_tickets.json` signs nobody in by itself (it holds
 hashes), but an older copy of it brings back sign-ins that you ended since: change the password after
-restoring one.
+restoring one. In the same way an older `passkeys.json` brings back passkeys that you removed: look at the list.
 
 ### It does not connect
 
@@ -588,17 +591,43 @@ It is stored hashed in `/etc/amnezia/.htpasswd` and survives image updates; the 
 `NGINX_PASSWORD` pins it instead (its fields turn read-only), which is also **the way back in**: set it, restart, sign
 in, remove it. So is deleting that file and restarting: the page then asks for a new one.
 
-**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** says who is signed in,
-with **Sign out** for this browser and an **×** for any other, which asks for your password. Each sign-in, sign-out
-and failed sign-in is an Activity event.
+## Passkeys
 
-**Guessing is slowed**: from one address (of an IPv6 one, its /64 network) 5 tries on the page at once and then 10 a
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshot-passkeys-light.png">
+  <img src="screenshot-passkeys.png" alt="Passkeys in the panel's settings" width="50%"/>
+</picture>
+
+A passkey signs you in with Face ID, Touch ID or the device's PIN. There is nothing to type and nothing that a false page
+could take from you. The panel keeps its public key alone, which signs nobody in.
+
+1. Open the panel at its **https** name (a [proxy](#https) in front) and sign in with the password.
+2. **⚙ → Access → Add a passkey**, confirm, and pick where to keep it: Apple Passwords, Google, Windows Hello, 1Password
+   and so on. One that your devices share works on all of them.
+3. From then on the sign-in page has **Sign in with a passkey**.
+
+- **It belongs to one name.** One made at `https://awg.example.com` does nothing at `http://192.168.1.10:8080`, where
+  browsers have no passkeys at all: there the password signs in.
+- **The password stays**, for scripts, for plain http and for the day the phone is lost. A new password leaves the passkeys.
+- **⚙ → Access** lists them, with where and when each last signed in; **×** removes one. A passkey also confirms that, or
+  ending a sign-in, in place of the password.
+- They are in `/etc/amnezia/passkeys.json`, up to 20.
+
+## Sign-ins
+
+**A sign-in lasts** 30 days, or 14 without use, over restarts and updates too. **⚙ → Access** says who is signed in,
+with **Sign out** for this browser and an **×** for any other, which asks for your password or a passkey. Each sign-in,
+sign-out and failed sign-in is an Activity event.
+
+**Guessing is slowed**: from one address (of an IPv6 one, its /64 network) 5 tries on the page, passkeys included, at once and then 10 a
 minute, and 5 a second for requests with a password after the first 100. Where every visitor has the same address to
 the container, as behind a proxy that is not listed under **Trusted proxies**, somebody guessing keeps you from signing
 in too, though not a browser that is signed in. A panel that the internet reaches belongs behind a proxy or a firewall
 of your own.
 
-**HTTPS** is the proxy's part. With Caddy:
+## HTTPS
+
+HTTPS is the proxy's part. With Caddy:
 
 ```
 awg.example.com {
@@ -609,8 +638,8 @@ awg.example.com {
 }
 ```
 
-Caddy says by itself that the visitor came over https (`X-Forwarded-Proto`), which marks the cookie as secure;
-another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**: none is trusted
+Caddy says by itself that the visitor came over https (`X-Forwarded-Proto`), which marks the cookie as secure
+and lets browsers use passkeys; another proxy has to be told to. Then add the proxy's address to **⚙ → Access → Trusted proxies**: none is trusted
 until you do, and every visitor has the proxy's address.
 
 **A dashboard does not need that password**, which creates clients and downloads their
