@@ -20,7 +20,7 @@ container, light and dark, on a tablet or phone too.
   GeoIP asks ipapi.co and ipinfo.io, or your own service first (if configured)
 - **[Telegram messages](#-telegram)** through your own bot (paste its token): alerts only, changes too, or everything
 
-Current version: **2.15.7**. Updating from an older one? Read [what changed](CHANGELOG.md) first.
+Current version: **2.15.8**. Updating from an older one? Read [what changed](CHANGELOG.md) first.
 
 Reachable from the internet? Read [Before you open it to the internet](#-before-you-open-it-to-the-internet): https, passkeys
 and [no password at all](#without-a-password).
@@ -170,7 +170,8 @@ could take from you. The panel keeps its public key alone, which signs nobody in
 - **The password stays** until you remove it, for scripts, for plain http and for the day the phone is lost. A new password
   leaves the passkeys.
 - **⚙ → Access** lists them, with where and when each last signed in; **×** removes one. A passkey also confirms that, or
-  ending a sign-in, in place of the password.
+  ending a sign-in, in place of the password. [Without a password](#without-a-password) none confirms its own removal:
+  use another one.
 - They are in `/etc/amnezia/passkeys.json`, up to 20.
 
 #### Without a password
@@ -410,7 +411,7 @@ code, it holds the client's private key.
 ## 🐳 Docker Deployment
 
 Image: https://hub.docker.com/r/stalker1211/amneziawg15-web-ui. `:latest` is the
-newest build, `:2.15.7` and so on pin a release; the version under the page heading shows
+newest build, `:2.15.8` and so on pin a release; the version under the page heading shows
 which one runs. A plain `docker run` is in [Quick start](#-quick-start).
 
 ### Environment variables

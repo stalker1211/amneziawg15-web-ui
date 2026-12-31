@@ -6,6 +6,11 @@ What changed in each version, in short. The entries in full: [2.10 to 2.15.6](ht
 **Updating:** nothing since 2.14.7 makes a working device re-import its config. From 2.14.8 or older, read
 [Before you update](#before-you-update) first.
 
+## Version 2.15.8 (2026-12-30)
+
+- **Without a password, removing a passkey takes another one**: a passkey no longer confirms its own removal, so one that
+  works always stays. With a password nothing changes.
+
 ## Version 2.15.7 (2026-12-30)
 
 - **Passwordless login** (⚙ → Access): click "Remove the password" and sign in with passkeys only. The link shows only
